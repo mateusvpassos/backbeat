@@ -1,0 +1,29 @@
+#pragma once
+
+#include "timeline/Project.h"
+
+#include <juce_data_structures/juce_data_structures.h>
+
+#include <functional>
+
+namespace bb::tl
+{
+
+// Dono do Project. Cada edição guarda um instantâneo antes/depois no UndoManager.
+class ProjectEditor : public juce::ChangeBroadcaster
+{
+public:
+    const Project& project() const { return current; }
+    void reset (Project);                                                   // limpa o histórico
+    bool apply (const juce::String& actionName, std::function<bool (Project&)> edit);   // false = nada mudou
+    bool undo();
+    bool redo();
+    bool canUndo() const { return history.canUndo(); }
+    bool canRedo() const { return history.canRedo(); }
+
+private:
+    Project current;
+    juce::UndoManager history;
+};
+
+} // namespace bb::tl

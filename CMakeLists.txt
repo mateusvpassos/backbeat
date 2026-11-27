@@ -91,7 +91,10 @@ target_sources(Backbeat PRIVATE
     src/ui/PadsPage.cpp
     src/ui/KeysPage.cpp
     src/ui/ModeRail.cpp
-    src/ui/TransportBar.cpp)
+    src/ui/TransportBar.cpp
+    src/timeline/Project.cpp
+    src/timeline/ProjectJson.cpp
+    src/timeline/ProjectEditor.cpp)
 
 target_include_directories(Backbeat PRIVATE src)
 
@@ -128,6 +131,10 @@ target_sources(BackbeatTests PRIVATE
     tests/ShellModelTests.cpp
     tests/DriftTests.cpp
     tests/MetronomeTests.cpp
+    tests/TimelineModelTests.cpp
+    src/timeline/Project.cpp
+    src/timeline/ProjectJson.cpp
+    src/timeline/ProjectEditor.cpp
     src/engine/AudioEngine.cpp
     src/engine/DriftResampler.cpp
     src/engine/PluginFiles.cpp
@@ -148,5 +155,5 @@ target_compile_definitions(BackbeatTests PRIVATE JUCE_USE_CURL=0 JUCE_WEB_BROWSE
     JUCE_PLUGINHOST_VST3=0 JUCE_PLUGINHOST_AU=0 JUCE_PLUGINHOST_LADSPA=0 JUCE_PLUGINHOST_LV2=0)
 target_link_libraries(BackbeatTests
     PRIVATE juce::juce_core juce::juce_audio_basics juce::juce_audio_formats
-            juce::juce_audio_devices juce::juce_audio_processors
+            juce::juce_audio_devices juce::juce_audio_processors juce::juce_data_structures
     PUBLIC juce::juce_recommended_config_flags juce::juce_recommended_warning_flags)

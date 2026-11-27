@@ -1,0 +1,266 @@
+// Testes da fase 2: modelo da timeline (projeto, faixas, clipes, JSON, desfazer).
+
+#include <juce_core/juce_core.h>
+
+#include "timeline/Project.h"
+#include "timeline/ProjectEditor.h"
+#include "timeline/ProjectJson.h"
+
+namespace bb
+{
+
+namespace
+{
+    using namespace tl;
+
+    constexpr int sr = 48000;
+
+    Clip c (const juce::String& file, SamplePos start, SamplePos len)
+    {
+        Clip clip;
+        clip.id = newId();
+        clip.file = file;
+        clip.start = start;
+        clip.length = len;
+        clip.fileLength = len;
+        return clip;
+    }
+}
+
+class TimelineModelTests final : public juce::UnitTest
+{
+public:
+    TimelineModelTests() : juce::UnitTest ("Timeline", "timeline") {}
+
+    void runTest() override
+    {
+        beginTest ("placeClip numa faixa vazia");
+        {
+            Project p;
+            const auto t = addTrack (p, Origin::bateria, "Bateria");
+            expect (placeClip (p, t, c ("a.wav", 0, 300)));
+            expectEquals ((int) findTrack (p, t)->clips.size(), 1);
+        }
+
+        beginTest ("placeClip no meio de outro divide em tres");
+        {
+            Project p;
+            const auto t = addTrack (p, Origin::bateria, "B");
+            placeClip (p, t, c ("a.wav", 0, 300));
+            placeClip (p, t, c ("b.wav", 100, 100));
+            const auto& v = findTrack (p, t)->clips;
+            expectEquals ((int) v.size(), 3);
+            if (v.size() == 3)
+            {
+                expectEquals ((int) v[0].start, 0);   expectEquals ((int) v[0].length, 100); expectEquals ((int) v[0].offset, 0);
+                expectEquals ((int) v[1].start, 100); expectEquals ((int) v[1].length, 100); expect (v[1].file == "b.wav");
+                expectEquals ((int) v[2].start, 200); expectEquals ((int) v[2].length, 100); expectEquals ((int) v[2].offset, 200);
+                expect (v[0].id != v[2].id);
+            }
+        }
+
+        beginTest ("placeClip corta o fim do antigo");
+        {
+            Project p;
+            const auto t = addTrack (p, Origin::bateria, "B");
+            placeClip (p, t, c ("a.wav", 0, 300));
+            placeClip (p, t, c ("b.wav", 250, 150));
+            const auto& v = findTrack (p, t)->clips;
+            expectEquals ((int) v.size(), 2);
+            expectEquals ((int) v[0].length, 250);
+            expectEquals ((int) v[1].start, 250);
+        }
+
+        beginTest ("placeClip que cobre o antigo apaga");
+        {
+            Project p;
+            const auto t = addTrack (p, Origin::bateria, "B");
+            placeClip (p, t, c ("a.wav", 100, 100));
+            placeClip (p, t, c ("b.wav", 50, 300));
+            const auto& v = findTrack (p, t)->clips;
+            expectEquals ((int) v.size(), 1);
+            expect (v[0].file == "b.wav");
+        }
+
+        beginTest ("placeClip mantem ordenado");
+        {
+            Project p;
+            const auto t = addTrack (p, Origin::bateria, "B");
+            placeClip (p, t, c ("a.wav", 500, 100));
+            placeClip (p, t, c ("b.wav", 0, 100));
+            placeClip (p, t, c ("c.wav", 200, 100));
+            const auto& v = findTrack (p, t)->clips;
+            expectEquals ((int) v.size(), 3);
+            expect (v[0].start < v[1].start && v[1].start < v[2].start);
+        }
+
+        beginTest ("moveClip");
+        {
+            Project p;
+            const auto t1 = addTrack (p, Origin::bateria, "B");
+            const auto t2 = addTrack (p, Origin::chrome, "C");
+            auto clip = c ("a.wav", 0, 100);
+            placeClip (p, t1, clip);
+            expect (! moveClip (p, clip.id, t2, -1));
+            expectEquals ((int) findTrack (p, t1)->clips.size(), 1);
+            expect (moveClip (p, clip.id, t2, 1000));
+            expect (findTrack (p, t1)->clips.empty());
+            expectEquals ((int) findTrack (p, t2)->clips.size(), 1);
+            expectEquals ((int) findTrack (p, t2)->clips[0].start, 1000);
+        }
+
+        beginTest ("trimClipStart");
+        {
+            Project p;
+            const auto t = addTrack (p, Origin::bateria, "B");
+            auto clip = c ("a.wav", 0, 300);
+            placeClip (p, t, clip);
+            expect (trimClipStart (p, clip.id, 50));
+            auto* k = findClip (p, clip.id);
+            expect (k != nullptr);
+            if (k != nullptr)
+            {
+                expectEquals ((int) k->start, 50); expectEquals ((int) k->offset, 50); expectEquals ((int) k->length, 250);
+                trimClipStart (p, clip.id, -500);
+                k = findClip (p, clip.id);
+                expectEquals ((int) k->start, 0); expectEquals ((int) k->offset, 0); expectEquals ((int) k->length, 300);
+            }
+        }
+
+        beginTest ("trimClipEnd");
+        {
+            Project p;
+            const auto t = addTrack (p, Origin::bateria, "B");
+            auto clip = c ("a.wav", 0, 300);
+            placeClip (p, t, clip);
+            expect (trimClipEnd (p, clip.id, 200));
+            expectEquals ((int) findClip (p, clip.id)->length, 200);
+            expect (trimClipEnd (p, clip.id, 9999));
+            expectEquals ((int) findClip (p, clip.id)->length, 300);
+            expect (trimClipEnd (p, clip.id, -5));
+            expectEquals ((int) findClip (p, clip.id)->length, 1);
+        }
+
+        beginTest ("splitClip");
+        {
+            Project p;
+            const auto t = addTrack (p, Origin::bateria, "B");
+            auto clip = c ("a.wav", 0, 300);
+            placeClip (p, t, clip);
+            expect (! splitClip (p, clip.id, 0));
+            expect (! splitClip (p, clip.id, 300));
+            expect (splitClip (p, clip.id, 120));
+            const auto& v = findTrack (p, t)->clips;
+            expectEquals ((int) v.size(), 2);
+            if (v.size() == 2)
+            {
+                expectEquals ((int) v[0].length, 120);
+                expectEquals ((int) v[1].start, 120); expectEquals ((int) v[1].offset, 120); expectEquals ((int) v[1].length, 180);
+            }
+        }
+
+        beginTest ("snapToBeat");
+        expectEquals ((int) snapToBeat (30000, 120.0, sr), 24000);
+        expectEquals ((int) snapToBeat (37000, 120.0, sr), 48000);
+
+        beginTest ("limite de faixas");
+        {
+            Project p;
+            for (int i = 0; i < maxTracks; ++i)
+                expect (addTrack (p, Origin::importado, "x").isNotEmpty());
+            expect (addTrack (p, Origin::importado, "x").isEmpty());
+        }
+
+        beginTest ("JSON ida e volta");
+        {
+            Project p;
+            p.bpm = 93.5; p.beatsPerBar = 3; p.loopStart = 10; p.loopEnd = 99; p.loopOn = true;
+            const auto t = addTrack (p, Origin::entrada2, L"Guitarra");
+            auto* tr = findTrack (p, t);
+            tr->gainDb = -4.5f; tr->mute = true; tr->solo = true; tr->armed = true;
+            auto clip = c (L"take1.wav", 1000, 200);
+            clip.offset = 50; clip.fileLength = 400;
+            placeClip (p, t, clip);
+
+            Project q;
+            juce::String err;
+            expect (fromVar (juce::JSON::parse (juce::JSON::toString (toVar (p))), q, err), err);
+            expectEquals (q.sampleRate, p.sampleRate);
+            expectEquals (q.bpm, p.bpm);
+            expectEquals (q.beatsPerBar, p.beatsPerBar);
+            expectEquals ((int) q.loopStart, 10); expectEquals ((int) q.loopEnd, 99); expect (q.loopOn);
+            expectEquals ((int) q.tracks.size(), 1);
+            if (q.tracks.size() == 1)
+            {
+                const auto& a = q.tracks[0];
+                expect (a.id == t && a.name == L"Guitarra" && a.origin == Origin::entrada2);
+                expectEquals (a.gainDb, -4.5f);
+                expect (a.mute && a.solo && a.armed);
+                expectEquals ((int) a.clips.size(), 1);
+                if (a.clips.size() == 1)
+                {
+                    const auto& k = a.clips[0];
+                    expect (k.id == clip.id && k.file == clip.file);
+                    expectEquals ((int) k.start, 1000); expectEquals ((int) k.offset, 50);
+                    expectEquals ((int) k.length, 200); expectEquals ((int) k.fileLength, 400);
+                }
+            }
+
+            auto v = toVar (p);
+            v.getDynamicObject()->setProperty ("versao", 2);
+            expect (! fromVar (v, q, err));
+            expect (err.isNotEmpty());
+        }
+
+        beginTest ("loadProject marca arquivo ausente");
+        {
+            const auto dir = juce::File::createTempFile ("bbproj");
+            dir.createDirectory();
+            dir.getChildFile ("audio").createDirectory();
+            dir.getChildFile ("audio/existe.wav").create();
+
+            Project p;
+            const auto t = addTrack (p, Origin::bateria, "B");
+            placeClip (p, t, c ("existe.wav", 0, 100));
+            placeClip (p, t, c ("sumiu.wav", 200, 100));
+            juce::String err;
+            const auto json = dir.getChildFile ("project.json");
+            expect (saveProject (p, json, err), err);
+            expect (! dir.getChildFile ("project.json.tmp").exists());
+
+            Project q;
+            expect (loadProject (json, q, err), err);
+            expectEquals ((int) q.tracks[0].clips.size(), 2);
+            expect (! q.tracks[0].clips[0].missing);
+            expect (q.tracks[0].clips[1].missing);
+            dir.deleteRecursively();
+        }
+
+        beginTest ("ProjectEditor desfazer e refazer");
+        {
+            Project p;
+            const auto t = addTrack (p, Origin::bateria, "B");
+            auto clip = c ("a.wav", 0, 100);
+            placeClip (p, t, clip);
+
+            ProjectEditor ed;
+            ed.reset (p);
+            expect (! ed.canUndo());
+            expect (! ed.apply ("nada", [] (Project&) { return false; }));
+            expect (! ed.canUndo());
+
+            expect (ed.apply ("apagar", [&] (Project& pr) { return deleteClip (pr, clip.id); }));
+            expect (ed.project().tracks[0].clips.empty());
+            expect (ed.canUndo() && ! ed.canRedo());
+            expect (ed.undo());
+            expectEquals ((int) ed.project().tracks[0].clips.size(), 1);
+            expect (ed.canRedo());
+            expect (ed.redo());
+            expect (ed.project().tracks[0].clips.empty());
+        }
+    }
+};
+
+static TimelineModelTests timelineModelTests;
+
+} // namespace bb
