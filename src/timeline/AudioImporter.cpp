@@ -3,7 +3,6 @@
 #include <algorithm>
 #include <cmath>
 #include <cstring>
-#include <vector>
 
 namespace bb::tl
 {
@@ -28,16 +27,16 @@ namespace
     }
 
     // Le n amostras (estereo; mono duplica) a partir de pos. Alem do fim: zeros.
-    void readStereo (juce::AudioFormatReader& reader, juce::AudioBuffer<float>& out, int offset, int n, juce::int64 pos)
+    void readStereo (juce::AudioFormatReader& reader, juce::AudioBuffer<float>& scratch, juce::AudioBuffer<float>& out,
+                     int offset, int n, juce::int64 pos)
     {
         const auto avail = (int) juce::jlimit<juce::int64> (0, n, reader.lengthInSamples - pos);
         if (avail > 0)
         {
-            juce::AudioBuffer<float> tmp ((int) reader.numChannels, avail);
-            reader.read (&tmp, 0, avail, pos, true, true);
-            const int right = tmp.getNumChannels() > 1 ? 1 : 0;
-            out.copyFrom (0, offset, tmp, 0, 0, avail);
-            out.copyFrom (1, offset, tmp, right, 0, avail);
+            reader.read (&scratch, 0, avail, pos, true, true);
+            const int right = (int) reader.numChannels > 1 ? 1 : 0;
+            out.copyFrom (0, offset, scratch, 0, 0, avail);
+            out.copyFrom (1, offset, scratch, right, 0, avail);
         }
         if (avail < n)
             for (int c = 0; c < 2; ++c)
@@ -82,6 +81,7 @@ ImportResult convertToProjectWav (const juce::File& source, const juce::File& de
     const auto total = reader->lengthInSamples;
     const auto expected = resample ? (juce::int64) std::llround ((double) total / speed) : total;
 
+    juce::AudioBuffer<float> scratch ((int) reader->numChannels, chunkSize);
     bool cancelled = false, writeFailed = false;
     juce::int64 written = 0;
 
@@ -91,7 +91,7 @@ ImportResult convertToProjectWav (const juce::File& source, const juce::File& de
         for (juce::int64 pos = 0; pos < total && ! cancelled && ! writeFailed; pos += chunkSize)
         {
             const auto n = (int) std::min<juce::int64> (chunkSize, total - pos);
-            readStereo (*reader, buf, 0, n, pos);
+            readStereo (*reader, scratch, buf, 0, n, pos);
             writeFailed = ! writer->writeFromAudioSampleBuffer (buf, 0, n);
             written += n;
             cancelled = progress && ! progress ((float) pos / (float) std::max<juce::int64> (1, total));
@@ -109,7 +109,7 @@ ImportResult convertToProjectWav (const juce::File& source, const juce::File& de
             // Garante entrada suficiente (alem do fim do arquivo entram zeros).
             while (held < chunkSize + 8)
             {
-                readStereo (*reader, in, held, chunkSize, readPos);
+                readStereo (*reader, scratch, in, held, chunkSize, readPos);
                 readPos += chunkSize;
                 held += chunkSize;
                 if (held + chunkSize > in.getNumSamples())

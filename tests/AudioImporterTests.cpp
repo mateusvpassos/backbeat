@@ -103,16 +103,57 @@ public:
             expectEquals (b.file.getFileName(), juce::String ("rep (2).wav"));
         }
 
-        beginTest (L"cancelar apaga o temporario");
+        beginTest (L"96000 para 48000 sem descontinuidade nos blocos");
+        {
+            const auto f = src.getChildFile ("sr96.wav");
+            const int n = 100000;
+            juce::AudioBuffer<float> data (2, n);
+            for (int i = 0; i < n; ++i)
+            {
+                const auto v = 0.5f * std::sin (2.0f * juce::MathConstants<float>::pi * 1000.0f * (float) i / 96000.0f);
+                data.setSample (0, i, v);
+                data.setSample (1, i, v);
+            }
+            {
+                juce::WavAudioFormat wav;
+                std::unique_ptr<juce::OutputStream> stream = std::make_unique<juce::FileOutputStream> (f);
+                auto w = wav.createWriterFor (stream, juce::AudioFormatWriterOptions()
+                                                          .withSampleRate (96000.0)
+                                                          .withNumChannels (2)
+                                                          .withBitsPerSample (24));
+                w->writeFromAudioSampleBuffer (data, 0, n);
+            }
+            const auto r = convertToProjectWav (f, dest, 48000);
+            expect (r.ok, r.error);
+            expect (std::abs ((int) r.length - n / 2) <= 2);
+            double rate = 0.0;
+            const auto b = readAll (r.file, rate);
+            expectEquals (b.getNumSamples(), (int) r.length);
+            float maxDiff = 0.0f;
+            for (int i = 1; i < b.getNumSamples(); ++i)
+                maxDiff = std::max (maxDiff, std::abs (b.getSample (0, i) - b.getSample (0, i - 1)));
+            // seno 1 kHz a 48 kHz, amplitude 0.5: passo maximo ~0.0654
+            expect (maxDiff < 0.07f, "maxDiff " + juce::String (maxDiff));
+            expect (maxDiff > 0.05f);
+        }
+
+        beginTest (L"cancelar nao deixa arquivo no destino");
         {
             const auto f = src.getChildFile ("canc.wav");
             bb::testing::writeConstantWav (f, 2, 480000, 0.1f, 0.1f, 48000.0);
+            auto listing = [&]
+            {
+                juce::StringArray names;
+                for (const auto& e : juce::RangedDirectoryIterator (dest, false))
+                    names.add (e.getFile().getFileName());
+                names.sort (false);
+                return names;
+            };
+            const auto before = listing();
             const auto r = convertToProjectWav (f, dest, 48000, [] (float) { return false; });
             expect (! r.ok);
             expect (r.error.isNotEmpty());
-            expect (! dest.getChildFile ("canc.wav").exists());
-            for (const auto& e : juce::RangedDirectoryIterator (dest, false))
-                expect (e.getFile().getFileName().contains ("canc") == false);
+            expect (listing() == before, "destino mudou: " + listing().joinIntoString (","));
         }
 
         dir.deleteRecursively();
