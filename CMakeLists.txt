@@ -96,6 +96,7 @@ target_sources(Backbeat PRIVATE
     src/timeline/Project.cpp
     src/timeline/ProjectJson.cpp
     src/timeline/ProjectEditor.cpp
+    src/timeline/ProjectSession.cpp
     src/timeline/WaveformPeaks.cpp)
 
 target_include_directories(Backbeat PRIVATE src)
@@ -137,9 +138,11 @@ target_sources(BackbeatTests PRIVATE
     tests/WaveformPeaksTests.cpp
     tests/TimelinePlayerTests.cpp
     tests/TimelineEngineTests.cpp
+    tests/ProjectSessionTests.cpp
     src/timeline/Project.cpp
     src/timeline/ProjectJson.cpp
     src/timeline/ProjectEditor.cpp
+    src/timeline/ProjectSession.cpp
     src/timeline/WaveformPeaks.cpp
     src/engine/AudioEngine.cpp
     src/engine/DriftResampler.cpp

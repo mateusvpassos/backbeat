@@ -23,6 +23,15 @@ namespace
 
     float dbToGain (double db) { return db <= -59.95 ? 0.0f : juce::Decibels::decibelsToGain ((float) db); }
 
+    // 44100 -> "44,1"; 48000 -> "48"
+    juce::String khz (double rate)
+    {
+        auto t = juce::String (rate / 1000.0, 2);
+        while (t.containsChar ('.') && (t.endsWithChar ('0') || t.endsWithChar ('.')))
+            t = t.dropLastCharacters (1);
+        return t.replaceCharacter ('.', ',');
+    }
+
     juce::String ms (double samples, double sampleRate)
     {
         if (sampleRate <= 0.0)
@@ -86,7 +95,7 @@ MainComponent::MainComponent (bool previewOnly)
     titleLabel.setText ("Backbeat Studio", juce::dontSendNotification);
     titleLabel.setFont (theme::font (13.5f, theme::Weight::semibold).withExtraKerningFactor (-0.01f));
     titleLabel.setColour (juce::Label::textColourId, theme::text);
-    subtitleLabel.setText (L"bateria eletrônica + VST3, via ASIO", juce::dontSendNotification);
+    subtitleLabel.setText (L"nenhum projeto", juce::dontSendNotification);
     subtitleLabel.setFont (theme::font (12.5f));
     subtitleLabel.setColour (juce::Label::textColourId, textDim);
     logo = juce::Drawable::createFromImageData (BackbeatAssets::icon_svg, BackbeatAssets::icon_svgSize);
@@ -254,6 +263,8 @@ MainComponent::MainComponent (bool previewOnly)
     step ("dispositivo de audio aberto");
     deviceManager.addAudioCallback (&engine);
     deviceManager.addChangeListener (this);
+    if (! preview)
+        prepareTimelinePlayer();
     refreshOutputPairs();
     updateInputCaptions();
 
@@ -292,8 +303,14 @@ MainComponent::MainComponent (bool previewOnly)
         juce::Logger::writeToLog ((isError ? "ERRO gravacao: " : "gravacao: ") + text);
         setStatus (text, isError);
     };
-    recorder.onStateChanged = [this] { updateTransportUi(); };
+    recorder.onStateChanged = [this] { adoptFinishedTake(); updateTransportUi(); };
     recorder.loadLatestTake (recordingsDirectory());
+
+    // Projeto da timeline: o último aberto (se houver); senão é criado na primeira gravação.
+    project.onSaveError = [this] (const juce::String& error) { setStatus (L"Projeto não salvo: " + error, true); };
+    projectEditor.addChangeListener (this);
+    openLastProject();
+    step ("projeto aberto");
 
     // Chrome (F4)
     chromeProcessEditor.setText (settings.get ("chrome", "processo", "chrome.exe").toString(), false);
@@ -343,6 +360,8 @@ MainComponent::~MainComponent()
     stopTimer();
     exportJob.reset(); // cancela uma exportação em andamento
     deviceManager.removeChangeListener (this);
+    projectEditor.removeChangeListener (this);
+    project.onSaveError = nullptr;
 
     releaseHeldKeys();
     if (metronomeSettingsDirty)
@@ -365,6 +384,14 @@ MainComponent::~MainComponent()
     deviceManager.removeAudioCallback (&engine);
     deviceManager.closeAudioDevice();          // 3. para o ASIO
     recorder.poll();                           //    (áudio parado: finaliza WAV, .mid e sessao.json)
+    adoptFinishedTake();                       //    e o take vira clipe no projeto
+    if (project.isOpen() && ! preview)
+    {
+        juce::String error;
+        if (! project.saveNow (error))
+            juce::Logger::writeToLog ("ERRO projeto: " + error);
+    }
+    engine.setTimelinePlayer (nullptr);        //    o player é destruído depois, já desligado
     engine.setPlugin (nullptr);                // 4. destrói o plugin
 }
 
@@ -481,9 +508,16 @@ void MainComponent::showAudioSettings()
         darkTitleBar (*dialog);
 }
 
-void MainComponent::changeListenerCallback (juce::ChangeBroadcaster*)
+void MainComponent::changeListenerCallback (juce::ChangeBroadcaster* source)
 {
+    if (source == &projectEditor)
+    {
+        onProjectChanged();
+        return;
+    }
+
     // Dispositivo mudou (diálogo de áudio, driver resetou, etc.).
+    prepareTimelinePlayer();
     saveDeviceState();
     refreshOutputPairs();
     updateInputCaptions();
@@ -763,7 +797,6 @@ void MainComponent::storeStateFor (const juce::File& file, const juce::String& b
 
 void MainComponent::updatePluginLabels()
 {
-    subtitleLabel.setText (L"bateria eletrônica + " + pluginName + L", via ASIO", juce::dontSendNotification);
     strips[trackDrums]->setCaption (pluginName);
 }
 
@@ -1729,6 +1762,9 @@ void MainComponent::toggleRecord()
         return;
     }
 
+    if (! checkSampleRate() || ! ensureProject())
+        return;
+
     Recorder::Metadata meta;
     meta.profile = profiles.current().name;
     meta.kit = catalog.sourceDescription;
@@ -1751,15 +1787,12 @@ void MainComponent::toggleRecord()
         meta.pluginLatencySamples = p->getLatencySamples();
     }
 
-    // Pasta datada do take (provisório até a timeline ligar o fluxo de projeto).
-    const auto dir = recordingsDirectory();
-    const auto stamp = juce::Time::getCurrentTime().formatted ("%Y-%m-%d %H-%M-%S");
-    auto folder = dir.getChildFile (stamp);
-    for (int n = 2; folder.exists(); ++n)
-        folder = dir.getChildFile (stamp + " (" + juce::String (n) + ")");
-
+    // O take vai para audio/take-N do projeto e começa no cursor.
+    const auto folder = project.nextTakeDir();
     juce::String error;
-    if (! recorder.startRecording (folder, meta, 0, error))
+    if (recorder.startRecording (folder, meta, engine.getPlayhead(), error))
+        recordingTakeDir = folder;
+    else
         setStatus (error, true);
 
     updateTransportUi();
@@ -1772,7 +1805,8 @@ TransportSnapshot MainComponent::transportSnapshot()
     s.countingIn = state == Recorder::State::recording && recorder.isCountingIn();
     s.recording = state == Recorder::State::recording && ! s.countingIn;
     s.playing = engine.getTransportState() == TransportState::playing;
-    s.positionSeconds = (s.recording || s.playing) ? recorder.getPositionSeconds() : 0.0;
+    const double sr = engine.getSampleRate();
+    s.positionSeconds = sr > 0.0 ? (double) engine.getPlayhead() / sr : 0.0;   // cursor da timeline
     s.bpm = engine.getTempo();
     s.beatsPerBar = engine.getBeatsPerBar();
     s.metronomeOn = metronomeOn;
@@ -1797,15 +1831,22 @@ void MainComponent::togglePlay()
         return;
     }
 
-    // Sem timeline ligada ainda: toca do início só o que está ao vivo (metrônomo, entradas, Chrome).
-    if (! engine.requestPlayFrom (0))
-        setStatus (L"O transporte está ocupado.", true);
+    if (! checkSampleRate())
+        return;
+
+    // Toca a timeline a partir do cursor (o motor posiciona o player antes de começar).
+    if (! engine.requestPlayFrom (engine.getPlayhead()))
+        setStatus (L"Não foi possível tocar: transporte ocupado ou disco lento.", true);
 
     updateTransportUi();
 }
 
 void MainComponent::stopTransport()
 {
+    // Já parado: volta o cursor ao início (o botão de voltar e o F8 param no 1º toque, voltam no 2º).
+    if (engine.getTransportState() == TransportState::idle && recorder.getState() == Recorder::State::idle)
+        engine.setPlayhead (0);
+
     if (engine.getTransportState() == TransportState::playing)
         engine.requestStop();
     recorder.stop();
@@ -1871,7 +1912,121 @@ void MainComponent::updateTransportUi()
             break;
     }
 
-    folderLabel.setText (L"Pasta: " + recordingsDirectory().getFullPathName(), juce::dontSendNotification);
+    updateProjectLabels();
+}
+
+// ---------------------------------------------------------------------------
+// Projeto da timeline
+// ---------------------------------------------------------------------------
+
+void MainComponent::openLastProject()
+{
+    const auto path = settings.get ("projeto", "ultimo").toString();
+    if (path.isEmpty())
+        return;
+
+    juce::String error;
+    if (project.open (juce::File (path), error))
+        projectEditor.dispatchPendingMessages();
+    else
+        juce::Logger::writeToLog ("projeto: " + error);
+    updateProjectLabels();
+}
+
+bool MainComponent::ensureProject()
+{
+    if (project.isOpen())
+        return true;
+    if (preview)
+        return false;
+
+    const double sr = engine.getSampleRate();
+    if (sr <= 0.0)
+    {
+        setStatus (L"O dispositivo de áudio não está aberto.", true);
+        return false;
+    }
+
+    const auto dir = recordingsDirectory();
+    const auto base = L"Projeto " + juce::Time::getCurrentTime().formatted ("%Y-%m-%d");
+    auto folder = dir.getChildFile (base);
+    for (int n = 2; folder.exists(); ++n)
+        folder = dir.getChildFile (base + " (" + juce::String (n) + ")");
+
+    juce::String error;
+    if (! project.create (folder, juce::roundToInt (sr), error))
+    {
+        setStatus (error, true);
+        return false;
+    }
+    projectEditor.dispatchPendingMessages();   // taxa, loop e plano já valem para esta gravação
+    settings.set ("projeto", "ultimo", folder.getFullPathName());
+    settings.save();
+    updateProjectLabels();
+    return true;
+}
+
+void MainComponent::onProjectChanged()
+{
+    const auto& p = projectEditor.project();
+
+    if (! preview)
+        project.scheduleSave();
+
+    engine.setExpectedSampleRate (p.sampleRate);
+    engine.setLoop (p.loopStart, p.loopEnd, p.loopOn);
+    timelinePlayer.setPlan (makePlan (p, project.audioDir()));
+
+    for (int i = 0; i < tl::maxTracks; ++i)
+    {
+        const auto* t = i < (int) p.tracks.size() ? &p.tracks[(size_t) i] : nullptr;
+        timelinePlayer.setSlotGain (i, t != nullptr ? juce::Decibels::decibelsToGain (t->gainDb) : 1.0f);
+        timelinePlayer.setSlotMute (i, t != nullptr && t->mute);
+        timelinePlayer.setSlotSolo (i, t != nullptr && t->solo);
+    }
+    updateProjectLabels();
+}
+
+void MainComponent::prepareTimelinePlayer()
+{
+    const double sr = engine.getSampleRate();
+    if (sr <= 0.0 || sr == playerSampleRate)
+        return;   // as filas dependem só da taxa
+
+    engine.setTimelinePlayer (nullptr);        // prepare() só com o player desligado
+    timelinePlayer.prepare (sr, engine.getBlockSize());
+    playerSampleRate = sr;
+    engine.setTimelinePlayer (&timelinePlayer);
+}
+
+void MainComponent::adoptFinishedTake()
+{
+    if (recordingTakeDir == juce::File() || recorder.getState() != Recorder::State::idle)
+        return;
+
+    const auto dir = recordingTakeDir;
+    recordingTakeDir = juce::File();
+    if (const auto* take = recorder.getLastTake(); take != nullptr && take->folder == dir)
+        project.addRecordedTake (*take);   // sem arquivos (take descartado): nada muda
+}
+
+bool MainComponent::checkSampleRate()
+{
+    if (engine.sampleRateMatches())
+        return true;
+
+    setStatus (L"Projeto em " + khz (projectEditor.project().sampleRate) + L" kHz e dispositivo em "
+                   + khz (engine.getSampleRate()) + L" kHz: troque a taxa em Áudio.",
+               true);
+    return false;
+}
+
+void MainComponent::updateProjectLabels()
+{
+    subtitleLabel.setText (project.isOpen() ? project.name() : juce::String (L"nenhum projeto"), juce::dontSendNotification);
+    folderLabel.setText (project.isOpen() ? L"Projeto: " + project.folder().getFullPathName()
+                                          : L"Pasta: " + recordingsDirectory().getFullPathName(),
+                         juce::dontSendNotification);
 }
 
 void MainComponent::chooseRecordingsFolder()

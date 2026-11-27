@@ -1,0 +1,234 @@
+// Testes da fase 2: projeto da timeline no disco (criar, abrir, take vira clipe, importar take antigo).
+
+#include <juce_core/juce_core.h>
+
+#include "TestHelpers.h"
+#include "timeline/ProjectEditor.h"
+#include "timeline/ProjectSession.h"
+
+namespace bb
+{
+
+namespace
+{
+    using namespace tl;
+
+    constexpr int sr = 48000;
+
+    const Track* trackByOrigin (const Project& p, Origin o)
+    {
+        for (const auto& t : p.tracks)
+            if (t.origin == o)
+                return &t;
+        return nullptr;
+    }
+}
+
+class ProjectSessionTests final : public juce::UnitTest
+{
+public:
+    ProjectSessionTests() : juce::UnitTest ("Projeto (sessao)", "timeline") {}
+
+    void runTest() override
+    {
+        const auto root = juce::File::createTempFile ("bb-sessao");
+        root.createDirectory();
+
+        beginTest ("create: projeto.json, audio/ e uma faixa Bateria armada");
+        {
+            ProjectEditor editor;
+            ProjectSession session (editor);
+            const auto folder = root.getChildFile ("Ensaio");
+            juce::String error;
+            expect (session.create (folder, sr, error), error);
+            expect (folder.getChildFile ("projeto.json").existsAsFile());
+            expect (folder.getChildFile ("audio").isDirectory());
+            expect (session.audioDir() == folder.getChildFile ("audio"));
+            expect (session.name() == "Ensaio");
+            const auto& p = editor.project();
+            expectEquals (p.sampleRate, sr);
+            expectEquals ((int) p.tracks.size(), 1);
+            if (p.tracks.size() == 1)
+            {
+                expect (p.tracks[0].origin == Origin::bateria);
+                expect (p.tracks[0].armed);
+                expect (p.tracks[0].name == "Bateria");
+            }
+
+            juce::String error2;
+            expect (! session.create (folder, sr, error2), "pasta com projeto.json: recusa");
+        }
+
+        beginTest (L"nextTakeDir: take-1 até ser criada, depois take-2");
+        {
+            ProjectEditor editor;
+            ProjectSession session (editor);
+            juce::String error;
+            session.create (root.getChildFile ("Takes"), sr, error);
+            const auto a = session.nextTakeDir();
+            const auto b = session.nextTakeDir();
+            expect (a.getFileName() == "take-1");
+            expect (b == a);
+            a.createDirectory();
+            expect (session.nextTakeDir().getFileName() == "take-2");
+            expect (session.nextTakeDir().getParentDirectory() == session.audioDir());
+        }
+
+        beginTest ("addRecordedTake: bateria na faixa armada, entrada 1 numa faixa nova");
+        {
+            ProjectEditor editor;
+            ProjectSession session (editor);
+            juce::String error;
+            session.create (root.getChildFile ("Gravar"), sr, error);
+
+            const auto dir = session.nextTakeDir();
+            dir.createDirectory();
+            testing::writeConstantWav (dir.getChildFile ("bateria.wav"), 2, 1000, 0.1f, 0.1f, sr);
+            testing::writeConstantWav (dir.getChildFile ("entrada-1.wav"), 2, 1200, 0.2f, 0.2f, sr);
+
+            Recorder::Take take;
+            take.folder = dir;
+            take.timelineStart = 4800;
+            take.files.emplace_back (Origin::bateria, dir.getChildFile ("bateria.wav"));
+            take.files.emplace_back (Origin::entrada1, dir.getChildFile ("entrada-1.wav"));
+            session.addRecordedTake (take);
+
+            const auto& p = editor.project();
+            expectEquals ((int) p.tracks.size(), 2);
+            const auto* drums = trackByOrigin (p, Origin::bateria);
+            const auto* in1 = trackByOrigin (p, Origin::entrada1);
+            expect (drums != nullptr && in1 != nullptr);
+            if (drums != nullptr && in1 != nullptr)
+            {
+                expectEquals ((int) drums->clips.size(), 1);
+                expectEquals ((int) in1->clips.size(), 1);
+                if (drums->clips.size() == 1 && in1->clips.size() == 1)
+                {
+                    const auto& d = drums->clips[0];
+                    expectEquals ((int) d.start, 4800);
+                    expectEquals ((int) d.length, 1000);
+                    expectEquals ((int) d.fileLength, 1000);
+                    expect (d.file == "take-1/bateria.wav", d.file);
+                    const auto& e = in1->clips[0];
+                    expectEquals ((int) e.start, 4800);
+                    expectEquals ((int) e.fileLength, 1200);
+                    expect (e.file == "take-1/entrada-1.wav", e.file);
+                }
+                expect (in1->armed, "faixa nova fica armada");
+            }
+            expect (editor.canUndo(), "vira um passo de desfazer");
+
+            Recorder::Take empty;
+            empty.folder = dir;
+            session.addRecordedTake (empty);
+            expectEquals ((int) editor.project().tracks.size(), 2, "take sem arquivos: nada muda");
+        }
+
+        beginTest ("importOldTakeFolder: copia para audio/take-N e cria clipes em 0");
+        {
+            const auto old = root.getChildFile ("2026-11-20 10-00-00");
+            old.createDirectory();
+            testing::writeConstantWav (old.getChildFile ("bateria.wav"), 2, 900, 0.1f, 0.1f, sr);
+            testing::writeConstantWav (old.getChildFile ("chrome.wav"), 2, 700, 0.1f, 0.1f, sr);
+            old.getChildFile ("sessao.json").replaceWithText ("{}");
+
+            ProjectEditor editor;
+            ProjectSession session (editor);
+            juce::String error;
+            session.create (root.getChildFile ("Importar"), sr, error);
+            expect (session.importOldTakeFolder (old, error), error);
+
+            const auto copied = session.audioDir().getChildFile ("take-1");
+            expect (copied.getChildFile ("bateria.wav").existsAsFile());
+            expect (copied.getChildFile ("chrome.wav").existsAsFile());
+            expect (copied.getChildFile ("sessao.json").existsAsFile());
+            expect (old.getChildFile ("bateria.wav").existsAsFile(), "original fica");
+
+            const auto& p = editor.project();
+            const auto* drums = trackByOrigin (p, Origin::bateria);
+            const auto* chrome = trackByOrigin (p, Origin::chrome);
+            expect (drums != nullptr && chrome != nullptr);
+            if (drums != nullptr && chrome != nullptr && drums->clips.size() == 1 && chrome->clips.size() == 1)
+            {
+                expectEquals ((int) drums->clips[0].start, 0);
+                expectEquals ((int) drums->clips[0].length, 900);
+                expect (drums->clips[0].file == "take-1/bateria.wav");
+                expectEquals ((int) chrome->clips[0].start, 0);
+                expectEquals ((int) chrome->clips[0].length, 700);
+            }
+            else
+            {
+                expect (false, L"clipes não criados");
+            }
+
+            const auto noWav = root.getChildFile ("vazia");
+            noWav.createDirectory();
+            juce::String error2;
+            expect (! session.importOldTakeFolder (noWav, error2));
+            expect (error2.isNotEmpty());
+
+            const auto otherRate = root.getChildFile ("44k");
+            otherRate.createDirectory();
+            testing::writeConstantWav (otherRate.getChildFile ("bateria.wav"), 2, 900, 0.1f, 0.1f, 44100);
+            juce::String error3;
+            expect (! session.importOldTakeFolder (otherRate, error3), "taxa diferente: recusa");
+        }
+
+        beginTest ("open devolve o mesmo modelo salvo");
+        {
+            const auto folder = root.getChildFile ("Abrir");
+            Project saved;
+            {
+                ProjectEditor editor;
+                ProjectSession session (editor);
+                juce::String error;
+                session.create (folder, sr, error);
+                const auto dir = session.nextTakeDir();
+                dir.createDirectory();
+                testing::writeConstantWav (dir.getChildFile ("bateria.wav"), 2, 500, 0.1f, 0.1f, sr);
+                Recorder::Take take;
+                take.folder = dir;
+                take.timelineStart = 100;
+                take.files.emplace_back (Origin::bateria, dir.getChildFile ("bateria.wav"));
+                session.addRecordedTake (take);
+                saved = editor.project();
+                expect (session.saveNow (error), error);
+            }
+
+            ProjectEditor editor;
+            ProjectSession session (editor);
+            juce::String error;
+            expect (session.open (folder, error), error);
+            expect (session.folder() == folder);
+            const auto& p = editor.project();
+            expectEquals (p.sampleRate, saved.sampleRate);
+            expectEquals ((int) p.tracks.size(), (int) saved.tracks.size());
+            if (p.tracks.size() == 1 && saved.tracks.size() == 1)
+            {
+                expect (p.tracks[0].id == saved.tracks[0].id);
+                expect (p.tracks[0].armed == saved.tracks[0].armed);
+                expectEquals ((int) p.tracks[0].clips.size(), 1);
+                if (p.tracks[0].clips.size() == 1)
+                {
+                    const auto& a = p.tracks[0].clips[0];
+                    const auto& b = saved.tracks[0].clips[0];
+                    expect (a.id == b.id && a.file == b.file);
+                    expectEquals ((int) a.start, (int) b.start);
+                    expectEquals ((int) a.length, (int) b.length);
+                    expectEquals ((int) a.fileLength, (int) b.fileLength);
+                    expect (! a.missing);
+                }
+            }
+
+            juce::String error2;
+            expect (! session.open (root.getChildFile ("nao-existe"), error2));
+            expect (error2.isNotEmpty());
+        }
+
+        root.deleteRecursively();
+    }
+};
+
+static ProjectSessionTests projectSessionTests;
+
+} // namespace bb

@@ -5,12 +5,15 @@
 #include "engine/AudioEngine.h"
 #include "engine/MidiInputRouter.h"
 #include "engine/PluginHost.h"
+#include "engine/TimelinePlayer.h"
 #include "input/GlobalHotkeys.h"
 #include "mapping/DrumCatalog.h"
 #include "mapping/ProfileManager.h"
 #include "rec/MixExporter.h"
 #include "rec/Recorder.h"
 #include "capture/ChromeCapture.h"
+#include "timeline/ProjectEditor.h"
+#include "timeline/ProjectSession.h"
 #include "ui/BeatIndicator.h"
 #include "ui/ChannelStrip.h"
 #include "ui/LevelMeter.h"
@@ -81,6 +84,15 @@ private:
     void chooseRecordingsFolder();
     juce::File recordingsDirectory() const;
 
+    // Projeto da timeline
+    void openLastProject();                 // projeto.ultimo; na prévia só leitura
+    bool ensureProject();                   // cria "Projeto AAAA-MM-DD" na pasta de gravação se não houver
+    void onProjectChanged();                // salvar, plano do player, taxa e loop do motor
+    void prepareTimelinePlayer();           // dispositivo abriu ou trocou de taxa
+    void adoptFinishedTake();               // take que acabou de gravar vira clipe
+    bool checkSampleRate();                 // taxa do projeto x dispositivo (mensagem na linha de status)
+    void updateProjectLabels();
+
     // Metrônomo, contagem e exportação (F6)
     void setupMetronome();
     void loadMetronomeSettings();
@@ -140,6 +152,11 @@ private:
     juce::AudioDeviceManager deviceManager;
     AudioEngine engine;
     Recorder recorder { engine };
+    tl::ProjectEditor projectEditor;
+    tl::ProjectSession project { projectEditor };
+    TimelinePlayer timelinePlayer;          // desligado do motor antes de prepare() e da destruição
+    double playerSampleRate = 0.0;
+    juce::File recordingTakeDir;            // take em gravação (vira clipe ao terminar)
     ChromeCapture chromeCapture { engine };
     MidiInputRouter midiRouter { engine };
     PluginHost pluginHost;
