@@ -101,7 +101,7 @@ private:
     void updateProjectLabels();
     bool transportIdle() const;             // nem tocando nem gravando
     void seekTo (tl::SamplePos);            // clique na régua/timeline (tocando: para e volta a tocar dali)
-    juce::String sourceCaption (tl::Origin) const;
+    juce::String sourceCaption (const tl::Source&) const;
 
     // Página Gravar: barra de ferramentas (Projeto, + Faixa, Importar áudio, Mixer, Exportar mix)
     void showProjectMenu();
@@ -180,7 +180,7 @@ private:
     TimelinePlayer timelinePlayer;          // desligado do motor antes de prepare() e da destruição
     double playerSampleRate = 0.0;
     juce::File recordingTakeDir;            // take em gravação (vira clipe ao terminar)
-    bool recordingOrigins[5] {};            // origens armadas na timeline quando o take começou (índice = tl::Origin)
+    bool recordingOrigins[4] {};            // origens armadas na timeline quando o take começou (índice = fixedSlot)
     std::optional<tl::SamplePos> pendingSeek;   // clique durante a reprodução: toca dali quando parar
     ChromeCapture chromeCapture { engine };
     MidiInputRouter midiRouter { engine };

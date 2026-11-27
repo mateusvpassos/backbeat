@@ -15,10 +15,10 @@ namespace
 
     constexpr int sr = 48000;
 
-    const Track* trackByOrigin (const Project& p, Origin o)
+    const Track* trackByOrigin (const Project& p, const Source& o)
     {
         for (const auto& t : p.tracks)
-            if (t.origin == o)
+            if (t.source == o)
                 return &t;
         return nullptr;
     }
@@ -50,7 +50,7 @@ public:
             expectEquals ((int) p.tracks.size(), 1);
             if (p.tracks.size() == 1)
             {
-                expect (p.tracks[0].origin == Origin::bateria);
+                expect (p.tracks[0].source == drumsSource());
                 expect (p.tracks[0].armed);
                 expect (p.tracks[0].name == "Bateria");
             }
@@ -89,14 +89,14 @@ public:
             Recorder::Take take;
             take.folder = dir;
             take.timelineStart = 4800;
-            take.files.emplace_back (Origin::bateria, dir.getChildFile ("bateria.wav"));
-            take.files.emplace_back (Origin::entrada1, dir.getChildFile ("entrada-1.wav"));
+            take.files.emplace_back (drumsSource(), dir.getChildFile ("bateria.wav"));
+            take.files.emplace_back (inputSource (0), dir.getChildFile ("entrada-1.wav"));
             session.addRecordedTake (take);
 
             const auto& p = editor.project();
             expectEquals ((int) p.tracks.size(), 2);
-            const auto* drums = trackByOrigin (p, Origin::bateria);
-            const auto* in1 = trackByOrigin (p, Origin::entrada1);
+            const auto* drums = trackByOrigin (p, drumsSource());
+            const auto* in1 = trackByOrigin (p, inputSource (0));
             expect (drums != nullptr && in1 != nullptr);
             if (drums != nullptr && in1 != nullptr)
             {
@@ -145,8 +145,8 @@ public:
             expect (old.getChildFile ("bateria.wav").existsAsFile(), "original fica");
 
             const auto& p = editor.project();
-            const auto* drums = trackByOrigin (p, Origin::bateria);
-            const auto* chrome = trackByOrigin (p, Origin::chrome);
+            const auto* drums = trackByOrigin (p, drumsSource());
+            const auto* chrome = trackByOrigin (p, appSource ("chrome.exe"));
             expect (drums != nullptr && chrome != nullptr);
             if (drums != nullptr && chrome != nullptr && drums->clips.size() == 1 && chrome->clips.size() == 1)
             {
@@ -193,7 +193,7 @@ public:
             expect (dest.getChildFile ("entrada-2.wav").existsAsFile());
             expect (! editor.canUndo(), "copiar não mexe no modelo");
             expect (session.placeCopiedTake (copied, error), error);
-            const auto* in2 = trackByOrigin (editor.project(), Origin::entrada2);
+            const auto* in2 = trackByOrigin (editor.project(), inputSource (1));
             expect (in2 != nullptr && in2->clips.size() == 1);
 
             // Cancelar no meio: a pasta de destino some e os originais ficam intactos.
@@ -230,7 +230,7 @@ public:
             // Enche até 16 faixas (nenhuma armada de entrada 1): o arquivo da entrada 1 fica fora e é contado.
             editor.apply ("encher", [] (Project& p)
             {
-                while (addTrack (p, Origin::importado, "x").isNotEmpty()) {}
+                while (addTrack (p, Source(), "x").isNotEmpty()) {}
                 return true;
             });
             const auto dir = session.nextTakeDir();
@@ -238,7 +238,7 @@ public:
             testing::writeConstantWav (dir.getChildFile ("entrada-1.wav"), 2, 300, 0.1f, 0.1f, sr);
             Recorder::Take take;
             take.folder = dir;
-            take.files.emplace_back (Origin::entrada1, dir.getChildFile ("entrada-1.wav"));
+            take.files.emplace_back (inputSource (0), dir.getChildFile ("entrada-1.wav"));
             expectEquals (session.addRecordedTake (take), 1);
             expectEquals ((int) editor.project().tracks.size(), maxTracks);
 
@@ -266,7 +266,7 @@ public:
                 Recorder::Take take;
                 take.folder = dir;
                 take.timelineStart = 100;
-                take.files.emplace_back (Origin::bateria, dir.getChildFile ("bateria.wav"));
+                take.files.emplace_back (drumsSource(), dir.getChildFile ("bateria.wav"));
                 session.addRecordedTake (take);
                 saved = editor.project();
                 expect (session.saveNow (error), error);

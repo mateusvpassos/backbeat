@@ -47,7 +47,7 @@ public:
         double durationSec = 0.0;
         int noteCount = 0;
         tl::SamplePos timelineStart = 0;                        // posição da timeline em que o take começa
-        std::vector<std::pair<tl::Origin, juce::File>> files;   // WAVs que saíram
+        std::vector<std::pair<tl::Source, juce::File>> files;   // WAVs que saíram
     };
 
     enum class State { idle, recording, finishing };

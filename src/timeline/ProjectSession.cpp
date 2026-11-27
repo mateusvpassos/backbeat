@@ -13,9 +13,9 @@ namespace
     const char* const projectFileName = "projeto.json";
 
     // Arquivos de um take no layout de sempre, com a origem de cada WAV.
-    const std::pair<Origin, const char*> takeWavs[] {
-        { Origin::bateria, "bateria.wav" }, { Origin::chrome, "chrome.wav" },
-        { Origin::entrada1, "entrada-1.wav" }, { Origin::entrada2, "entrada-2.wav" } };
+    const std::pair<Source, const char*> takeWavs[] {
+        { drumsSource(), "bateria.wav" }, { appSource ("chrome.exe"), "chrome.wav" },
+        { inputSource (0), "entrada-1.wav" }, { inputSource (1), "entrada-2.wav" } };
     const char* const takeExtras[] { "bateria.mid", "sessao.json" };
 
     struct WavInfo { SamplePos length = 0; double sampleRate = 0; };
@@ -62,7 +62,7 @@ bool ProjectSession::create (const juce::File& folder, int sampleRate, juce::Str
 
     Project p;
     p.sampleRate = sampleRate;
-    const auto drums = addTrack (p, Origin::bateria, originLabel (Origin::bateria));
+    const auto drums = addTrack (p, drumsSource(), sourceDefaultName (drumsSource()));
     findTrack (p, drums)->armed = true;
 
     if (! saveProject (p, folder.getChildFile (projectFileName), error))
@@ -117,10 +117,10 @@ bool ProjectSession::placeTakeFiles (const juce::String& actionName, const TakeF
     dropped = 0;
 
     // Lê as durações antes (I/O fora da edição).
-    struct NewClip { Origin origin; Clip clip; };
+    struct NewClip { Source source; Clip clip; };
     std::vector<NewClip> clips;
     const auto audio = audioDir();
-    for (const auto& [origin, file] : files)
+    for (const auto& [source, file] : files)
     {
         const auto info = readWavInfo (file);
         if (info.length <= 0)
@@ -131,7 +131,7 @@ bool ProjectSession::placeTakeFiles (const juce::String& actionName, const TakeF
         c.start = start;
         c.length = info.length;
         c.fileLength = info.length;
-        clips.push_back ({ origin, std::move (c) });
+        clips.push_back ({ source, std::move (c) });
     }
     if (clips.empty())
         return false;
@@ -143,14 +143,14 @@ bool ProjectSession::placeTakeFiles (const juce::String& actionName, const TakeF
         {
             juce::String trackId;
             for (const auto& t : p.tracks)
-                if (t.armed && t.origin == nc.origin)
+                if (t.armed && t.source == nc.source)
                 {
                     trackId = t.id;
                     break;
                 }
             if (trackId.isEmpty())
             {
-                trackId = addTrack (p, nc.origin, originLabel (nc.origin));
+                trackId = addTrack (p, nc.source, sourceDefaultName (nc.source));
                 if (trackId.isEmpty())
                 {
                     ++dropped;    // 16 faixas: sem lugar para este arquivo
@@ -177,7 +177,7 @@ bool ProjectSession::copyOldTake (const juce::File& takeFolder, const juce::File
 {
     copied.clear();
     TakeFiles sources;
-    for (const auto& [origin, name] : takeWavs)
+    for (const auto& [source, name] : takeWavs)
     {
         const auto f = takeFolder.getChildFile (name);
         if (! f.existsAsFile())
@@ -191,7 +191,7 @@ bool ProjectSession::copyOldTake (const juce::File& takeFolder, const juce::File
                     + juce::String (projectRate) + L" Hz.";
             return false;
         }
-        sources.emplace_back (origin, f);
+        sources.emplace_back (source, f);
     }
     if (sources.empty())
     {
@@ -207,7 +207,7 @@ bool ProjectSession::copyOldTake (const juce::File& takeFolder, const juce::File
 
     // Copia em blocos de 1 MB, informando o progresso pelo total de bytes (dá para cancelar no meio).
     std::vector<juce::File> all;
-    for (const auto& [origin, f] : sources)
+    for (const auto& [source, f] : sources)
         all.push_back (f);
     for (const auto* name : takeExtras)
         if (const auto f = takeFolder.getChildFile (name); f.existsAsFile())
@@ -253,9 +253,9 @@ bool ProjectSession::copyOldTake (const juce::File& takeFolder, const juce::File
             return fail (L"Abrir take antigo cancelado.");
         if (outcome == Outcome::ioError)
             return fail (L"Não foi possível copiar " + f.getFullPathName());
-        for (const auto& [origin, src] : sources)
+        for (const auto& [source, src] : sources)
             if (src == f)
-                copied.emplace_back (origin, target);
+                copied.emplace_back (source, target);
     }
     return true;
 }

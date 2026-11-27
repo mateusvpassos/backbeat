@@ -7,12 +7,43 @@ namespace bb::tl
 
 namespace
 {
-    Origin originFromId (const juce::String& s)
+    // v1: a origem era um texto fixo.
+    Source sourceFromV1 (const juce::String& s)
     {
-        for (auto o : { Origin::bateria, Origin::chrome, Origin::entrada1, Origin::entrada2 })
-            if (originId (o) == s)
-                return o;
-        return Origin::importado;
+        if (s == "bateria")  return drumsSource();
+        if (s == "chrome")   return appSource ("chrome.exe");
+        if (s == "entrada1") return inputSource (0);
+        if (s == "entrada2") return inputSource (1);
+        return {};
+    }
+
+    Source sourceFromVar (const juce::var& v)
+    {
+        const auto kind = v.getProperty ("tipo", {}).toString();
+        if (kind == "bateria")  return drumsSource();
+        if (kind == "entrada")  return inputSource ((int) v.getProperty ("esq", 0), (int) v.getProperty ("dir", -1));
+        if (kind == "programa") return appSource (v.getProperty ("exe", {}).toString());
+        return {};
+    }
+
+    juce::var sourceToVar (const Source& s)
+    {
+        auto* o = new juce::DynamicObject();
+        switch (s.kind)
+        {
+            case SourceKind::drums: o->setProperty ("tipo", "bateria"); break;
+            case SourceKind::input:
+                o->setProperty ("tipo", "entrada");
+                o->setProperty ("esq", s.inputLeft);
+                o->setProperty ("dir", s.inputRight);
+                break;
+            case SourceKind::app:
+                o->setProperty ("tipo", "programa");
+                o->setProperty ("exe", s.appExe);
+                break;
+            case SourceKind::none: o->setProperty ("tipo", "nenhuma"); break;
+        }
+        return juce::var (o);
     }
 
     juce::var obj (juce::DynamicObject* o) { return juce::var (o); }
@@ -21,7 +52,7 @@ namespace
 juce::var toVar (const Project& p)
 {
     auto* root = new juce::DynamicObject();
-    root->setProperty ("versao", 1);
+    root->setProperty ("versao", 2);
     root->setProperty ("taxa", p.sampleRate);
     root->setProperty ("bpm", p.bpm);
     root->setProperty ("compasso", p.beatsPerBar);
@@ -38,11 +69,12 @@ juce::var toVar (const Project& p)
         auto* to = new juce::DynamicObject();
         to->setProperty ("id", t.id);
         to->setProperty ("nome", t.name);
-        to->setProperty ("origem", originId (t.origin));
+        to->setProperty ("origem", sourceToVar (t.source));
         to->setProperty ("ganhoDb", (double) t.gainDb);
         to->setProperty ("mudo", t.mute);
         to->setProperty ("solo", t.solo);
         to->setProperty ("armada", t.armed);
+        to->setProperty ("ouvir", t.monitor);
 
         juce::Array<juce::var> clips;
         for (const auto& c : t.clips)
@@ -70,7 +102,8 @@ bool fromVar (const juce::var& v, Project& out, juce::String& error)
         error = L"Arquivo de projeto inválido.";
         return false;
     }
-    if ((int) v.getProperty ("versao", 0) != 1)
+    const int version = (int) v.getProperty ("versao", 0);
+    if (version != 1 && version != 2)
     {
         error = L"Versão de projeto não suportada: " + v.getProperty ("versao", 0).toString();
         return false;
@@ -95,7 +128,9 @@ bool fromVar (const juce::var& v, Project& out, juce::String& error)
             Track t;
             t.id = tv.getProperty ("id", {}).toString();
             t.name = tv.getProperty ("nome", {}).toString();
-            t.origin = originFromId (tv.getProperty ("origem", {}).toString());
+            const auto origem = tv.getProperty ("origem", {});
+            t.source = version == 1 ? sourceFromV1 (origem.toString()) : sourceFromVar (origem);
+            t.monitor = version == 1 ? t.source.kind == SourceKind::app : (bool) tv.getProperty ("ouvir", false);
             t.gainDb = (float) (double) tv.getProperty ("ganhoDb", 0.0);
             t.mute = (bool) tv.getProperty ("mudo", false);
             t.solo = (bool) tv.getProperty ("solo", false);

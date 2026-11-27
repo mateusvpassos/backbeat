@@ -14,7 +14,7 @@ namespace
     constexpr int clipInset = 8;          // margem do clipe dentro da linha (topo e base)
     constexpr int labelHeight = 16;
 
-    juce::Colour colourOf (tl::Origin o) { return juce::Colour (tl::originColour (o)); }
+    juce::Colour colourOf (const tl::Source& s) { return juce::Colour (tl::sourceColour (s.kind)); }
 
     void styleSmallButton (juce::TextButton& b, const juce::String& tip, juce::Colour on)
     {
@@ -75,18 +75,18 @@ public:
     void update (const tl::Track& t, bool isSelected, const juce::String& source)
     {
         trackId = t.id;
-        origin = t.origin;
+        trackSource = t.source;
         selected = isSelected;
         if (! name.isBeingEdited())
             name.setText (t.name, juce::dontSendNotification);
         arm.setToggleState (t.armed, juce::dontSendNotification);
-        arm.setEnabled (t.origin != tl::Origin::importado);
-        arm.setTooltip (t.origin == tl::Origin::importado ? juce::String (L"Faixa importada: não grava")
-                                                          : juce::String (L"Armar: grava esta faixa no próximo ●"));
+        arm.setEnabled (t.source.canRecord());
+        arm.setTooltip (! t.source.canRecord() ? juce::String (L"Faixa importada: não grava")
+                                               : juce::String (L"Armar: grava esta faixa no próximo ●"));
         mute.setToggleState (t.mute, juce::dontSendNotification);
         solo.setToggleState (t.solo, juce::dontSendNotification);
         caption.setText (source, juce::dontSendNotification);
-        meter.setBarColour (colourOf (t.origin));
+        meter.setBarColour (colourOf (t.source));
         repaint();
     }
 
@@ -107,7 +107,7 @@ public:
             g.setColour (theme::accent);
             g.fillRect (0, 0, 2, getHeight() - 1);
         }
-        g.setColour (colourOf (origin));
+        g.setColour (colourOf (trackSource));
         g.fillEllipse (12.0f, 10.0f + 6.0f, 10.0f, 10.0f);
     }
 
@@ -154,7 +154,7 @@ private:
     }
 
     TimelineView& owner;
-    tl::Origin origin = tl::Origin::importado;
+    tl::Source trackSource;
     bool selected = false;
     juce::Label name, caption;
     juce::TextButton arm, mute { "M" }, solo { "S" }, more;
@@ -237,7 +237,7 @@ void TimelineView::syncHeaders()
     {
         const auto& t = p.tracks[i];
         headers[i]->update (t, t.id == selectedTrackId,
-                            sourceCaption ? sourceCaption (t.origin) : tl::originLabel (t.origin));
+                            sourceCaption ? sourceCaption (t.source) : tl::sourceDefaultName (t.source));
     }
     layoutHeaders();
 }
@@ -329,7 +329,7 @@ void TimelineView::toggleArm (const juce::String& trackId)
     editor.apply (L"Armar faixa", [&] (tl::Project& p)
     {
         auto* t = tl::findTrack (p, trackId);
-        if (t == nullptr || t->origin == tl::Origin::importado)
+        if (t == nullptr || ! t->source.canRecord())
             return false;
         t->armed = ! t->armed;
         index = (int) (t - p.tracks.data());
@@ -644,7 +644,7 @@ void TimelineView::paintLanes (juce::Graphics& g)
             const auto r = clipBounds (c, i);
             if (r.getRight() < (float) lane.getX() || r.getX() > (float) lane.getRight())
                 continue;
-            paintClip (g, c, t.origin, r, c.id == selectedClipId);
+            paintClip (g, c, t.source, r, c.id == selectedClipId);
         }
     }
 
@@ -666,14 +666,14 @@ void TimelineView::paintLanes (juce::Graphics& g)
         {
             c.length = previewEnd - dragOriginal.start;
         }
-        paintClip (g, c, p.tracks[(size_t) dragToTrack].origin, clipBounds (c, dragToTrack), true);
+        paintClip (g, c, p.tracks[(size_t) dragToTrack].source, clipBounds (c, dragToTrack), true);
     }
 }
 
-void TimelineView::paintClip (juce::Graphics& g, const tl::Clip& c, tl::Origin origin, juce::Rectangle<float> r,
+void TimelineView::paintClip (juce::Graphics& g, const tl::Clip& c, const tl::Source& source, juce::Rectangle<float> r,
                               bool selected)
 {
-    const auto colour = c.missing ? theme::danger : colourOf (origin);
+    const auto colour = c.missing ? theme::danger : colourOf (source);
     g.setColour (colour.withAlpha (c.missing ? 0.06f : 0.12f));
     g.fillRoundedRectangle (r, 6.0f);
     g.setColour (selected ? theme::text : colour.withAlpha (c.missing ? 0.55f : 1.0f));

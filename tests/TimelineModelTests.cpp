@@ -37,7 +37,7 @@ public:
         beginTest ("placeClip numa faixa vazia");
         {
             Project p;
-            const auto t = addTrack (p, Origin::bateria, "Bateria");
+            const auto t = addTrack (p, drumsSource(), "Bateria");
             expect (placeClip (p, t, c ("a.wav", 0, 300)));
             expectEquals ((int) findTrack (p, t)->clips.size(), 1);
         }
@@ -45,7 +45,7 @@ public:
         beginTest ("placeClip no meio de outro divide em tres");
         {
             Project p;
-            const auto t = addTrack (p, Origin::bateria, "B");
+            const auto t = addTrack (p, drumsSource(), "B");
             placeClip (p, t, c ("a.wav", 0, 300));
             placeClip (p, t, c ("b.wav", 100, 100));
             const auto& v = findTrack (p, t)->clips;
@@ -62,7 +62,7 @@ public:
         beginTest ("placeClip corta o fim do antigo");
         {
             Project p;
-            const auto t = addTrack (p, Origin::bateria, "B");
+            const auto t = addTrack (p, drumsSource(), "B");
             placeClip (p, t, c ("a.wav", 0, 300));
             placeClip (p, t, c ("b.wav", 250, 150));
             const auto& v = findTrack (p, t)->clips;
@@ -74,7 +74,7 @@ public:
         beginTest ("placeClip que cobre o antigo apaga");
         {
             Project p;
-            const auto t = addTrack (p, Origin::bateria, "B");
+            const auto t = addTrack (p, drumsSource(), "B");
             placeClip (p, t, c ("a.wav", 100, 100));
             placeClip (p, t, c ("b.wav", 50, 300));
             const auto& v = findTrack (p, t)->clips;
@@ -85,7 +85,7 @@ public:
         beginTest ("placeClip mantem ordenado");
         {
             Project p;
-            const auto t = addTrack (p, Origin::bateria, "B");
+            const auto t = addTrack (p, drumsSource(), "B");
             placeClip (p, t, c ("a.wav", 500, 100));
             placeClip (p, t, c ("b.wav", 0, 100));
             placeClip (p, t, c ("c.wav", 200, 100));
@@ -97,8 +97,8 @@ public:
         beginTest ("moveClip");
         {
             Project p;
-            const auto t1 = addTrack (p, Origin::bateria, "B");
-            const auto t2 = addTrack (p, Origin::chrome, "C");
+            const auto t1 = addTrack (p, drumsSource(), "B");
+            const auto t2 = addTrack (p, appSource ("chrome.exe"), "C");
             auto clip = c ("a.wav", 0, 100);
             placeClip (p, t1, clip);
             expect (! moveClip (p, clip.id, t2, -1));
@@ -112,7 +112,7 @@ public:
         beginTest ("trimClipStart");
         {
             Project p;
-            const auto t = addTrack (p, Origin::bateria, "B");
+            const auto t = addTrack (p, drumsSource(), "B");
             auto clip = c ("a.wav", 0, 300);
             placeClip (p, t, clip);
             expect (trimClipStart (p, clip.id, 50));
@@ -130,7 +130,7 @@ public:
         beginTest ("trimClipEnd");
         {
             Project p;
-            const auto t = addTrack (p, Origin::bateria, "B");
+            const auto t = addTrack (p, drumsSource(), "B");
             auto clip = c ("a.wav", 0, 300);
             placeClip (p, t, clip);
             expect (trimClipEnd (p, clip.id, 200));
@@ -144,7 +144,7 @@ public:
         beginTest ("splitClip");
         {
             Project p;
-            const auto t = addTrack (p, Origin::bateria, "B");
+            const auto t = addTrack (p, drumsSource(), "B");
             auto clip = c ("a.wav", 0, 300);
             placeClip (p, t, clip);
             expect (! splitClip (p, clip.id, 0));
@@ -167,15 +167,15 @@ public:
         {
             Project p;
             for (int i = 0; i < maxTracks; ++i)
-                expect (addTrack (p, Origin::importado, "x").isNotEmpty());
-            expect (addTrack (p, Origin::importado, "x").isEmpty());
+                expect (addTrack (p, Source(), "x").isNotEmpty());
+            expect (addTrack (p, Source(), "x").isEmpty());
         }
 
         beginTest ("JSON ida e volta");
         {
             Project p;
             p.bpm = 93.5; p.beatsPerBar = 3; p.loopStart = 10; p.loopEnd = 99; p.loopOn = true;
-            const auto t = addTrack (p, Origin::entrada2, L"Guitarra");
+            const auto t = addTrack (p, inputSource (1), L"Guitarra");
             auto* tr = findTrack (p, t);
             tr->gainDb = -4.5f; tr->mute = true; tr->solo = true; tr->armed = true;
             auto clip = c (L"take1.wav", 1000, 200);
@@ -193,7 +193,7 @@ public:
             if (q.tracks.size() == 1)
             {
                 const auto& a = q.tracks[0];
-                expect (a.id == t && a.name == L"Guitarra" && a.origin == Origin::entrada2);
+                expect (a.id == t && a.name == L"Guitarra" && a.source == inputSource (1));
                 expectEquals (a.gainDb, -4.5f);
                 expect (a.mute && a.solo && a.armed);
                 expectEquals ((int) a.clips.size(), 1);
@@ -207,9 +207,102 @@ public:
             }
 
             auto v = toVar (p);
-            v.getDynamicObject()->setProperty ("versao", 2);
+            v.getDynamicObject()->setProperty ("versao", 3);
             expect (! fromVar (v, q, err));
             expect (err.isNotEmpty());
+        }
+
+        beginTest ("origem generica: monitor padrao, setTrackSource e nomes");
+        {
+            Project p;
+            const auto app = addTrack (p, appSource ("Chrome.exe"), "x");
+            const auto in = addTrack (p, inputSource (0), "y");
+            expect (findTrack (p, app)->monitor);
+            expect (findTrack (p, app)->source.appExe == "chrome.exe");
+            expect (! findTrack (p, in)->monitor);
+
+            findTrack (p, in)->armed = true;
+            expect (setTrackSource (p, in, Source{}));
+            expect (! findTrack (p, in)->armed);
+            expect (setTrackSource (p, in, appSource ("spotify.exe")));
+            expect (findTrack (p, in)->monitor);
+            expect (! setTrackSource (p, "nao-existe", Source{}));
+
+            expect (sourceDefaultName (inputSource (0, 1)) == L"Entrada 1+2");
+            expect (sourceDefaultName (inputSource (2)) == L"Entrada 3");
+            expect (sourceDefaultName (appSource ("spotify.exe")) == L"spotify");
+            expect (sourceDefaultName (drumsSource()) == L"Bateria");
+            expect (sourceDefaultName (Source{}) == L"Faixa");
+            expect (inputSource (0, 1).isStereo() && ! inputSource (0).isStereo() && drumsSource().isStereo());
+            expect (! Source{}.canRecord() && drumsSource().canRecord());
+            expect (! drumsSource().canMonitor() && inputSource (0).canMonitor() && appSource ("a.exe").canMonitor());
+        }
+
+        beginTest ("JSON v2: origem estereo, ouvir, ganho e versao");
+        {
+            Project p;
+            const auto t = addTrack (p, inputSource (2, 3), "Teclado");
+            auto* tr = findTrack (p, t);
+            tr->monitor = true; tr->gainDb = -6.0f; tr->solo = true;
+
+            const auto v = toVar (p);
+            expectEquals ((int) v.getProperty ("versao", 0), 2);
+            Project q;
+            juce::String err;
+            expect (fromVar (juce::JSON::parse (juce::JSON::toString (v)), q, err), err);
+            expectEquals ((int) q.tracks.size(), 1);
+            if (q.tracks.size() == 1)
+            {
+                const auto& a = q.tracks[0];
+                expect (a.source == inputSource (2, 3));
+                expect (a.monitor && a.solo);
+                expectEquals (a.gainDb, -6.0f);
+            }
+        }
+
+        beginTest ("JSON v1 migra as 5 origens antigas para v2");
+        {
+            const auto track = [] (const char* id, const char* nm, const char* origin, double gain)
+            {
+                return juce::String ("{\"id\":\"") + id + "\",\"nome\":\"" + nm + "\",\"origem\":\"" + origin
+                       + "\",\"ganhoDb\":" + juce::String (gain)
+                       + ",\"mudo\":false,\"solo\":false,\"armada\":false,\"clipes\":[{\"id\":\"c" + id
+                       + "\",\"arquivo\":\"take-1/" + id + ".wav\",\"inicio\":10,\"deslocamento\":0,\"duracao\":100,"
+                         "\"duracaoArquivo\":100}]}";
+            };
+            const auto text = juce::String ("{\"versao\":1,\"taxa\":48000,\"bpm\":120,\"compasso\":4,"
+                                            "\"loop\":{\"inicio\":0,\"fim\":0,\"ligado\":false},\"faixas\":[")
+                              + track ("a", "Bateria", "bateria", 0) + "," + track ("b", "Chrome", "chrome", -3)
+                              + "," + track ("c", "Entrada 1", "entrada1", -1.5) + ","
+                              + track ("d", "Entrada 2", "entrada2", 2) + "," + track ("e", "Importado", "importado", 0)
+                              + "]}";
+
+            Project p;
+            juce::String err;
+            expect (fromVar (juce::JSON::parse (text), p, err), err);
+            expectEquals ((int) p.tracks.size(), 5);
+            if (p.tracks.size() == 5)
+            {
+                expect (p.tracks[0].source == drumsSource());
+                expect (p.tracks[1].source == appSource ("chrome.exe") && p.tracks[1].monitor);
+                expect (p.tracks[2].source == inputSource (0) && ! p.tracks[2].monitor);
+                expect (p.tracks[3].source == inputSource (1));
+                expect (p.tracks[4].source == Source{});
+            }
+
+            Project q;
+            expect (fromVar (juce::JSON::parse (juce::JSON::toString (toVar (p))), q, err), err);
+            expectEquals ((int) toVar (p).getProperty ("versao", 0), 2);
+            expectEquals ((int) q.tracks.size(), 5);
+            if (q.tracks.size() == 5)
+                for (size_t i = 0; i < 5; ++i)
+                {
+                    expect (q.tracks[i].source == p.tracks[i].source);
+                    expect (q.tracks[i].name == p.tracks[i].name);
+                    expectEquals (q.tracks[i].gainDb, p.tracks[i].gainDb);
+                    expectEquals ((int) q.tracks[i].clips.size(), 1);
+                    expect (q.tracks[i].clips[0].file == p.tracks[i].clips[0].file);
+                }
         }
 
         beginTest ("loadProject marca arquivo ausente");
@@ -220,7 +313,7 @@ public:
             dir.getChildFile ("audio/existe.wav").create();
 
             Project p;
-            const auto t = addTrack (p, Origin::bateria, "B");
+            const auto t = addTrack (p, drumsSource(), "B");
             placeClip (p, t, c ("existe.wav", 0, 100));
             placeClip (p, t, c ("sumiu.wav", 200, 100));
             juce::String err;
@@ -239,7 +332,7 @@ public:
         beginTest ("ProjectEditor desfazer e refazer");
         {
             Project p;
-            const auto t = addTrack (p, Origin::bateria, "B");
+            const auto t = addTrack (p, drumsSource(), "B");
             auto clip = c ("a.wav", 0, 100);
             placeClip (p, t, clip);
 
@@ -262,7 +355,7 @@ public:
         beginTest ("ProjectEditor setMeta muda tempo sem entrar no desfazer");
         {
             Project p;
-            const auto t = addTrack (p, Origin::bateria, "B");
+            const auto t = addTrack (p, drumsSource(), "B");
             auto clip = c ("a.wav", 0, 100);
             placeClip (p, t, clip);
 

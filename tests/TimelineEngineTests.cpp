@@ -388,7 +388,7 @@ public:
                 expectEquals ((int) take->files.size(), 1);
                 if (take->files.size() == 1)
                 {
-                    expect (take->files[0].first == tl::Origin::bateria);
+                    expect (take->files[0].first == tl::drumsSource());
                     expect (take->files[0].second == dir.getChildFile ("bateria.wav"));
                     expect (take->files[0].second.existsAsFile());
                 }

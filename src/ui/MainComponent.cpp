@@ -14,6 +14,19 @@ namespace bb
 
 namespace
 {
+    // Posição fixa da origem nas 4 fontes de hoje (bateria, chrome, entrada 1, entrada 2); -1 = sem gravação.
+    int fixedSlot (const tl::Source& s)
+    {
+        switch (s.kind)
+        {
+            case tl::SourceKind::drums: return 0;
+            case tl::SourceKind::app:   return 1;
+            case tl::SourceKind::input: return s.inputLeft == 0 ? 2 : s.inputLeft == 1 ? 3 : -1;
+            case tl::SourceKind::none:  break;
+        }
+        return -1;
+    }
+
     // Cores e estilos da família (ui/Theme.h).
     const juce::Colour& background = theme::bg;
     const juce::Colour& panel = theme::panel;
@@ -201,7 +214,7 @@ MainComponent::MainComponent (bool previewOnly)
     timeline->getPlayhead     = [this] { return engine.getPlayhead(); };
     timeline->onSeek          = [this] (tl::SamplePos pos) { seekTo (pos); };
     timeline->onFilesDropped  = [this] (const juce::StringArray& files) { importAudio (files); };
-    timeline->sourceCaption   = [this] (tl::Origin o) { return sourceCaption (o); };
+    timeline->sourceCaption   = [this] (const tl::Source& s) { return sourceCaption (s); };
     timeline->onStatus        = [this] (const juce::String& text) { setStatus (text); };
     timeline->onArmChanged    = [this] (int)
     {
@@ -1052,10 +1065,9 @@ void MainComponent::timerCallback()
             float peak = timelinePlayer.takeSlotPeak (i);
             if (t.armed)
             {
-                const int live = t.origin == tl::Origin::bateria ? trackDrums
-                               : t.origin == tl::Origin::chrome ? trackChrome
-                               : t.origin == tl::Origin::entrada1 ? trackInput1
-                               : t.origin == tl::Origin::entrada2 ? trackInput1 + 1 : -1;
+                const int slot = fixedSlot (t.source);
+                const int live = slot == 0 ? trackDrums : slot == 1 ? trackChrome
+                               : slot == 2 ? trackInput1 : slot == 3 ? trackInput1 + 1 : -1;
                 if (live >= 0)
                     peak = juce::jmax (peak, livePeaks[live]);
             }
@@ -1825,18 +1837,18 @@ void MainComponent::toggleRecord()
         return;
 
     // As faixas armadas da timeline decidem o que entra: a origem de cada uma escolhe a fonte gravada.
-    bool armed[5] {};
+    constexpr int slotDrums = 0, slotChrome = 1, slotInput1 = 2;
+    bool armed[4] {};
     for (const auto& t : projectEditor.project().tracks)
-        if (t.armed && t.origin != tl::Origin::importado)
-            armed[(int) t.origin] = true;
-    if (! armed[(int) tl::Origin::bateria] && ! armed[(int) tl::Origin::chrome]
-        && ! armed[(int) tl::Origin::entrada1] && ! armed[(int) tl::Origin::entrada2])
+        if (t.armed && fixedSlot (t.source) >= 0)
+            armed[fixedSlot (t.source)] = true;
+    if (! armed[slotDrums] && ! armed[slotChrome] && ! armed[slotInput1] && ! armed[slotInput1 + 1])
     {
         setStatus (L"Arme uma faixa (●) na timeline para gravar.", true);
         return;
     }
-    if (armed[(int) tl::Origin::chrome] && ! chromeCapture.isEnabled() && ! armed[(int) tl::Origin::bateria]
-        && ! armed[(int) tl::Origin::entrada1] && ! armed[(int) tl::Origin::entrada2])
+    if (armed[slotChrome] && ! chromeCapture.isEnabled() && ! armed[slotDrums]
+        && ! armed[slotInput1] && ! armed[slotInput1 + 1])
     {
         setStatus (L"Só a faixa do Chrome está armada e a captura do Chrome está desligada: ligue a captura na página Bateria.", true);
         return;
@@ -1846,7 +1858,7 @@ void MainComponent::toggleRecord()
     meta.profile = profiles.current().name;
     meta.kit = catalog.sourceDescription;
     meta.midiTiming = engine.getMidiTiming() == AudioEngine::MidiTiming::steady ? "estavel" : "rapido";
-    meta.recordChrome = armed[(int) tl::Origin::chrome] && chromeCapture.isEnabled();
+    meta.recordChrome = armed[slotChrome] && chromeCapture.isEnabled();
     meta.chromeProcess = chromeCapture.getExeName();
     meta.inputCompensationSamples = inputCompensationSamples();
     meta.bpm = engine.getTempo();
@@ -1855,7 +1867,7 @@ void MainComponent::toggleRecord()
     for (int k = 0; k < numInputTracks; ++k)
     {
         auto& strip = *strips[trackInput1 + k];
-        meta.recordInput[k] = armed[(int) tl::Origin::entrada1 + k];
+        meta.recordInput[k] = armed[slotInput1 + k];
         meta.inputName[k] = strip.getName();
     }
     if (auto* p = engine.getPlugin())
@@ -1871,7 +1883,7 @@ void MainComponent::toggleRecord()
     {
         recordingTakeDir = folder;
         std::copy (std::begin (armed), std::end (armed), std::begin (recordingOrigins));
-        if (armed[(int) tl::Origin::chrome] && ! chromeCapture.isEnabled())
+        if (armed[slotChrome] && ! chromeCapture.isEnabled())
             setStatus (L"Faixa do Chrome armada, mas a captura está desligada (ligue na página Bateria).", true);
     }
     else
@@ -2062,17 +2074,16 @@ void MainComponent::seekTo (tl::SamplePos pos)
     timeline->markDirty();
 }
 
-juce::String MainComponent::sourceCaption (tl::Origin o) const
+juce::String MainComponent::sourceCaption (const tl::Source& s) const
 {
-    switch (o)
+    switch (s.kind)
     {
-        case tl::Origin::bateria:  return L"Bateria · " + pluginName;
-        case tl::Origin::chrome:   return L"Chrome · " + chromeCapture.getExeName()
-                                          + (chromeCapture.isEnabled() ? juce::String() : juce::String (L" (captura desligada)"));
-        case tl::Origin::entrada1:
-        case tl::Origin::entrada2:
+        case tl::SourceKind::drums: return L"Bateria · " + pluginName;
+        case tl::SourceKind::app:   return L"Chrome · " + chromeCapture.getExeName()
+                                           + (chromeCapture.isEnabled() ? juce::String() : juce::String (L" (captura desligada)"));
+        case tl::SourceKind::input:
         {
-            const int k = o == tl::Origin::entrada1 ? 0 : 1;
+            const int k = juce::jmax (0, s.inputLeft);
             juce::String channel = L"sem canal";
             if (auto* device = deviceManager.getCurrentAudioDevice())
             {
@@ -2084,7 +2095,7 @@ juce::String MainComponent::sourceCaption (tl::Origin o) const
             }
             return L"Entrada " + juce::String (k + 1) + L" · " + channel;
         }
-        case tl::Origin::importado: break;
+        case tl::SourceKind::none: break;
     }
     return L"Importado";
 }
@@ -2140,7 +2151,7 @@ void MainComponent::adoptFinishedTake()
     {
         // Só as origens armadas viram clipe (a bateria.wav sempre sai do gravador; desarmada, fica só no disco).
         auto armedOnly = *take;
-        std::erase_if (armedOnly.files, [this] (const auto& f) { return ! recordingOrigins[(int) f.first]; });
+        std::erase_if (armedOnly.files, [this] (const auto& f) { return ! recordingOrigins[juce::jmax (0, fixedSlot (f.first))]; });
         const int dropped = project.addRecordedTake (armedOnly);   // sem arquivos (take descartado): nada muda
         if (dropped > 0)
             setStatus (L"Limite de " + juce::String (tl::maxTracks) + L" faixas: " + juce::String (dropped)
@@ -2351,19 +2362,21 @@ void MainComponent::showProjectMenu()
 void MainComponent::showAddTrackMenu()
 {
     juce::PopupMenu menu;
-    const tl::Origin origins[] { tl::Origin::bateria, tl::Origin::entrada1, tl::Origin::entrada2, tl::Origin::chrome,
-                                 tl::Origin::importado };
-    for (auto o : origins)
-        menu.addItem (1 + (int) o, tl::originLabel (o));
+    const std::pair<tl::Source, juce::String> origins[] {
+        { tl::drumsSource(), L"Bateria" }, { tl::inputSource (0), L"Entrada 1" }, { tl::inputSource (1), L"Entrada 2" },
+        { tl::appSource ("chrome.exe"), L"Chrome" }, { tl::Source(), L"Importado" } };
+    for (int i = 0; i < 5; ++i)
+        menu.addItem (1 + i, origins[i].second);
 
     juce::Component::SafePointer<MainComponent> safe (this);
-    menu.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (&addTrackButton), [safe] (int id)
+    menu.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (&addTrackButton), [safe, origins] (int id)
     {
         if (safe == nullptr || id <= 0 || ! safe->ensureProject())
             return;
-        const auto origin = (tl::Origin) (id - 1);
-        if (! safe->projectEditor.apply (L"Nova faixa", [origin] (tl::Project& p)
-                                         { return tl::addTrack (p, origin, tl::originLabel (origin)).isNotEmpty(); }))
+        const auto source = origins[id - 1].first;
+        const auto label = origins[id - 1].second;
+        if (! safe->projectEditor.apply (L"Nova faixa", [source, label] (tl::Project& p)
+                                         { return tl::addTrack (p, source, label).isNotEmpty(); }))
             safe->setStatus (L"Limite de " + juce::String (tl::maxTracks) + L" faixas: apague uma faixa para criar outra.", true);
     });
 }
@@ -2551,7 +2564,7 @@ void MainComponent::importAudio (const juce::StringArray& paths)
                     auto trackId = targetTrack;
                     if (trackId.isEmpty() || tl::findTrack (p, trackId) == nullptr)
                     {
-                        trackId = tl::addTrack (p, tl::Origin::importado, r.file.getFileNameWithoutExtension());
+                        trackId = tl::addTrack (p, tl::Source(), r.file.getFileNameWithoutExtension());
                         if (trackId.isEmpty())
                         {
                             ++dropped;   // 16 faixas

@@ -36,7 +36,7 @@ public:
     std::function<void (tl::SamplePos)> onSeek;
     std::function<void (juce::StringArray)> onFilesDropped;
     std::function<void (int trackIndex)> onArmChanged;
-    std::function<juce::String (tl::Origin)> sourceCaption;    // "Entrada 1 · UMC22"
+    std::function<juce::String (const tl::Source&)> sourceCaption;    // "Entrada 1 · UMC22"
     std::function<void (const juce::String&)> onStatus;
 
     void setAudioDir (const juce::File&);     // pasta audio/ do projeto; File() = nenhum projeto aberto
@@ -101,7 +101,7 @@ private:
     // Pintura
     void paintRuler (juce::Graphics&);
     void paintLanes (juce::Graphics&);
-    void paintClip (juce::Graphics&, const tl::Clip&, tl::Origin, juce::Rectangle<float>, bool selected);
+    void paintClip (juce::Graphics&, const tl::Clip&, const tl::Source&, juce::Rectangle<float>, bool selected);
     void paintWaveform (juce::Graphics&, const tl::Clip&, juce::Colour, juce::Rectangle<float>);
     void paintPlayhead (juce::Graphics&);
 

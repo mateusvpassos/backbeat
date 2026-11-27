@@ -40,7 +40,7 @@ public:
     // copia para audio/take-N e cria os clipes em 0, por origem. Atalho de copyOldTake + placeCopiedTake.
     bool importOldTakeFolder (const juce::File& takeFolder, juce::String& error);
 
-    using TakeFiles = std::vector<std::pair<Origin, juce::File>>;
+    using TakeFiles = std::vector<std::pair<Source, juce::File>>;
 
     // Só disco, sem tocar no modelo (pode rodar numa juce::Thread): confere taxa e copia os arquivos do take
     // antigo para destDir (criada se preciso; apagada se falhar ou for cancelada), em blocos. progress (0..1)

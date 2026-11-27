@@ -11,11 +11,30 @@ namespace bb::tl
 using SamplePos = std::int64_t;
 constexpr int maxTracks = 16;
 
-enum class Origin { bateria, chrome, entrada1, entrada2, importado };
+enum class SourceKind { none, drums, input, app };
 
-juce::String originId (Origin);
-juce::String originLabel (Origin);
-std::uint32_t originColour (Origin);
+// De onde a faixa grava/escuta. Entrada: canais do dispositivo (inputRight -1 = mono).
+struct Source
+{
+    SourceKind kind = SourceKind::none;
+    int inputLeft = -1, inputRight = -1;
+    juce::String appExe;                   // ex. "chrome.exe" (minúsculas)
+
+    bool operator== (const Source& o) const
+    {
+        return kind == o.kind && inputLeft == o.inputLeft && inputRight == o.inputRight && appExe == o.appExe;
+    }
+    bool isStereo() const { return kind == SourceKind::drums || kind == SourceKind::app
+                                   || (kind == SourceKind::input && inputRight >= 0); }
+    bool canRecord() const { return kind != SourceKind::none; }
+    bool canMonitor() const { return kind == SourceKind::input || kind == SourceKind::app; }
+};
+
+Source drumsSource();
+Source inputSource (int left, int right = -1);
+Source appSource (const juce::String& exe);
+juce::String sourceDefaultName (const Source&);   // "Bateria", "Entrada 1", "Entrada 1+2", "chrome", "Faixa"
+std::uint32_t sourceColour (SourceKind);
 
 struct Clip
 {
@@ -27,9 +46,9 @@ struct Clip
 struct Track
 {
     juce::String id, name;
-    Origin origin = Origin::importado;
+    Source source;
     float gainDb = 0;
-    bool mute = false, solo = false, armed = false;
+    bool mute = false, solo = false, armed = false, monitor = false;
     std::vector<Clip> clips;
 };
 
@@ -48,7 +67,8 @@ Track* findTrack (Project&, const juce::String& trackId);
 Clip* findClip (Project&, const juce::String& clipId, Track** owner = nullptr);
 const Track* findTrack (const Project&, const juce::String& trackId);
 const Clip* findClip (const Project&, const juce::String& clipId);
-juce::String addTrack (Project&, Origin, const juce::String& name);   // "" se já há maxTracks
+juce::String addTrack (Project&, const Source&, const juce::String& name);   // "" se já há maxTracks; monitor = app
+bool setTrackSource (Project&, const juce::String& trackId, const Source&);   // monitor ao padrão da origem; desarma se none
 bool removeTrack (Project&, const juce::String& trackId);
 bool placeClip (Project&, const juce::String& trackId, Clip clip);    // sobrescreve [start, start+length)
 bool moveClip (Project&, const juce::String& clipId, const juce::String& toTrackId, SamplePos newStart);

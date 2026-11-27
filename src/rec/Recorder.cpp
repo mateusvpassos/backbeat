@@ -240,12 +240,14 @@ void Recorder::finishRecording()
     take->folder = currentFolder;
     take->noteCount = liveNoteCount;
     take->timelineStart = currentTimelineStart;
-    take->files.emplace_back (tl::Origin::bateria, currentFolder.getChildFile ("bateria.wav"));
+    take->files.emplace_back (tl::drumsSource(), currentFolder.getChildFile ("bateria.wav"));
     if (hadChrome)
-        take->files.emplace_back (tl::Origin::chrome, currentFolder.getChildFile ("chrome.wav"));
+        take->files.emplace_back (tl::appSource (currentMeta.chromeProcess.isEmpty() ? juce::String ("chrome.exe")
+                                                                                   : currentMeta.chromeProcess),
+                                  currentFolder.getChildFile ("chrome.wav"));
     for (int k = 0; k < numInputTracks; ++k)
         if (hadInput[k])
-            take->files.emplace_back (k == 0 ? tl::Origin::entrada1 : tl::Origin::entrada2,
+            take->files.emplace_back (tl::inputSource (k),
                                       currentFolder.getChildFile ("entrada-" + juce::String (k + 1) + ".wav"));
 
     for (const auto& r : recorded)
