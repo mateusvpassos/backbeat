@@ -91,7 +91,8 @@ private:
 
     // Projeto da timeline
     void openLastProject();                 // projeto.ultimo; na prévia só leitura
-    void projectOpened (const juce::File& folder);   // depois de criar/abrir: configurações, cursor e zoom
+    void projectOpened (const juce::File& folder, bool isNew = false);   // depois de criar/abrir: configurações, cursor e zoom (novo: tempo das configurações)
+    void setProjectMeta();                  // BPM/compasso do motor -> projeto (sem desfazer)
     bool ensureProject();                   // cria "Projeto AAAA-MM-DD" na pasta de gravação se não houver
     void onProjectChanged();                // salvar, plano do player, taxa e loop do motor
     void prepareTimelinePlayer();           // dispositivo abriu ou trocou de taxa

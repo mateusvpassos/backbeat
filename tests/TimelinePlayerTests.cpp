@@ -37,6 +37,28 @@ namespace
         return file;
     }
 
+    // Rampa: amostra i vale i / 100000 (nos dois canais).
+    float rampAt (tl::SamplePos i) { return (float) i / 100000.0f; }
+
+    juce::File writeRampWav (const juce::String& name, int length)
+    {
+        const auto file = tempWav (name);
+        juce::AudioBuffer<float> data (2, length);
+        for (int i = 0; i < length; ++i)
+            for (int ch = 0; ch < 2; ++ch)
+                data.setSample (ch, i, rampAt (i));
+
+        juce::WavAudioFormat wav;
+        file.deleteFile();
+        std::unique_ptr<juce::OutputStream> stream = std::make_unique<juce::FileOutputStream> (file);
+        auto w = wav.createWriterFor (stream, juce::AudioFormatWriterOptions()
+                                                  .withSampleRate (rate)
+                                                  .withNumChannels (2)
+                                                  .withBitsPerSample (24));
+        w->writeFromAudioSampleBuffer (data, 0, length);
+        return file;
+    }
+
     PlaybackPlan planWith (std::initializer_list<std::pair<int, PlannedClip>> clips)
     {
         PlaybackPlan p;
@@ -163,6 +185,29 @@ public:
             for (auto v : out) maxAbs = std::max (maxAbs, std::abs (v));
             expectEquals (maxAbs, 0.0f);
             expect (p.getUnderruns() > 0);
+        }
+
+        beginTest (L"underrun: descarta o que faltou e segue alinhado com a timeline");
+        {
+            const auto ramp = writeRampWav ("backbeat-tlp-rampa.wav", 48000);
+            TimelinePlayer p;
+            p.prepare (rate, block);
+            p.setPlan (planWith ({ { 0, { ramp, 0, 0, 48000 } } }));
+            bool same = true;
+            const auto starved = renderBlocks (p, 1, same);   // filas vazias: bloco [0, 256) em silêncio
+            expect (p.getUnderruns() == 1);
+            float maxAbs = 0;
+            for (auto v : starved) maxAbs = std::max (maxAbs, std::abs (v));
+            expectEquals (maxAbs, 0.0f);
+
+            p.fillNowForTests();
+            const auto out = renderBlocks (p, 4, same);       // timeline [256, 1280)
+            int bad = 0;
+            for (int i = 0; i < (int) out.size(); ++i)
+                bad += near (out[(size_t) i], rampAt (block + i)) ? 0 : 1;
+            expectEquals (bad, 0, L"amostra na posição P = clipe em P");
+            expect (p.getUnderruns() == 1);
+            ramp.deleteFile();
         }
 
         beginTest (L"setPlan durante o render segue o plano novo depois de 1 s");

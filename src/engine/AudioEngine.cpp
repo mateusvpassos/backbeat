@@ -389,6 +389,7 @@ bool AudioEngine::requestRecord (const RecordTargets& targets)
             return false;
     }
     playhead.store (requestedTargets.timelineStart);
+    transportOrigin.store (requestedTargets.timelineStart);
     resourcesReleased.store (false);
     pendingRequest.store (reqRecord, std::memory_order_release);
     return true;
@@ -410,9 +411,21 @@ bool AudioEngine::requestPlayFrom (tl::SamplePos start)
             return false;
     }
     playhead.store (requestedPlayStart);
+    transportOrigin.store (requestedPlayStart);
     resourcesReleased.store (false);
     pendingRequest.store (reqPlay, std::memory_order_release);
     return true;
+}
+
+bool AudioEngine::playbackReachedEnd (tl::SamplePos end) const noexcept
+{
+    if (getTransportState() != TransportState::playing || transportOrigin.load() >= end)
+        return false;
+    const auto pos = playhead.load (std::memory_order_relaxed);
+    // requestedLoop* só muda em requestPlayFrom (thread de mensagens): é o loop desta reprodução.
+    if (requestedLoopOn && requestedLoopEnd > requestedLoopStart && pos >= requestedLoopStart && pos < requestedLoopEnd)
+        return false;
+    return pos >= end;
 }
 
 void AudioEngine::setPlayhead (tl::SamplePos pos) noexcept
@@ -617,6 +630,7 @@ void AudioEngine::endTransport()
         w = nullptr;
     if (auto* p = timelinePlayer.load())
         p->setRunning (false);
+    playhead.store (transportOrigin.load (std::memory_order_relaxed), std::memory_order_relaxed);   // como o Audacity
     transportState.store ((int) TransportState::idle, std::memory_order_release);
     resourcesReleased.store (true, std::memory_order_release);
 }

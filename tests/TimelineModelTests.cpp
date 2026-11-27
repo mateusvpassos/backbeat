@@ -258,6 +258,48 @@ public:
             expect (ed.redo());
             expect (ed.project().tracks[0].clips.empty());
         }
+
+        beginTest ("ProjectEditor setMeta muda tempo sem entrar no desfazer");
+        {
+            Project p;
+            const auto t = addTrack (p, Origin::bateria, "B");
+            auto clip = c ("a.wav", 0, 100);
+            placeClip (p, t, clip);
+
+            ProjectEditor ed;
+            ed.reset (p);
+            expect (ed.setMeta (90.0, 3));
+            expectEquals (ed.project().bpm, 90.0);
+            expectEquals (ed.project().beatsPerBar, 3);
+            expect (! ed.canUndo());
+            expect (! ed.setMeta (90.0, 3), "sem mudanca");
+
+            expect (ed.apply ("apagar", [&] (Project& pr) { return deleteClip (pr, clip.id); }));
+            expect (ed.setMeta (140.0, 4));
+            expect (ed.undo());
+            expectEquals ((int) ed.project().tracks[0].clips.size(), 1);
+            expectEquals (ed.project().bpm, 140.0);   // desfazer a edicao nao volta o tempo
+            expectEquals (ed.project().beatsPerBar, 4);
+        }
+
+        beginTest ("loadProject usa o .tmp quando falta o projeto.json");
+        {
+            const auto dir = juce::File::createTempFile ("bbproj");
+            dir.createDirectory();
+            Project p;
+            p.bpm = 77.0;
+            juce::String err;
+            const auto json = dir.getChildFile ("projeto.json");
+            expect (saveProject (p, json, err), err);
+            expect (saveProject (p, json, err), err);   // substitui um projeto.json existente
+            expect (! dir.getChildFile ("projeto.json.tmp").exists());
+            expect (json.moveFileTo (dir.getChildFile ("projeto.json.tmp")));
+
+            Project q;
+            expect (loadProject (json, q, err), err);
+            expectEquals (q.bpm, 77.0);
+            dir.deleteRecursively();
+        }
     }
 };
 

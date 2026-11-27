@@ -123,10 +123,9 @@ public:
             rig.engine.requestStop();
             rig.run (1);
             expect (rig.engine.getTransportState() == TransportState::idle);
-            const auto stoppedAt = rig.engine.getPlayhead();
-            expectEquals ((int) stoppedAt, 24000 + 400 * block, L"parado: cursor fica onde parou");
+            expectEquals ((int) rig.engine.getPlayhead(), 24000, L"parado: cursor volta ao início do play");
             rig.run (3);
-            expectEquals ((int) rig.engine.getPlayhead(), (int) stoppedAt);
+            expectEquals ((int) rig.engine.getPlayhead(), 24000);
 
             rig.engine.setPlayhead (1000);
             expectEquals ((int) rig.engine.getPlayhead(), 1000, L"parado: dá para mover o cursor");
@@ -207,10 +206,38 @@ public:
 
             rig.engine.requestStop();
             rig.run (1);
+            expectEquals ((int) rig.engine.getPlayhead(), 2000, L"fim da gravação: cursor volta ao início do take");
             writer->finish();
             file.deleteFile();
         }
         rampFile.deleteFile();
+
+        beginTest (L"fim do projeto: tocar avisa que chegou ao fim, exceto dentro do loop");
+        {
+            Rig rig { { quarterFile, 0, 0, 4800 } };
+            expect (rig.engine.requestPlayFrom (1000));
+            rig.run (10);                                   // 1000 + 2560 < 4800
+            expect (! rig.engine.playbackReachedEnd (4800));
+            rig.run (20);                                   // passou de 4800
+            expect (rig.engine.playbackReachedEnd (4800));
+            rig.engine.requestStop();
+            rig.run (1);
+            expectEquals ((int) rig.engine.getPlayhead(), 1000);
+            expect (! rig.engine.playbackReachedEnd (4800), L"parado nunca chega ao fim");
+
+            rig.engine.setLoop (0, 9600, true);             // loop passa do fim do projeto
+            expect (rig.engine.requestPlayFrom (0));
+            rig.run (30);                                   // 7680: dentro do loop
+            expect (! rig.engine.playbackReachedEnd (4800));
+            rig.engine.requestStop();
+            rig.run (1);
+
+            expect (rig.engine.requestPlayFrom (6000));     // começou depois do fim: não para
+            rig.run (4);
+            expect (! rig.engine.playbackReachedEnd (4800));
+            rig.engine.requestStop();
+            rig.run (1);
+        }
 
         beginTest (L"gravar no cursor 96000: timeline toca, WAV com a duração do take e clique no tempo 4");
         {

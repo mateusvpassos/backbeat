@@ -16,6 +16,7 @@ public:
     const Project& project() const { return current; }
     void reset (Project);                                                   // limpa o histórico
     bool apply (const juce::String& actionName, std::function<bool (Project&)> edit);   // false = nada mudou
+    bool setMeta (double bpm, int beatsPerBar);   // tempo/compasso: muda o projeto sem entrar no desfazer
     bool undo();
     bool redo();
     bool canUndo() const { return history.canUndo(); }

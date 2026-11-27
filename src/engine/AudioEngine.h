@@ -154,9 +154,13 @@ public:
     bool requestPlayFrom (tl::SamplePos start);
     void requestStop() noexcept;
 
-    // Cursor da timeline. Parado: última posição (onde parou ou o último pedido); setPlayhead só parado.
+    // Cursor da timeline. Ao parar (ou no fim da gravação) volta para onde o tocar/gravar começou;
+    // setPlayhead só parado.
     tl::SamplePos getPlayhead() const noexcept { return playhead.load (std::memory_order_relaxed); }
     void setPlayhead (tl::SamplePos pos) noexcept;
+    // Thread de mensagens: tocando (não gravando), começou antes de `end` e o cursor passou de `end`, fora
+    // do trecho do loop ativo. Quem chama decide parar (o motor nunca para sozinho na thread de áudio).
+    bool playbackReachedEnd (tl::SamplePos end) const noexcept;
     // Loop do cursor (mesma regra do TimelinePlayer: volta em `end` se ligado, end > start e cursor < end).
     // Só guarda: vale a partir do próximo requestPlayFrom, que copia o loop para o transporte e para o
     // player (cue). Nunca muda no meio da reprodução; a gravação nunca dá a volta.
@@ -263,6 +267,7 @@ private:
 
     // Cursor e loop
     std::atomic<tl::SamplePos> playhead { 0 };
+    std::atomic<tl::SamplePos> transportOrigin { 0 };   // início do último tocar/gravar (endTransport volta para cá)
     std::atomic<tl::SamplePos> loopStart { 0 }, loopEnd { 0 };
     std::atomic<bool> loopOn { false };
     std::atomic<int> expectedSampleRate { 0 };

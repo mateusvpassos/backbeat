@@ -79,6 +79,7 @@ private:
 
     std::array<SlotControl, tl::maxTracks> controls;
     std::atomic<std::int64_t> underruns { 0 };
+    std::atomic<tl::SamplePos> deficit { 0 };   // amostras que faltaram num underrun (render descarta depois; cue zera)
     std::atomic<bool> running { false }, cueing { false }, rendering { false }, hasPlan { false };
 
     Loop requestedLoop;                    // só a thread de mensagens

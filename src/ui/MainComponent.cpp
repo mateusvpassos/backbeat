@@ -1028,6 +1028,11 @@ void MainComponent::timerCallback()
     transportBar->refresh();
     pollJob();
 
+    // Tocar para sozinho no fim do projeto (exceto dentro do loop); o cursor volta ao início do play.
+    if (! pendingSeek && recorder.getState() == Recorder::State::idle
+        && engine.playbackReachedEnd (tl::projectEnd (projectEditor.project())))
+        engine.requestStop();
+
     // Clique na timeline durante a reprodução: assim que o transporte parar, toca a partir dali.
     if (pendingSeek && engine.getTransportState() == TransportState::idle)
     {
@@ -2000,12 +2005,15 @@ bool MainComponent::ensureProject()
         setStatus (error, true);
         return false;
     }
-    projectOpened (folder);   // taxa, loop e plano já valem para esta gravação
+    projectOpened (folder, true);   // taxa, loop e plano já valem para esta gravação
     return true;
 }
 
-void MainComponent::projectOpened (const juce::File& folder)
+void MainComponent::projectOpened (const juce::File& folder, bool isNew)
 {
+    if (isNew)   // metronomo.* é o padrão de projeto novo
+        projectEditor.setMeta (juce::jlimit (30.0, 300.0, (double) settings.get ("metronomo", "bpm", 120.0)),
+                               juce::jlimit (2, 7, (int) settings.get ("metronomo", "compasso", 4)));
     projectEditor.dispatchPendingMessages();
     settings.set ("projeto", "ultimo", folder.getFullPathName());
     settings.save();
@@ -2090,6 +2098,12 @@ void MainComponent::onProjectChanged()
 
     engine.setExpectedSampleRate (p.sampleRate);
     engine.setLoop (p.loopStart, p.loopEnd, p.loopOn);
+    if (project.isOpen())   // tempo e compasso moram no projeto: o clique segue a grade da timeline
+    {
+        engine.setTempo (p.bpm);
+        engine.setBeatsPerBar (p.beatsPerBar);
+        signatureCombo.setSelectedId (p.beatsPerBar, juce::dontSendNotification);
+    }
     timelinePlayer.setPlan (makePlan (p, project.audioDir()));
     timeline->setAudioDir (project.audioDir());
 
@@ -2177,6 +2191,7 @@ void MainComponent::setupMetronome()
     signatureCombo.onChange = [this]
     {
         engine.setBeatsPerBar (signatureCombo.getSelectedId());
+        setProjectMeta();
         saveMetronomeSettings();
     };
 
@@ -2232,7 +2247,14 @@ void MainComponent::setBpm (double bpm)
     if (tempoLocked())
         return;
     engine.setTempo (juce::jlimit (30.0, 300.0, bpm));
+    setProjectMeta();
     metronomeSettingsDirty = true;   // arrastando: salvo pelo timer
+}
+
+void MainComponent::setProjectMeta()
+{
+    if (project.isOpen() && ! preview)
+        projectEditor.setMeta (engine.getTempo(), engine.getBeatsPerBar());
 }
 
 void MainComponent::setMetronomeOn (bool on)
@@ -2268,6 +2290,7 @@ void MainComponent::tapTempo()
     const double interval = (tapTimes.back() - tapTimes.front()) / (double) (tapTimes.size() - 1);
     const double bpm = juce::jlimit (30.0, 300.0, std::round (60.0 / interval));
     engine.setTempo (bpm);
+    setProjectMeta();
     saveMetronomeSettings();
     setStatus ("Tap: " + juce::String ((int) bpm) + " BPM");
 }
@@ -2379,7 +2402,7 @@ void MainComponent::newProject()
             return;
         }
         safe->settings.set ("gravacao", "pasta", folder.getParentDirectory().getFullPathName());
-        safe->projectOpened (folder);
+        safe->projectOpened (folder, true);
         safe->setStatus (L"Projeto criado: " + safe->project.name());
     });
 }

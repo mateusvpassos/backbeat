@@ -72,6 +72,7 @@ bool TimelinePlayer::cue (tl::SamplePos startPos, int timeoutMs)
         const juce::ScopedLock sl (fillLock);   // nenhum produtor escrevendo
         for (auto& f : fifos)
             f->reset();
+        deficit.store (0);
         writePos = startPos;
         loop = requestedLoop;
     }
@@ -113,9 +114,23 @@ void TimelinePlayer::render (juce::AudioBuffer<float>& mixBus, int numSamples) n
         return;
     }
 
-    const int n = juce::jmin (minReady(), numSamples);
+    // Depois de um underrun, descarta o que faltou para seguir alinhado com o cursor (pulo curto, sem deriva).
+    auto owed = deficit.load (std::memory_order_relaxed);
+    if (owed > 0)
+    {
+        const int skip = (int) juce::jmin ((tl::SamplePos) minReady(), owed);
+        for (auto& f : fifos)
+            f->finishedRead (skip);
+        owed -= skip;
+    }
+
+    const int n = owed > 0 ? 0 : juce::jmin (minReady(), numSamples);
     if (n < numSamples)
+    {
         underruns.fetch_add (1, std::memory_order_relaxed);
+        owed += numSamples - n;
+    }
+    deficit.store (owed, std::memory_order_relaxed);
 
     bool anySolo = false;
     for (auto& c : controls)
@@ -217,7 +232,7 @@ void TimelinePlayer::fillAvailable()
 
     adoptPendingPlan();
 
-    for (;;)
+    while (! threadShouldExit())
     {
         const int space = minFree();
         if (space <= 0)

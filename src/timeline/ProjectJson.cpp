@@ -133,7 +133,7 @@ bool saveProject (const Project& p, const juce::File& projectJson, juce::String&
 
     const auto tmp = projectJson.getSiblingFile (projectJson.getFileName() + ".tmp");
     if (! tmp.replaceWithText (juce::JSON::toString (toVar (p)), false, false, "\n")
-        || ! tmp.moveFileTo (projectJson))
+        || ! tmp.replaceFileIn (projectJson))
     {
         tmp.deleteFile();
         error = L"Não foi possível gravar o projeto.";
@@ -144,14 +144,18 @@ bool saveProject (const Project& p, const juce::File& projectJson, juce::String&
 
 bool loadProject (const juce::File& projectJson, Project& out, juce::String& error)
 {
-    if (! projectJson.existsAsFile())
+    // Sem projeto.json mas com o .tmp (queda no meio de um salvamento): carrega o .tmp.
+    auto source = projectJson;
+    if (! source.existsAsFile())
+        source = projectJson.getSiblingFile (projectJson.getFileName() + ".tmp");
+    if (! source.existsAsFile())
     {
         error = L"Projeto não encontrado.";
         return false;
     }
 
     juce::var parsed;
-    if (juce::JSON::parse (projectJson.loadFileAsString(), parsed).failed())
+    if (juce::JSON::parse (source.loadFileAsString(), parsed).failed())
     {
         error = L"O arquivo do projeto está corrompido.";
         return false;
