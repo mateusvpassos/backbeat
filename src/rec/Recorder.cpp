@@ -64,7 +64,8 @@ double Recorder::getPositionSeconds() const
 // Gravar
 // ---------------------------------------------------------------------------
 
-bool Recorder::startRecording (const juce::File& recordingsDir, const Metadata& meta, juce::String& error)
+bool Recorder::startRecording (const juce::File& takeDir, const Metadata& meta, tl::SamplePos timelineStart,
+                               juce::String& error)
 {
     if (state != State::idle)
     {
@@ -80,9 +81,8 @@ bool Recorder::startRecording (const juce::File& recordingsDir, const Metadata& 
     }
 
     startedAt = juce::Time::getCurrentTime();
-    auto folder = recordingsDir.getChildFile (startedAt.formatted ("%Y-%m-%d %H-%M-%S"));
-    for (int n = 2; folder.exists(); ++n)
-        folder = recordingsDir.getChildFile (startedAt.formatted ("%Y-%m-%d %H-%M-%S") + " (" + juce::String (n) + ")");
+    const auto folder = takeDir;
+    currentFolder = folder;
 
     if (! folder.createDirectory())
     {
@@ -101,6 +101,7 @@ bool Recorder::startRecording (const juce::File& recordingsDir, const Metadata& 
         if (chromeWriter == nullptr)
         {
             finishAllWriters();
+            deleteTakeFiles();
             return false;
         }
     }
@@ -115,6 +116,7 @@ bool Recorder::startRecording (const juce::File& recordingsDir, const Metadata& 
         if (inputWriters[k] == nullptr)
         {
             finishAllWriters();
+            deleteTakeFiles();
             return false;
         }
     }
@@ -125,8 +127,8 @@ bool Recorder::startRecording (const juce::File& recordingsDir, const Metadata& 
     recorded.clear();
     liveNoteCount = 0;
     midiDroppedAtStart = engine.getRecordedMidiDropped();
-    currentFolder = folder;
     currentMeta = meta;
+    currentTimelineStart = timelineStart;
     recordSampleRate = sr;
 
     RecordTargets targets;
@@ -137,12 +139,14 @@ bool Recorder::startRecording (const juce::File& recordingsDir, const Metadata& 
     targets.pluginLatency = meta.pluginLatencySamples;
     targets.inputCompensation = meta.inputCompensationSamples;
     targets.countInBeats = juce::jmax (0, meta.countInBars) * juce::jmax (1, meta.beatsPerBar);
+    targets.timelineStart = timelineStart;
 
     if (! engine.requestRecord (targets))
     {
         finishAllWriters();
-        folder.deleteRecursively();
-        error = L"O transporte está ocupado.";
+        deleteTakeFiles();
+        error = engine.sampleRateMatches() ? juce::String (L"O transporte está ocupado.")
+                                           : juce::String (L"A taxa de amostragem do dispositivo é diferente da do projeto.");
         return false;
     }
 
@@ -150,6 +154,15 @@ bool Recorder::startRecording (const juce::File& recordingsDir, const Metadata& 
     message (targets.countInBeats > 0 ? juce::String (L"Contagem... a gravação começa no tempo 1.")
                                       : L"Gravando em " + folder.getFileName());
     return true;
+}
+
+void Recorder::deleteTakeFiles()
+{
+    // Só o que esta gravação cria; a pasta do take é de quem chamou (apagada só se ficou vazia).
+    for (const auto* name : { "bateria.wav", "chrome.wav", "entrada-1.wav", "entrada-2.wav", "bateria.mid", "sessao.json" })
+        currentFolder.getChildFile (name).deleteFile();
+    if (currentFolder.isDirectory() && currentFolder.getNumberOfChildFiles (juce::File::findFilesAndDirectories) == 0)
+        currentFolder.deleteFile();
 }
 
 void Recorder::drainRecordedMidi()
@@ -173,7 +186,7 @@ void Recorder::finishRecording()
     if (duration <= 0.0 && recorded.empty())
     {
         finishAllWriters();
-        currentFolder.deleteRecursively();
+        deleteTakeFiles();
         message (L"Gravação cancelada antes de começar.");
         return;
     }
@@ -213,6 +226,14 @@ void Recorder::finishRecording()
     auto take = std::make_unique<Take>();
     take->folder = currentFolder;
     take->noteCount = liveNoteCount;
+    take->timelineStart = currentTimelineStart;
+    take->files.emplace_back (tl::Origin::bateria, currentFolder.getChildFile ("bateria.wav"));
+    if (hadChrome)
+        take->files.emplace_back (tl::Origin::chrome, currentFolder.getChildFile ("chrome.wav"));
+    for (int k = 0; k < numInputTracks; ++k)
+        if (hadInput[k])
+            take->files.emplace_back (k == 0 ? tl::Origin::entrada1 : tl::Origin::entrada2,
+                                      currentFolder.getChildFile ("entrada-" + juce::String (k + 1) + ".wav"));
 
     for (const auto& r : recorded)
     {
@@ -314,69 +335,12 @@ void Recorder::finishRecording()
 }
 
 // ---------------------------------------------------------------------------
-// Tocar
-// ---------------------------------------------------------------------------
-
-bool Recorder::startPlayback (juce::String& error)
-{
-    if (state != State::idle)
-    {
-        error = L"Pare antes de tocar.";
-        return false;
-    }
-
-    if (lastTake == nullptr)
-    {
-        error = L"Nada gravado ainda.";
-        return false;
-    }
-
-    if (lastTake->events.empty())
-    {
-        error = L"O último take não tem notas (o áudio está em " + lastTake->folder.getFileName() + ").";
-        return false;
-    }
-
-    const double sr = engine.getSampleRate();
-    if (sr <= 0.0)
-    {
-        error = L"O dispositivo de áudio não está aberto.";
-        return false;
-    }
-
-    auto events = lastTake->events;
-    takefiles::addMissingNoteOffs (events);
-
-    playback.clear();
-    playback.reserve (events.size());
-    for (const auto& e : events)
-    {
-        TimedMidi t;
-        t.samplePos = (std::uint64_t) std::llround (juce::jmax (0.0, e.timeSec) * sr);
-        t.size = e.size;
-        for (int i = 0; i < 3; ++i)
-            t.data[i] = e.data[i];
-        playback.push_back (t);
-    }
-
-    if (! engine.requestPlay (playback.data(), (int) playback.size()))
-    {
-        error = L"O transporte está ocupado.";
-        return false;
-    }
-
-    setState (State::playing);
-    message (L"Tocando " + lastTake->folder.getFileName());
-    return true;
-}
-
-// ---------------------------------------------------------------------------
 // Parar e acompanhar
 // ---------------------------------------------------------------------------
 
 void Recorder::stop()
 {
-    if (state != State::recording && state != State::playing)
+    if (state != State::recording)
         return;
 
     finishingFrom = state;
@@ -397,16 +361,6 @@ void Recorder::poll()
             setState (State::finishing);
         }
     }
-    else if (state == State::playing)
-    {
-        if (engine.takeResourcesReleased()) // o take acabou
-        {
-            playback.clear();
-            setState (State::idle);
-            message (L"Fim do take.");
-        }
-        return;
-    }
 
     if (state != State::finishing)
         return;
@@ -420,8 +374,6 @@ void Recorder::poll()
 
     if (finishingFrom == State::recording)
         finishRecording();
-    else
-        playback.clear();
 
     setState (State::idle);
 }

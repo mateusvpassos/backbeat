@@ -967,7 +967,8 @@ void MainComponent::timerCallback()
     }
 
     recorder.poll();
-    if (recorder.getState() != Recorder::State::idle || timerTicks % 10 == 0)
+    if (recorder.getState() != Recorder::State::idle || engine.getTransportState() == TransportState::playing
+        || timerTicks % 10 == 0)
         updateTransportUi();
     updateMetronomeUi();
     transportBar->refresh();
@@ -1750,8 +1751,15 @@ void MainComponent::toggleRecord()
         meta.pluginLatencySamples = p->getLatencySamples();
     }
 
+    // Pasta datada do take (provisório até a timeline ligar o fluxo de projeto).
+    const auto dir = recordingsDirectory();
+    const auto stamp = juce::Time::getCurrentTime().formatted ("%Y-%m-%d %H-%M-%S");
+    auto folder = dir.getChildFile (stamp);
+    for (int n = 2; folder.exists(); ++n)
+        folder = dir.getChildFile (stamp + " (" + juce::String (n) + ")");
+
     juce::String error;
-    if (! recorder.startRecording (recordingsDirectory(), meta, error))
+    if (! recorder.startRecording (folder, meta, 0, error))
         setStatus (error, true);
 
     updateTransportUi();
@@ -1763,7 +1771,7 @@ TransportSnapshot MainComponent::transportSnapshot()
     const auto state = recorder.getState();
     s.countingIn = state == Recorder::State::recording && recorder.isCountingIn();
     s.recording = state == Recorder::State::recording && ! s.countingIn;
-    s.playing = state == Recorder::State::playing;
+    s.playing = engine.getTransportState() == TransportState::playing;
     s.positionSeconds = (s.recording || s.playing) ? recorder.getPositionSeconds() : 0.0;
     s.bpm = engine.getTempo();
     s.beatsPerBar = engine.getBeatsPerBar();
@@ -1777,29 +1785,29 @@ TransportSnapshot MainComponent::transportSnapshot()
 
 void MainComponent::togglePlay()
 {
-    const auto state = recorder.getState();
-
-    if (state == Recorder::State::playing)
+    if (engine.getTransportState() == TransportState::playing)
     {
         stopTransport();
         return;
     }
 
-    if (state != Recorder::State::idle)
+    if (recorder.getState() != Recorder::State::idle)
     {
         setStatus (L"Pare a gravação antes de tocar.", true);
         return;
     }
 
-    juce::String error;
-    if (! recorder.startPlayback (error))
-        setStatus (error, true);
+    // Sem timeline ligada ainda: toca do início só o que está ao vivo (metrônomo, entradas, Chrome).
+    if (! engine.requestPlayFrom (0))
+        setStatus (L"O transporte está ocupado.", true);
 
     updateTransportUi();
 }
 
 void MainComponent::stopTransport()
 {
+    if (engine.getTransportState() == TransportState::playing)
+        engine.requestStop();
     recorder.stop();
     updateTransportUi();
 }
@@ -1840,16 +1848,16 @@ void MainComponent::updateTransportUi()
             break;
         }
 
-        case Recorder::State::playing:
-            transportInfoLabel.setText (L"▶ Tocando o último take pelo plugin", juce::dontSendNotification);
-            break;
-
         case Recorder::State::finishing:
             transportInfoLabel.setText (L"Salvando...", juce::dontSendNotification);
             break;
 
         case Recorder::State::idle:
-            if (take != nullptr)
+            if (engine.getTransportState() == TransportState::playing)
+            {
+                transportInfoLabel.setText (L"▶ Tocando", juce::dontSendNotification);
+            }
+            else if (take != nullptr)
             {
                 transportInfoLabel.setText (L"Último take: " + take->folder.getFileName() + L" · "
                                                 + juce::String (take->noteCount) + L" notas · "

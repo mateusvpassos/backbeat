@@ -1,4 +1,4 @@
-// Testes da F3: gravação sincronizada (MIDI x áudio), reprodução e arquivos do take.
+// Testes da F3: gravação sincronizada (MIDI x áudio) e arquivos do take.
 // Usa um dispositivo falso e um plugin falso que solta um impulso na amostra exata de cada nota.
 
 #include <juce_audio_formats/juce_audio_formats.h>
@@ -8,6 +8,7 @@
 #include "rec/DiskWriter.h"
 #include "rec/TakeFiles.h"
 #include "capture/LoopbackStream.h"
+#include "TestHelpers.h"
 
 #include <vector>
 
@@ -19,31 +20,7 @@ namespace
     constexpr double testRate = 44100.0;
     constexpr int testBlock = 256;
 
-    // Dispositivo de áudio que não toca nada: só informa taxa e buffer ao AudioEngine.
-    class FakeDevice final : public juce::AudioIODevice
-    {
-    public:
-        FakeDevice() : juce::AudioIODevice ("Falso", "Teste") {}
-        juce::StringArray getOutputChannelNames() override { return { "1", "2" }; }
-        juce::StringArray getInputChannelNames() override { return {}; }
-        juce::Array<double> getAvailableSampleRates() override { return { testRate }; }
-        juce::Array<int> getAvailableBufferSizes() override { return { testBlock }; }
-        int getDefaultBufferSize() override { return testBlock; }
-        juce::String open (const juce::BigInteger&, const juce::BigInteger&, double, int) override { return {}; }
-        void close() override {}
-        bool isOpen() override { return true; }
-        void start (juce::AudioIODeviceCallback*) override {}
-        void stop() override {}
-        bool isPlaying() override { return true; }
-        juce::String getLastError() override { return {}; }
-        int getCurrentBufferSizeSamples() override { return testBlock; }
-        double getCurrentSampleRate() override { return testRate; }
-        int getCurrentBitDepth() override { return 32; }
-        juce::BigInteger getActiveOutputChannels() const override { return 3; }
-        juce::BigInteger getActiveInputChannels() const override { return 0; }
-        int getOutputLatencyInSamples() override { return 0; }
-        int getInputLatencyInSamples() override { return 0; }
-    };
+    using testing::FakeDevice;
 
     // Plugin que, para cada note-on, escreve 1.0 na amostra da nota + `latency` (simula latência própria).
     class ImpulsePlugin final : public juce::AudioPluginInstance
@@ -153,7 +130,7 @@ namespace
             return hits;
         }
 
-        FakeDevice device;
+        FakeDevice device { testRate, testBlock };
         AudioEngine engine;
         juce::AudioBuffer<float> out;
     };
@@ -320,35 +297,6 @@ public:
             expect (h.engine.getTransportState() == TransportState::idle);
             writer->finish();
             file.deleteFile();
-        }
-
-        beginTest (L"reprodução toca cada nota na amostra certa");
-        {
-            Harness h (0);
-            h.runBlock();
-
-            std::vector<TimedMidi> events;
-            for (const std::uint64_t pos : { 10ull, 300ull, 1000ull })
-            {
-                TimedMidi e;
-                e.samplePos = pos;
-                e.size = 3;
-                e.data[0] = 0x99;
-                e.data[1] = 38;
-                e.data[2] = 90;
-                events.push_back (e);
-            }
-
-            expect (h.engine.requestPlay (events.data(), (int) events.size()));
-
-            std::vector<int> hits;
-            for (int block = 0; block < 8; ++block)
-                for (int i : h.runBlock())
-                    hits.push_back (block * testBlock + i);
-
-            expect (hits == std::vector<int> { 10, 300, 1000 }, L"posições tocadas diferentes das gravadas");
-            expect (h.engine.getTransportState() == TransportState::idle, "fim do take volta para parado");
-            expect (h.engine.takeResourcesReleased());
         }
     }
 };

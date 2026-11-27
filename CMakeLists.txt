@@ -136,6 +136,7 @@ target_sources(BackbeatTests PRIVATE
     tests/TimelineModelTests.cpp
     tests/WaveformPeaksTests.cpp
     tests/TimelinePlayerTests.cpp
+    tests/TimelineEngineTests.cpp
     src/timeline/Project.cpp
     src/timeline/ProjectJson.cpp
     src/timeline/ProjectEditor.cpp

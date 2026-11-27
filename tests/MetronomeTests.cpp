@@ -5,6 +5,7 @@
 #include "engine/AudioEngine.h"
 #include "rec/DiskWriter.h"
 #include "rec/MixExporter.h"
+#include "TestHelpers.h"
 
 #include <cmath>
 #include <vector>
@@ -17,30 +18,7 @@ namespace
     constexpr double rate = 44100.0;
     constexpr int block = 256;
 
-    class SilentDevice final : public juce::AudioIODevice
-    {
-    public:
-        SilentDevice() : juce::AudioIODevice ("Falso", "Teste") {}
-        juce::StringArray getOutputChannelNames() override { return { "1", "2" }; }
-        juce::StringArray getInputChannelNames() override { return {}; }
-        juce::Array<double> getAvailableSampleRates() override { return { rate }; }
-        juce::Array<int> getAvailableBufferSizes() override { return { block }; }
-        int getDefaultBufferSize() override { return block; }
-        juce::String open (const juce::BigInteger&, const juce::BigInteger&, double, int) override { return {}; }
-        void close() override {}
-        bool isOpen() override { return true; }
-        void start (juce::AudioIODeviceCallback*) override {}
-        void stop() override {}
-        bool isPlaying() override { return true; }
-        juce::String getLastError() override { return {}; }
-        int getCurrentBufferSizeSamples() override { return block; }
-        double getCurrentSampleRate() override { return rate; }
-        int getCurrentBitDepth() override { return 32; }
-        juce::BigInteger getActiveOutputChannels() const override { return 3; }
-        juce::BigInteger getActiveInputChannels() const override { return 0; }
-        int getOutputLatencyInSamples() override { return 0; }
-        int getInputLatencyInSamples() override { return 0; }
-    };
+    using testing::FakeDevice;
 
     // Motor sem plugin (a bateria grava silêncio); guarda toda a saída do canal esquerdo.
     struct Rig
@@ -87,7 +65,7 @@ namespace
             return p;
         }
 
-        SilentDevice device;
+        FakeDevice device { rate, block };
         AudioEngine engine;
         juce::AudioBuffer<float> out;
         std::vector<float> output;
@@ -103,20 +81,7 @@ namespace
 
     void writeConstantWav (const juce::File& file, int channels, int length, float left, float right)
     {
-        juce::AudioBuffer<float> data (channels, length);
-        for (int i = 0; i < length; ++i)
-        {
-            data.setSample (0, i, left);
-            if (channels > 1)
-                data.setSample (1, i, right);
-        }
-        juce::WavAudioFormat wav;
-        std::unique_ptr<juce::OutputStream> stream = std::make_unique<juce::FileOutputStream> (file);
-        auto w = wav.createWriterFor (stream, juce::AudioFormatWriterOptions()
-                                                  .withSampleRate (rate)
-                                                  .withNumChannels (channels)
-                                                  .withBitsPerSample (24));
-        w->writeFromAudioSampleBuffer (data, 0, length);
+        testing::writeConstantWav (file, channels, length, left, right, rate);
     }
 
     juce::AudioBuffer<float> readWav (const juce::File& file)

@@ -5,17 +5,19 @@
 #include "engine/AudioEngine.h"
 #include "rec/DiskWriter.h"
 #include "rec/TakeFiles.h"
+#include "timeline/Project.h"
 
 #include <functional>
 #include <memory>
+#include <utility>
 #include <vector>
 
 namespace bb
 {
 
-// Orquestra gravação e reprodução na thread de mensagens (o AudioEngine faz a parte de tempo real).
+// Orquestra a gravação na thread de mensagens (o AudioEngine faz a parte de tempo real).
 //
-// Cada gravação vira uma pasta <pasta de gravações>/AAAA-MM-DD HH-MM-SS/ com:
+// Cada gravação vai direto para a pasta do take indicada por quem chamou, com:
 //   bateria.mid   notas que o plugin recebeu (depois do mapeamento), canal original
 //   bateria.wav   saída do plugin, 24 bits estéreo, alinhada amostra a amostra com o .mid
 //   sessao.json   metadados (taxa, duração, perfil, kit, perdas)
@@ -44,15 +46,17 @@ public:
         std::vector<TakeEvent> events; // em segundos
         double durationSec = 0.0;
         int noteCount = 0;
+        tl::SamplePos timelineStart = 0;                        // posição da timeline em que o take começa
+        std::vector<std::pair<tl::Origin, juce::File>> files;   // WAVs que saíram
     };
 
-    enum class State { idle, recording, playing, finishing };
+    enum class State { idle, recording, finishing };
 
     explicit Recorder (AudioEngine&);
     ~Recorder();
 
-    bool startRecording (const juce::File& recordingsDir, const Metadata&, juce::String& error);
-    bool startPlayback (juce::String& error); // toca o último take pelo plugin (com o kit atual)
+    // Grava direto em `takeDir` (criada se não existir), começando em `timelineStart` na timeline.
+    bool startRecording (const juce::File& takeDir, const Metadata&, tl::SamplePos timelineStart, juce::String& error);
     void stop();
 
     // Chamar ~30x/s: recolhe o MIDI gravado e finaliza quando a thread de áudio libera os recursos.
@@ -75,6 +79,7 @@ public:
 private:
     void drainRecordedMidi();
     void finishRecording();
+    void deleteTakeFiles();
     void setState (State s);
     void message (const juce::String& text, bool isError = false) { if (onMessage) onMessage (text, isError); }
 
@@ -88,15 +93,13 @@ private:
     void finishAllWriters();
     std::uint32_t chromeUnderrunsAtStart = 0;
     juce::File currentFolder;
+    tl::SamplePos currentTimelineStart = 0;
     Metadata currentMeta;
     juce::Time startedAt;
     double recordSampleRate = 44100.0;
     std::vector<TimedMidi> recorded;
     int liveNoteCount = 0;
     std::uint32_t midiDroppedAtStart = 0;
-
-    // Reprodução
-    std::vector<TimedMidi> playback;
 
     std::unique_ptr<Take> lastTake;
 };

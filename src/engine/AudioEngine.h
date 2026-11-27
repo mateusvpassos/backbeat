@@ -6,6 +6,7 @@
 #include "capture/LoopbackStream.h"
 #include "engine/DriftResampler.h"
 #include "engine/MidiEvent.h"
+#include "timeline/Project.h"
 #include "util/SpscQueue.h"
 
 #include <atomic>
@@ -15,6 +16,7 @@ namespace bb
 {
 
 class DiskWriter;
+class TimelinePlayer;
 
 enum class TransportState
 {
@@ -44,6 +46,7 @@ struct RecordTargets
     int pluginLatency = 0;      // descarta o começo da bateria/Chrome (latência do plugin)
     int inputCompensation = 0;  // adianta as entradas: latência de entrada + saída (+ ajuste fino)
     int countInBeats = 0;       // tempos de contagem antes de começar (0 = grava na hora)
+    tl::SamplePos timelineStart = 0;   // posição da timeline em que o take começa (cursor)
 };
 
 // Callback ASIO: recebe o MIDI da fila lock-free, roda o plugin de bateria e manda pra saída.
@@ -94,7 +97,7 @@ public:
     int getNumInputChannels() const noexcept { return numDeviceInputs.load(); }
 
     // ---- Metrônomo (F6): clique sintetizado na thread de áudio, não vai para a gravação ----
-    // A grade é o próprio transporte: o tempo 1 do compasso 1 cai na amostra 0 do take.
+    // A grade é a timeline: o tempo 1 do compasso 1 cai na amostra 0 do projeto (metroPos = cursor).
     // A contagem toca o clique mesmo com o metrônomo desligado.
     void setMetronomeOn (bool on) noexcept       { metronomeOn.store (on); }
     void setTempo (double bpm) noexcept          { tempoBpm.store (juce::jlimit (20.0, 400.0, bpm)); }
@@ -103,7 +106,7 @@ public:
     double getTempo() const noexcept             { return tempoBpm.load(); }
     int getBeatsPerBar() const noexcept          { return beatsPerBar.load(); }
     bool isMetronomeAudible() const noexcept     { return metronomeOn.load() || getTransportState() == TransportState::countIn; }
-    // Último tempo que passou (contado desde o início do take; negativo durante a contagem).
+    // Último tempo que passou (contado desde a amostra 0 da timeline; negativo só na contagem antes do 0).
     std::int64_t getMetronomeBeat() const noexcept { return metronomeBeat.load(); }
 
     // Para todas as notas (CC123 em todos os canais).
@@ -132,6 +135,11 @@ public:
 
     // ---- Transporte (pedidos da thread de mensagens; a thread de áudio aplica no começo do próximo bloco) ----
     //
+    // Tocar: o cursor começa em `start` e anda até requestStop(); dá a volta no loop (setLoop).
+    // Gravar: começa em `targets.timelineStart` (depois da contagem) e ignora o loop.
+    // Com um TimelinePlayer ligado, o pedido já o posiciona (cue) e ele passa a tocar no bloco exato em
+    // que o transporte começa. Com a taxa do projeto diferente da do dispositivo os pedidos devolvem false.
+    //
     // Gravar: `drumWriter` recebe a saída do plugin (antes do volume) e as notas que o plugin recebeu saem
     // por popRecordedMidi() com a posição em amostras desde o início da gravação. Áudio e MIDI usam o mesmo
     // contador de amostras do callback, então ficam alinhados amostra a amostra.
@@ -141,9 +149,19 @@ public:
     // takeResourcesReleased() devolver true.
     // Chrome: grava o que saiu do resampler, já no relógio do ASIO. Entradas: gravadas adiantadas em
     // `inputCompensation` amostras (o restante do fim é completado com silêncio por quem gravou).
-    bool requestRecord (const RecordTargets& targets) noexcept;
-    bool requestPlay (const TimedMidi* events, int numEvents) noexcept;
+    bool requestRecord (const RecordTargets& targets);
+    bool requestPlayFrom (tl::SamplePos start);
     void requestStop() noexcept;
+
+    // Cursor da timeline. Parado: última posição (onde parou ou o último pedido); setPlayhead só parado.
+    tl::SamplePos getPlayhead() const noexcept { return playhead.load (std::memory_order_relaxed); }
+    void setPlayhead (tl::SamplePos pos) noexcept;
+    // Loop do cursor (mesma regra do TimelinePlayer: volta em `end` se ligado, end > start e cursor < end).
+    void setLoop (tl::SamplePos start, tl::SamplePos end, bool on) noexcept;
+
+    // Taxa do projeto (0 = qualquer). Diferente da do dispositivo: não toca nem grava.
+    void setExpectedSampleRate (int projectRate) noexcept { expectedSampleRate.store (juce::jmax (0, projectRate)); }
+    bool sampleRateMatches() const noexcept;
 
     TransportState getTransportState() const noexcept { return (TransportState) transportState.load(); }
     bool takeResourcesReleased() noexcept             { return resourcesReleased.exchange (false); }
@@ -157,6 +175,11 @@ public:
     // garantidamente não usa mais o fluxo anterior, que pode então ser destruído.
     void setChromeStream (LoopbackStream* stream) noexcept;
     const DriftResampler& getChromeResampler() const noexcept { return chromeResampler; }
+
+    // ---- Timeline ----
+    // Liga o player (nulo = nenhum). Mesmo handshake do setChromeStream: ao voltar, a thread de áudio não
+    // está mais dentro do render do player anterior. prepare() e destruição só com o player desligado.
+    void setTimelinePlayer (TimelinePlayer* player) noexcept;
 
     // ---- AudioIODeviceCallback ----
     void audioDeviceIOCallbackWithContext (const float* const* inputChannelData, int numInputChannels,
@@ -179,11 +202,12 @@ private:
 
     // Transporte (thread de áudio)
     void applyTransportRequest (int numSamples);
-    void addPlaybackEvents (int numSamples);
+    void renderTimeline (int numSamples) noexcept;
+    void advanceTransport (int numSamples) noexcept;
     void recordDrumAudio (const float* left, const float* right, int numSamples) noexcept;
     void recordDrumSilence (int numSamples) noexcept;
     void captureRecordedMidi (int chunkStart);
-    void endTransport (bool sendNotesOff);
+    void endTransport();
     void processChrome (int numSamples) noexcept;
 
     juce::SpinLock pluginLock;
@@ -230,8 +254,14 @@ private:
 
     // Preenchidos pela thread de mensagens ANTES de publicar o pedido (release/acquire em pendingRequest).
     RecordTargets requestedTargets;
-    const TimedMidi* requestedEvents = nullptr;
-    int requestedNumEvents = 0;
+    tl::SamplePos requestedPlayStart = 0;
+
+    // Cursor e loop
+    std::atomic<tl::SamplePos> playhead { 0 };
+    std::atomic<tl::SamplePos> loopStart { 0 }, loopEnd { 0 };
+    std::atomic<bool> loopOn { false };
+    std::atomic<int> expectedSampleRate { 0 };
+    tl::SamplePos playPos = 0;            // só a thread de áudio (enquanto toca/grava)
 
     // Só a thread de áudio mexe nestes.
     std::uint64_t sampleCounter = 0;      // amostras desde que o dispositivo abriu
@@ -248,9 +278,10 @@ private:
     std::atomic<bool> chromeInUse { false };
     DriftResampler chromeResampler;
     juce::AudioBuffer<float> chromeBuffer;
-    const TimedMidi* playEvents = nullptr;
-    int playNumEvents = 0, playIndex = 0;
-    bool notesOffRequested = false;
+
+    // ---- Timeline ----
+    std::atomic<TimelinePlayer*> timelinePlayer { nullptr };
+    std::atomic<bool> timelineInUse { false };
 
     // ---- metrônomo ----
     std::atomic<bool> metronomeOn { false };
@@ -260,7 +291,7 @@ private:
     std::atomic<std::int64_t> metronomeBeat { 0 };
     juce::AudioBuffer<float> clickAccent, clickBeat; // alocados em audioDeviceAboutToStart
     // Só a thread de áudio:
-    std::int64_t metroPos = 0;          // amostras desde o tempo 0 (negativo durante a contagem)
+    std::int64_t metroPos = 0;          // = cursor enquanto toca/grava (antes do take durante a contagem)
     double metroSamplesPerBeat = 0.0;
     bool metroWasAudible = false;
     const float* clickData = nullptr;

@@ -1,5 +1,6 @@
 #include "engine/AudioEngine.h"
 
+#include "engine/TimelinePlayer.h"
 #include "rec/DiskWriter.h"
 
 #include <cmath>
@@ -148,7 +149,7 @@ void AudioEngine::audioDeviceStopped()
     // O stream parou: a thread de áudio não roda mais, então dá para encerrar o transporte daqui.
     const int pending = pendingRequest.exchange (reqNone);
     if (getTransportState() != TransportState::idle || pending == reqRecord || pending == reqPlay)
-        endTransport (false);
+        endTransport();
 
     const juce::SpinLock::ScopedLockType lock (pluginLock);
     if (plugin != nullptr)
@@ -221,7 +222,6 @@ void AudioEngine::audioDeviceIOCallbackWithContext (const float* const* inputs, 
 
     midiBuffer.clear();
     collectMidi (numSamples, blockStartSec);
-    addPlaybackEvents (numSamples);
 
     {
         const juce::SpinLock::ScopedTryLockType lock (pluginLock);
@@ -245,16 +245,57 @@ void AudioEngine::audioDeviceIOCallbackWithContext (const float* const* inputs, 
 
     processChrome (numSamples);
     processInputs (inputs, numInputs, numSamples);
+    renderTimeline (numSamples);
     renderMetronome (numSamples);
     processMaster (outputs, numOutputs, numSamples);
+    advanceTransport (numSamples);
+}
 
-    sampleCounter += (std::uint64_t) numSamples;
-    metroPos += numSamples;
+void AudioEngine::renderTimeline (int numSamples) noexcept
+{
     const auto state = getTransportState();
+    if (state != TransportState::playing && state != TransportState::recording)
+        return;
+
+    // seq_cst nos dois lados (como no Chrome): setTimelinePlayer espera este render terminar.
+    timelineInUse.store (true);
+    if (auto* p = timelinePlayer.load())
+        p->render (mixBus, numSamples); // só o que você ouve: a timeline nunca vai para a gravação
+    timelineInUse.store (false);
+}
+
+void AudioEngine::advanceTransport (int numSamples) noexcept
+{
+    sampleCounter += (std::uint64_t) numSamples;
+    const auto state = getTransportState();
+
     if (state == TransportState::countIn)
+    {
         countInRemaining -= numSamples;
-    else if (state != TransportState::idle)
-        transportPosition.store (sampleCounter - transportStart, std::memory_order_relaxed);
+        metroPos += numSamples;
+        return;
+    }
+
+    if (state == TransportState::idle)
+    {
+        metroPos += numSamples;
+        return;
+    }
+
+    transportPosition.store (sampleCounter - transportStart, std::memory_order_relaxed);
+
+    // Loop: mesma regra do TimelinePlayer::writeChunk (a gravação ignora o loop).
+    auto next = playPos + numSamples;
+    if (state == TransportState::playing && loopOn.load (std::memory_order_relaxed))
+    {
+        const auto ls = loopStart.load (std::memory_order_relaxed);
+        const auto le = loopEnd.load (std::memory_order_relaxed);
+        if (le > ls && playPos < le && next >= le)
+            next = ls + (next - le) % (le - ls);
+    }
+    playPos = next;
+    playhead.store (playPos, std::memory_order_relaxed);
+    metroPos = playPos;
 }
 
 void AudioEngine::storePeak (std::atomic<float>& target, float value) noexcept
@@ -326,29 +367,64 @@ void AudioEngine::renderChunk (int start, int len)
 // Transporte: pedidos (thread de mensagens)
 // ---------------------------------------------------------------------------
 
-bool AudioEngine::requestRecord (const RecordTargets& targets) noexcept
+bool AudioEngine::sampleRateMatches() const noexcept
 {
-    if (getTransportState() != TransportState::idle || pendingRequest.load() != reqNone)
+    const int expected = expectedSampleRate.load();
+    const double sr = sampleRate.load();
+    return expected <= 0 || sr <= 0.0 || juce::roundToInt (sr) == expected;
+}
+
+bool AudioEngine::requestRecord (const RecordTargets& targets)
+{
+    if (getTransportState() != TransportState::idle || pendingRequest.load() != reqNone || ! sampleRateMatches())
         return false;
 
     requestedTargets = targets;
     requestedTargets.pluginLatency = juce::jmax (0, targets.pluginLatency);
     requestedTargets.inputCompensation = juce::jmax (0, targets.inputCompensation);
+    requestedTargets.timelineStart = juce::jmax ((tl::SamplePos) 0, targets.timelineStart);
+    playhead.store (requestedTargets.timelineStart);
+    if (auto* p = timelinePlayer.load())
+        p->cue (requestedTargets.timelineStart); // transporte parado: nenhum render em andamento
     resourcesReleased.store (false);
     pendingRequest.store (reqRecord, std::memory_order_release);
     return true;
 }
 
-bool AudioEngine::requestPlay (const TimedMidi* events, int numEvents) noexcept
+bool AudioEngine::requestPlayFrom (tl::SamplePos start)
 {
-    if (getTransportState() != TransportState::idle || pendingRequest.load() != reqNone || numEvents <= 0)
+    if (getTransportState() != TransportState::idle || pendingRequest.load() != reqNone || ! sampleRateMatches())
         return false;
 
-    requestedEvents = events;
-    requestedNumEvents = numEvents;
+    requestedPlayStart = juce::jmax ((tl::SamplePos) 0, start);
+    playhead.store (requestedPlayStart);
+    if (auto* p = timelinePlayer.load())
+        p->cue (requestedPlayStart);
     resourcesReleased.store (false);
     pendingRequest.store (reqPlay, std::memory_order_release);
     return true;
+}
+
+void AudioEngine::setPlayhead (tl::SamplePos pos) noexcept
+{
+    if (getTransportState() == TransportState::idle && pendingRequest.load() == reqNone)
+        playhead.store (juce::jmax ((tl::SamplePos) 0, pos));
+}
+
+void AudioEngine::setLoop (tl::SamplePos start, tl::SamplePos end, bool on) noexcept
+{
+    loopStart.store (start);
+    loopEnd.store (end);
+    loopOn.store (on);
+}
+
+void AudioEngine::setTimelinePlayer (TimelinePlayer* player) noexcept
+{
+    // Padrão de Dekker (seq_cst), igual ao setChromeStream: depois deste laço, a thread de áudio ou já
+    // viu o ponteiro novo, ou saiu do render do anterior.
+    timelinePlayer.store (player);
+    while (timelineInUse.load())
+        std::this_thread::yield();
 }
 
 void AudioEngine::requestStop() noexcept
@@ -375,7 +451,7 @@ void AudioEngine::applyTransportRequest (int numSamples)
     if (request == reqStop)
     {
         if (state != TransportState::idle)
-            endTransport (state == TransportState::playing);
+            endTransport();
         return;
     }
 
@@ -401,7 +477,8 @@ void AudioEngine::applyTransportRequest (int numSamples)
             const auto blocks = (samples + numSamples - 1) / numSamples;
             countInRemaining = blocks * numSamples;
             metroSamplesPerBeat = spb;
-            metroPos = -countInRemaining;
+            metroPos = requestedTargets.timelineStart - countInRemaining;
+            playhead.store (requestedTargets.timelineStart, std::memory_order_relaxed);
             transportState.store ((int) TransportState::countIn, std::memory_order_release);
         }
         else
@@ -412,10 +489,11 @@ void AudioEngine::applyTransportRequest (int numSamples)
     else if (request == reqPlay)
     {
         transportStart = sampleCounter;
-        metroPos = 0; // o metrônomo acompanha o take: tempo 1 na amostra 0
-        playEvents = requestedEvents;
-        playNumEvents = requestedNumEvents;
-        playIndex = 0;
+        playPos = requestedPlayStart;
+        playhead.store (playPos, std::memory_order_relaxed);
+        metroPos = playPos; // o metrônomo segue a timeline: tempo 1 na amostra 0 do projeto
+        if (auto* p = timelinePlayer.load())
+            p->setRunning (true);
         transportState.store ((int) TransportState::playing, std::memory_order_release);
     }
 }
@@ -425,8 +503,12 @@ void AudioEngine::beginRecording() noexcept
     const auto& t = requestedTargets;
     transportStart = sampleCounter;
     transportPosition.store (0, std::memory_order_relaxed);
-    metroPos = 0;
+    playPos = t.timelineStart;
+    playhead.store (playPos, std::memory_order_relaxed);
+    metroPos = playPos;
     countInRemaining = 0;
+    if (auto* p = timelinePlayer.load())
+        p->setRunning (true); // depois da contagem, no mesmo bloco em que a gravação começa
     activeWriter = t.drum;
     activeChromeWriter = t.chrome;
     audioSkipRemaining = t.pluginLatency;
@@ -452,8 +534,9 @@ void AudioEngine::renderMetronome (int numSamples) noexcept
         metroPos = 0; // acabou de ligar: o primeiro clique sai na hora
     metroWasAudible = audible;
 
-    // Mudou o andamento: mantém a fase dentro do tempo (sem clique extra nem salto).
-    if (metroSamplesPerBeat > 0.0 && spb != metroSamplesPerBeat)
+    // Mudou o andamento parado: mantém a fase dentro do tempo (sem clique extra nem salto). Tocando ou
+    // gravando a grade é a da timeline (metroPos = cursor); na contagem o fim tem de cair no cursor.
+    if (metroSamplesPerBeat > 0.0 && spb != metroSamplesPerBeat && getTransportState() == TransportState::idle)
         metroPos = (std::int64_t) std::llround ((double) metroPos * spb / metroSamplesPerBeat);
     metroSamplesPerBeat = spb;
 
@@ -512,43 +595,16 @@ void AudioEngine::renderMetronome (int numSamples) noexcept
     }
 }
 
-void AudioEngine::endTransport (bool sendNotesOff)
+void AudioEngine::endTransport()
 {
     activeWriter = nullptr;
     activeChromeWriter = nullptr;
     for (auto& w : activeInputWriters)
         w = nullptr;
-    playEvents = nullptr;
-    playNumEvents = playIndex = 0;
-    notesOffRequested = notesOffRequested || sendNotesOff;
+    if (auto* p = timelinePlayer.load())
+        p->setRunning (false);
     transportState.store ((int) TransportState::idle, std::memory_order_release);
     resourcesReleased.store (true, std::memory_order_release);
-}
-
-void AudioEngine::addPlaybackEvents (int numSamples)
-{
-    if (notesOffRequested)
-    {
-        notesOffRequested = false;
-        for (int ch = 1; ch <= 16; ++ch)
-            midiBuffer.addEvent (juce::MidiMessage::allNotesOff (ch), 0);
-    }
-
-    if (getTransportState() != TransportState::playing || playEvents == nullptr)
-        return;
-
-    const std::uint64_t blockStart = sampleCounter - transportStart;
-    const std::uint64_t blockEnd = blockStart + (std::uint64_t) numSamples;
-
-    while (playIndex < playNumEvents && playEvents[playIndex].samplePos < blockEnd)
-    {
-        const auto& e = playEvents[playIndex++];
-        const int offset = e.samplePos > blockStart ? (int) (e.samplePos - blockStart) : 0;
-        midiBuffer.addEvent (e.data, (int) e.size, offset);
-    }
-
-    if (playIndex >= playNumEvents)
-        endTransport (false); // acabou o take: os pratos continuam soando naturalmente
 }
 
 void AudioEngine::captureRecordedMidi (int chunkStart)
