@@ -68,6 +68,7 @@ target_sources(Backbeat PRIVATE
     src/capture/ChromeCapture.cpp
     src/engine/MidiInputRouter.cpp
     src/input/GlobalHotkeys.cpp
+    src/ui/ShellModel.cpp
     src/mapping/DrumCatalog.cpp
     src/mapping/MappingProfile.cpp
     src/mapping/ProfileManager.cpp
@@ -122,12 +123,14 @@ target_sources(BackbeatTests PRIVATE
     tests/TestMain.cpp
     tests/RecordingTests.cpp
     tests/HotkeyTests.cpp
+    tests/ShellModelTests.cpp
     tests/DriftTests.cpp
     tests/MetronomeTests.cpp
     src/engine/AudioEngine.cpp
     src/engine/DriftResampler.cpp
     src/engine/PluginFiles.cpp
     src/input/GlobalHotkeys.cpp
+    src/ui/ShellModel.cpp
     src/mapping/DrumCatalog.cpp
     src/mapping/MappingProfile.cpp
     src/mapping/ProfileManager.cpp
