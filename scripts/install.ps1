@@ -1,4 +1,4 @@
-# Instala o Backbeat Studio para o usuário atual (sem precisar de administrador):
+﻿# Instala o Backbeat Studio para o usuário atual (sem precisar de administrador):
 #   - copia o Backbeat Studio.exe (Release) para %LOCALAPPDATA%\Programs\Backbeat Studio
 #   - cria atalhos em Área de Trabalho\Programs e no menu Iniciar
 #   - remove a instalação e os atalhos antigos "Backbeat"

@@ -61,13 +61,13 @@ git clone --depth 1 --branch 8.0.15 https://github.com/juce-framework/JUCE.git e
 .\scripts\build.ps1 -Run      # compila e abre o app
 ```
 
-O executável fica em `build\Backbeat_artefacts\Release\Backbeat.exe` (runtime estático, roda sozinho). Se o PowerShell bloquear scripts, rode com `powershell -ExecutionPolicy Bypass -File .\scripts\build.ps1 -Test`.
+O executável fica em `build\Backbeat_artefacts\Release\Backbeat Studio.exe` (runtime estático, roda sozinho). Se o PowerShell bloquear scripts, rode com `powershell -ExecutionPolicy Bypass -File .\scripts\build.ps1 -Test`.
 
 O JUCE 8.0.15 já traz o **ASIO SDK da Steinberg** (GPLv3); o build só liga `JUCE_ASIO=1`, sem download separado.
 
 ### Instalar
 ```powershell
-.\scripts\install.ps1             # compila, copia para %LOCALAPPDATA%\Programs\Backbeat e cria atalhos
+.\scripts\install.ps1             # compila, copia para %LOCALAPPDATA%\Programs\Backbeat Studio e cria atalhos
 .\scripts\install.ps1 -NoBuild    # instala o build que já existe
 .\scripts\install.ps1 -Uninstall  # remove programa e atalhos (seus dados em %APPDATA%\Backbeat ficam)
 ```
@@ -75,7 +75,7 @@ Atalhos em `Área de Trabalho\Programs\` e no menu Iniciar. Não precisa de admi
 
 ## Dados e privacidade
 
-O Backbeat funciona offline: não tem conta, não acessa a rede e não coleta dados de uso. Tudo fica em `%APPDATA%\Backbeat\`:
+O Backbeat Studio funciona offline: não tem conta, não acessa a rede e não coleta dados de uso. Tudo fica em `%APPDATA%\Backbeat\`:
 - `settings.json`: dispositivo de áudio, plugin atual, pastas extras de VST3 e o estado de cada plugin usado, entrada MIDI, mixer, entradas e metrônomo;
 - `perfis\*.json`: perfis de mapeamento (pads, força, chimbal, teclas);
 - `backbeat.log`: tempos de inicialização e erros de dispositivo/plugin.
