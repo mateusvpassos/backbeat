@@ -1,0 +1,164 @@
+#include "ui/TransportBar.h"
+
+#include "ui/BeatIndicator.h"
+#include "ui/LevelMeter.h"
+#include "ui/ShellModel.h"
+#include "ui/Theme.h"
+
+#include <cmath>
+
+namespace bb
+{
+namespace
+{
+    constexpr int pad = 16;
+    constexpr int btnSize = 40;
+    constexpr int meterWidth = 180;
+}
+
+TransportBar::TransportBar (TransportControl& c)
+    : control (c),
+      beatIndicator (std::make_unique<BeatIndicator>()),
+      meterL (std::make_unique<LevelMeter>()),
+      meterR (std::make_unique<LevelMeter>())
+{
+    rewindButton.getProperties().set ("variant", "ghost");
+    rewindButton.getProperties().set ("icon", "skip-back");
+    rewindButton.setTooltip (L"Parar e voltar ao início");
+    rewindButton.onClick = [this] { control.stopTransport(); };
+
+    playButton.getProperties().set ("icon", "play");
+    playButton.setTooltip (L"Tocar / parar");
+    playButton.onClick = [this] { control.togglePlay(); };
+
+    recordButton.getProperties().set ("icon", "record");
+    recordButton.getProperties().set ("onColour", (juce::int64) theme::danger.getARGB());
+    recordButton.setTooltip (L"Gravar");
+    recordButton.onClick = [this] { control.toggleRecord(); };
+
+    clockLabel.setFont (theme::mono (22.0f));
+    clockLabel.setColour (juce::Label::textColourId, theme::text);
+    clockLabel.setJustificationType (juce::Justification::centredLeft);
+
+    barLabel.setFont (theme::font (12.0f));
+    barLabel.setColour (juce::Label::textColourId, theme::muted);
+    barLabel.setJustificationType (juce::Justification::centredLeft);
+
+    theme::lbl (bpmLabel, "BPM");
+
+    bpmField.setSliderStyle (juce::Slider::LinearBar);
+    bpmField.setRange (40.0, 300.0, 1.0);
+    bpmField.setValue (120.0, juce::dontSendNotification);
+    bpmField.setTextBoxIsEditable (true);
+    bpmField.setDoubleClickReturnValue (true, 120.0);
+    bpmField.setScrollWheelEnabled (true);
+    bpmField.setColour (juce::Slider::backgroundColourId, theme::field);
+    bpmField.setColour (juce::Slider::trackColourId, theme::accentSoft());
+    bpmField.setColour (juce::Slider::textBoxTextColourId, theme::text);
+    bpmField.setTooltip (L"Andamento: arraste, role ou clique duas vezes para digitar (40 a 300)");
+    bpmField.onValueChange = [this] { control.setBpm (bpmField.getValue()); };
+
+    signatureLabel.setFont (theme::mono (13.0f));
+    signatureLabel.setColour (juce::Label::textColourId, theme::text);
+    signatureLabel.setJustificationType (juce::Justification::centred);
+
+    metronomeButton.setButtonText (L"Metrônomo");
+    metronomeButton.setClickingTogglesState (true);
+    metronomeButton.getProperties().set ("icon", "metronome");
+    metronomeButton.getProperties().set ("onColour", (juce::int64) theme::accent.getARGB());
+    metronomeButton.onClick = [this] { control.setMetronomeOn (metronomeButton.getToggleState()); };
+
+    theme::lbl (countInLabel, L"Contagem");
+    countInCombo.addItem (L"Sem contagem", 1);
+    countInCombo.addItem (L"1 compasso", 2);
+    countInCombo.addItem (L"2 compassos", 3);
+    countInCombo.setSelectedId (1, juce::dontSendNotification);
+    countInCombo.onChange = [this] { control.setCountInBars (countInCombo.getSelectedId() - 1); };
+
+    meterL->setBarColour (theme::trackDrums);
+    meterR->setBarColour (theme::trackDrums);
+
+    for (juce::Component* comp : std::initializer_list<juce::Component*> {
+             &rewindButton, &playButton, &recordButton, &clockLabel, &barLabel, &bpmLabel, &bpmField,
+             &signatureLabel, &metronomeButton, &countInLabel, &countInCombo,
+             beatIndicator.get(), meterL.get(), meterR.get() })
+        addAndMakeVisible (*comp);
+
+    refresh();
+}
+
+TransportBar::~TransportBar() = default;
+
+void TransportBar::refresh()
+{
+    const auto s = control.transportSnapshot();
+
+    playButton.getProperties().set ("icon", s.playing ? "stop" : "play");
+    playButton.repaint();
+    recordButton.setToggleState (s.recording || s.countingIn, juce::dontSendNotification);
+
+    clockLabel.setText (formatClock (s.positionSeconds), juce::dontSendNotification);
+    barLabel.setText (juce::String (L"compasso ") + formatBarBeat (s.positionSeconds, s.bpm, s.beatsPerBar),
+                      juce::dontSendNotification);
+
+    // Não briga com o usuário arrastando ou digitando.
+    if (! bpmField.isMouseButtonDown() && ! bpmField.isCurrentlyModal()
+        && std::abs (bpmField.getValue() - s.bpm) > 0.5)
+        bpmField.setValue (s.bpm, juce::dontSendNotification);
+
+    signatureLabel.setText (juce::String (s.beatsPerBar) + "/4", juce::dontSendNotification);
+    metronomeButton.setToggleState (s.metronomeOn, juce::dontSendNotification);
+    countInCombo.setSelectedId (juce::jlimit (0, 2, s.countInBars) + 1, juce::dontSendNotification);
+
+    const int bpb = juce::jmax (1, s.beatsPerBar);
+    const int inBar = (int) (((s.beat % bpb) + bpb) % bpb);
+    beatIndicator->setState (bpb, inBar, s.countingIn, s.metronomeOn || s.countingIn);
+
+    meterL->setPeak (s.peakL);
+    meterL->setClipped (s.peakL >= 1.0f);
+    meterR->setPeak (s.peakR);
+    meterR->setClipped (s.peakR >= 1.0f);
+}
+
+void TransportBar::paint (juce::Graphics& g)
+{
+    g.fillAll (theme::panel);
+    g.setColour (theme::border);
+    g.fillRect (0, 0, getWidth(), 1);
+    g.fillRect (separatorX, 20, 1, getHeight() - 40);
+}
+
+void TransportBar::resized()
+{
+    auto r = getLocalBounds().withTrimmedTop (1).reduced (pad, 0);
+    const int cy = r.getCentreY();
+
+    // Coloca o componente à esquerda do espaço restante, centrado na vertical, e avança.
+    const auto place = [&] (juce::Component& c, int w, int h, int gapAfter)
+    {
+        c.setBounds (r.getX(), cy - h / 2, w, h);
+        r.removeFromLeft (w + gapAfter);
+    };
+
+    auto meters = r.removeFromRight (meterWidth);
+    meterL->setBounds (meters.getX(), cy - 11, meterWidth, 8);
+    meterR->setBounds (meters.getX(), cy + 3, meterWidth, 8);
+    r.removeFromRight (pad);
+
+    place (rewindButton, btnSize, btnSize, 6);
+    place (playButton, btnSize, btnSize, 6);
+    place (recordButton, btnSize, btnSize, 16);
+    place (clockLabel, 100, 30, 4);
+    place (barLabel, 100, 20, 10);
+    separatorX = r.getX();
+    r.removeFromLeft (16);
+    place (bpmLabel, 32, 20, 4);
+    place (bpmField, 56, 30, 6);
+    place (signatureLabel, 34, 20, 14);
+    place (metronomeButton, 116, 32, 12);
+    place (countInLabel, 62, 20, 4);
+    place (countInCombo, 132, 30, 14);
+    place (*beatIndicator, juce::jmax (0, juce::jmin (120, r.getWidth())), 20, 0);
+}
+
+} // namespace bb

@@ -90,7 +90,8 @@ target_sources(Backbeat PRIVATE
     src/ui/MappingWindow.cpp
     src/ui/PadsPage.cpp
     src/ui/KeysPage.cpp
-    src/ui/ModeRail.cpp)
+    src/ui/ModeRail.cpp
+    src/ui/TransportBar.cpp)
 
 target_include_directories(Backbeat PRIVATE src)
 
