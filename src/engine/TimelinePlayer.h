@@ -19,8 +19,6 @@ struct PlannedClip { juce::File file; tl::SamplePos start = 0, offset = 0, lengt
 struct PlaybackPlan
 {
     std::array<std::vector<PlannedClip>, tl::maxTracks> slots;
-    tl::SamplePos loopStart = 0, loopEnd = 0;
-    bool loopOn = false;
 };
 
 PlaybackPlan makePlan (const tl::Project&, const juce::File& audioDir);   // faixa i -> slot i; clipes missing ficam fora
@@ -42,6 +40,8 @@ public:
     // ---- thread de mensagens ----
     void prepare (double sampleRate, int maxBlockSize);   // com o motor parado
     void setPlan (PlaybackPlan);
+    // Loop do transporte (o AudioEngine passa o mesmo que usa no cursor). Só vale a partir do próximo cue().
+    void setTransportLoop (tl::SamplePos start, tl::SamplePos end, bool on);
     bool cue (tl::SamplePos startPos, int timeoutMs = 500);
     void setRunning (bool) noexcept;
 
@@ -62,6 +62,8 @@ private:
         std::atomic<bool> mute { false }, solo { false };
     };
 
+    struct Loop { tl::SamplePos start = 0, end = 0; bool on = false; };
+
     void run() override;
     void fillAvailable();                  // com fillLock
     void adoptPendingPlan();               // com fillLock
@@ -79,6 +81,8 @@ private:
     std::atomic<std::int64_t> underruns { 0 };
     std::atomic<bool> running { false }, cueing { false }, rendering { false }, hasPlan { false };
 
+    Loop requestedLoop;                    // só a thread de mensagens
+
     // plano pendente (thread de mensagens -> leitura)
     juce::CriticalSection planLock;
     std::optional<PlaybackPlan> pendingPlan;
@@ -89,6 +93,7 @@ private:
     PlaybackPlan plan;
     std::map<juce::String, std::unique_ptr<juce::AudioFormatReader>> readers;
     tl::SamplePos writePos = 0;
+    Loop loop;                             // aplicado no cue()
     juce::AudioBuffer<float> mixChunk, readChunk;
 
     JUCE_DECLARE_NON_COPYABLE (TimelinePlayer)

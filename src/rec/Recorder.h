@@ -55,7 +55,8 @@ public:
     explicit Recorder (AudioEngine&);
     ~Recorder();
 
-    // Grava direto em `takeDir` (criada se não existir), começando em `timelineStart` na timeline.
+    // Grava direto em `takeDir` (criada se não existir; recusada se já tiver arquivos), começando em
+    // `timelineStart` na timeline.
     bool startRecording (const juce::File& takeDir, const Metadata&, tl::SamplePos timelineStart, juce::String& error);
     void stop();
 
@@ -94,6 +95,7 @@ private:
     std::uint32_t chromeUnderrunsAtStart = 0;
     juce::File currentFolder;
     tl::SamplePos currentTimelineStart = 0;
+    bool createdTakeDir = false;   // a pasta do take foi criada por esta gravação
     Metadata currentMeta;
     juce::Time startedAt;
     double recordSampleRate = 44100.0;

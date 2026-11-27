@@ -284,12 +284,11 @@ void AudioEngine::advanceTransport (int numSamples) noexcept
 
     transportPosition.store (sampleCounter - transportStart, std::memory_order_relaxed);
 
-    // Loop: mesma regra do TimelinePlayer::writeChunk (a gravação ignora o loop).
+    // Loop: mesma regra e mesmos valores do TimelinePlayer::writeChunk (copiados no início do transporte).
     auto next = playPos + numSamples;
-    if (state == TransportState::playing && loopOn.load (std::memory_order_relaxed))
+    if (transportLoopOn)
     {
-        const auto ls = loopStart.load (std::memory_order_relaxed);
-        const auto le = loopEnd.load (std::memory_order_relaxed);
+        const auto ls = transportLoopStart, le = transportLoopEnd;
         if (le > ls && playPos < le && next >= le)
             next = ls + (next - le) % (le - ls);
     }
@@ -383,9 +382,13 @@ bool AudioEngine::requestRecord (const RecordTargets& targets)
     requestedTargets.pluginLatency = juce::jmax (0, targets.pluginLatency);
     requestedTargets.inputCompensation = juce::jmax (0, targets.inputCompensation);
     requestedTargets.timelineStart = juce::jmax ((tl::SamplePos) 0, targets.timelineStart);
-    playhead.store (requestedTargets.timelineStart);
     if (auto* p = timelinePlayer.load())
-        p->cue (requestedTargets.timelineStart); // transporte parado: nenhum render em andamento
+    {
+        p->setTransportLoop (0, 0, false);                 // a gravação nunca dá a volta
+        if (! p->cue (requestedTargets.timelineStart))     // transporte parado: nenhum render em andamento
+            return false;
+    }
+    playhead.store (requestedTargets.timelineStart);
     resourcesReleased.store (false);
     pendingRequest.store (reqRecord, std::memory_order_release);
     return true;
@@ -397,9 +400,16 @@ bool AudioEngine::requestPlayFrom (tl::SamplePos start)
         return false;
 
     requestedPlayStart = juce::jmax ((tl::SamplePos) 0, start);
-    playhead.store (requestedPlayStart);
+    requestedLoopStart = loopStart.load();
+    requestedLoopEnd = loopEnd.load();
+    requestedLoopOn = loopOn.load();
     if (auto* p = timelinePlayer.load())
-        p->cue (requestedPlayStart);
+    {
+        p->setTransportLoop (requestedLoopStart, requestedLoopEnd, requestedLoopOn);
+        if (! p->cue (requestedPlayStart))
+            return false;
+    }
+    playhead.store (requestedPlayStart);
     resourcesReleased.store (false);
     pendingRequest.store (reqPlay, std::memory_order_release);
     return true;
@@ -490,6 +500,9 @@ void AudioEngine::applyTransportRequest (int numSamples)
     {
         transportStart = sampleCounter;
         playPos = requestedPlayStart;
+        transportLoopStart = requestedLoopStart;
+        transportLoopEnd = requestedLoopEnd;
+        transportLoopOn = requestedLoopOn;
         playhead.store (playPos, std::memory_order_relaxed);
         metroPos = playPos; // o metrônomo segue a timeline: tempo 1 na amostra 0 do projeto
         if (auto* p = timelinePlayer.load())
@@ -504,6 +517,7 @@ void AudioEngine::beginRecording() noexcept
     transportStart = sampleCounter;
     transportPosition.store (0, std::memory_order_relaxed);
     playPos = t.timelineStart;
+    transportLoopOn = false;
     playhead.store (playPos, std::memory_order_relaxed);
     metroPos = playPos;
     countInRemaining = 0;

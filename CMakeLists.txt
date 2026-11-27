@@ -152,6 +152,7 @@ target_sources(BackbeatTests PRIVATE
     src/mapping/ProfileManager.cpp
     src/rec/DiskWriter.cpp
     src/rec/MixExporter.cpp
+    src/rec/Recorder.cpp
     src/rec/TakeFiles.cpp
     src/util/Settings.cpp
     src/util/DrumNames.cpp)

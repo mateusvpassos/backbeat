@@ -82,7 +82,13 @@ bool Recorder::startRecording (const juce::File& takeDir, const Metadata& meta, 
 
     startedAt = juce::Time::getCurrentTime();
     const auto folder = takeDir;
+    if (folder.exists() && (! folder.isDirectory() || folder.getNumberOfChildFiles (juce::File::findFilesAndDirectories) > 0))
+    {
+        error = L"A pasta do take já tem arquivos: " + folder.getFullPathName();
+        return false;
+    }
     currentFolder = folder;
+    createdTakeDir = ! folder.exists();
 
     if (! folder.createDirectory())
     {
@@ -93,7 +99,10 @@ bool Recorder::startRecording (const juce::File& takeDir, const Metadata& meta, 
     // 10 s de folga no FIFO: o disco pode engasgar sem perder áudio.
     drumWriter = DiskWriter::createWav (folder.getChildFile ("bateria.wav"), sr, 2, 24, 10.0, error);
     if (drumWriter == nullptr)
+    {
+        deleteTakeFiles();
         return false;
+    }
 
     if (meta.recordChrome)
     {
@@ -158,10 +167,11 @@ bool Recorder::startRecording (const juce::File& takeDir, const Metadata& meta, 
 
 void Recorder::deleteTakeFiles()
 {
-    // Só o que esta gravação cria; a pasta do take é de quem chamou (apagada só se ficou vazia).
+    // Só o que esta gravação cria (a pasta começou vazia); a pasta só se foi criada aqui e ficou vazia.
     for (const auto* name : { "bateria.wav", "chrome.wav", "entrada-1.wav", "entrada-2.wav", "bateria.mid", "sessao.json" })
         currentFolder.getChildFile (name).deleteFile();
-    if (currentFolder.isDirectory() && currentFolder.getNumberOfChildFiles (juce::File::findFilesAndDirectories) == 0)
+    if (createdTakeDir && currentFolder.isDirectory()
+        && currentFolder.getNumberOfChildFiles (juce::File::findFilesAndDirectories) == 0)
         currentFolder.deleteFile();
 }
 
@@ -180,6 +190,9 @@ void Recorder::finishRecording()
 {
     drainRecordedMidi();
 
+    // Fecha antes de medir: getWrittenSamples só conta o que a thread de disco já gravou.
+    if (drumWriter != nullptr)
+        drumWriter->finish();
     const auto duration = drumWriter != nullptr ? (double) drumWriter->getWrittenSamples() / recordSampleRate : 0.0;
 
     // Parou na contagem (ou antes do primeiro bloco): não sobra take vazio.

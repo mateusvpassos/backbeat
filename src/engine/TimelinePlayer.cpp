@@ -16,10 +16,6 @@ PlaybackPlan makePlan (const tl::Project& project, const juce::File& audioDir)
         for (const auto& c : project.tracks[(size_t) i].clips)
             if (! c.missing)
                 p.slots[(size_t) i].push_back ({ audioDir.getChildFile (c.file), c.start, c.offset, c.length });
-
-    p.loopStart = project.loopStart;
-    p.loopEnd = project.loopEnd;
-    p.loopOn = project.loopOn;
     return p;
 }
 
@@ -77,6 +73,7 @@ bool TimelinePlayer::cue (tl::SamplePos startPos, int timeoutMs)
         for (auto& f : fifos)
             f->reset();
         writePos = startPos;
+        loop = requestedLoop;
     }
     notify();
 
@@ -95,6 +92,11 @@ bool TimelinePlayer::cue (tl::SamplePos startPos, int timeoutMs)
 
     cueing.store (false);
     return ok;
+}
+
+void TimelinePlayer::setTransportLoop (tl::SamplePos start, tl::SamplePos end, bool on)
+{
+    requestedLoop = { start, end, on };
 }
 
 void TimelinePlayer::setRunning (bool shouldRun) noexcept
@@ -255,8 +257,8 @@ void TimelinePlayer::adoptPendingPlan()
 void TimelinePlayer::writeChunk (int numSamples)
 {
     const tl::SamplePos pos = writePos;
-    const bool looping = plan.loopOn && plan.loopEnd > plan.loopStart && pos < plan.loopEnd;
-    const int n = looping ? (int) juce::jmin ((tl::SamplePos) numSamples, plan.loopEnd - pos) : numSamples;
+    const bool looping = loop.on && loop.end > loop.start && pos < loop.end;
+    const int n = looping ? (int) juce::jmin ((tl::SamplePos) numSamples, loop.end - pos) : numSamples;
 
     for (int i = 0; i < tl::maxTracks; ++i)
     {
@@ -290,8 +292,8 @@ void TimelinePlayer::writeChunk (int numSamples)
     }
 
     writePos = pos + n;
-    if (looping && writePos >= plan.loopEnd)
-        writePos = plan.loopStart;
+    if (looping && writePos >= loop.end)
+        writePos = loop.start;
 }
 
 int TimelinePlayer::minReady() const noexcept

@@ -137,8 +137,9 @@ public:
     //
     // Tocar: o cursor começa em `start` e anda até requestStop(); dá a volta no loop (setLoop).
     // Gravar: começa em `targets.timelineStart` (depois da contagem) e ignora o loop.
-    // Com um TimelinePlayer ligado, o pedido já o posiciona (cue) e ele passa a tocar no bloco exato em
-    // que o transporte começa. Com a taxa do projeto diferente da do dispositivo os pedidos devolvem false.
+    // Com um TimelinePlayer ligado, o pedido já o posiciona (cue, com o mesmo loop do cursor) e ele passa a
+    // tocar no bloco exato em que o transporte começa. Devolvem false (nada pedido) com a taxa do projeto
+    // diferente da do dispositivo ou se o cue não encher a tempo.
     //
     // Gravar: `drumWriter` recebe a saída do plugin (antes do volume) e as notas que o plugin recebeu saem
     // por popRecordedMidi() com a posição em amostras desde o início da gravação. Áudio e MIDI usam o mesmo
@@ -157,6 +158,8 @@ public:
     tl::SamplePos getPlayhead() const noexcept { return playhead.load (std::memory_order_relaxed); }
     void setPlayhead (tl::SamplePos pos) noexcept;
     // Loop do cursor (mesma regra do TimelinePlayer: volta em `end` se ligado, end > start e cursor < end).
+    // Só guarda: vale a partir do próximo requestPlayFrom, que copia o loop para o transporte e para o
+    // player (cue). Nunca muda no meio da reprodução; a gravação nunca dá a volta.
     void setLoop (tl::SamplePos start, tl::SamplePos end, bool on) noexcept;
 
     // Taxa do projeto (0 = qualquer). Diferente da do dispositivo: não toca nem grava.
@@ -255,6 +258,8 @@ private:
     // Preenchidos pela thread de mensagens ANTES de publicar o pedido (release/acquire em pendingRequest).
     RecordTargets requestedTargets;
     tl::SamplePos requestedPlayStart = 0;
+    tl::SamplePos requestedLoopStart = 0, requestedLoopEnd = 0;
+    bool requestedLoopOn = false;
 
     // Cursor e loop
     std::atomic<tl::SamplePos> playhead { 0 };
@@ -262,6 +267,8 @@ private:
     std::atomic<bool> loopOn { false };
     std::atomic<int> expectedSampleRate { 0 };
     tl::SamplePos playPos = 0;            // só a thread de áudio (enquanto toca/grava)
+    tl::SamplePos transportLoopStart = 0, transportLoopEnd = 0;   // loop copiado no início (thread de áudio)
+    bool transportLoopOn = false;
 
     // Só a thread de áudio mexe nestes.
     std::uint64_t sampleCounter = 0;      // amostras desde que o dispositivo abriu

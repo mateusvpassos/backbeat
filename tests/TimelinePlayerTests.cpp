@@ -111,11 +111,8 @@ public:
         {
             TimelinePlayer p;
             p.prepare (rate, block);
-            auto plan = planWith ({ { 0, { half, 0, 0, 256 } } });
-            plan.loopStart = 0;
-            plan.loopEnd = 512;
-            plan.loopOn = true;
-            p.setPlan (plan);
+            p.setPlan (planWith ({ { 0, { half, 0, 0, 256 } } }));
+            p.setTransportLoop (0, 512, true);
             expect (p.cue (0));
             p.fillNowForTests();
             bool same = true;
@@ -207,9 +204,6 @@ public:
         beginTest (L"makePlan: faixa i no slot i, clipes missing ficam fora");
         {
             tl::Project proj;
-            proj.loopStart = 10;
-            proj.loopEnd = 20;
-            proj.loopOn = true;
             proj.tracks.resize (2);
             proj.tracks[0].clips.push_back ({ "a", "x.wav", 5, 1, 7, 100, false });
             proj.tracks[1].clips.push_back ({ "b", "y.wav", 0, 0, 3, 100, true });
@@ -224,7 +218,6 @@ public:
                 expectEquals ((int) plan.slots[0][0].offset, 1);
                 expectEquals ((int) plan.slots[0][0].length, 7);
             }
-            expect (plan.loopOn && plan.loopStart == 10 && plan.loopEnd == 20);
         }
 
         quarter.deleteFile();

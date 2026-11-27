@@ -5,6 +5,7 @@
 #include "engine/AudioEngine.h"
 #include "engine/TimelinePlayer.h"
 #include "rec/DiskWriter.h"
+#include "rec/Recorder.h"
 #include "TestHelpers.h"
 
 #include <cmath>
@@ -63,6 +64,25 @@ namespace
     };
 
     bool near (float a, float b) { return std::abs (a - b) < 1.0e-5f; }
+
+    // Rampa: amostra i vale i / 100000 (nos dois canais).
+    float rampAt (tl::SamplePos i) { return (float) i / 100000.0f; }
+
+    void writeRampWav (const juce::File& file, int length)
+    {
+        juce::AudioBuffer<float> data (2, length);
+        for (int i = 0; i < length; ++i)
+            for (int ch = 0; ch < 2; ++ch)
+                data.setSample (ch, i, rampAt (i));
+        file.deleteFile();
+        juce::WavAudioFormat wav;
+        std::unique_ptr<juce::OutputStream> stream = std::make_unique<juce::FileOutputStream> (file);
+        auto w = wav.createWriterFor (stream, juce::AudioFormatWriterOptions()
+                                                  .withSampleRate (rate)
+                                                  .withNumChannels (2)
+                                                  .withBitsPerSample (24));
+        w->writeFromAudioSampleBuffer (data, 0, length);
+    }
 }
 
 class TimelineEngineTests final : public juce::UnitTest
@@ -127,6 +147,70 @@ public:
             rig.run (40);
             expectEquals ((int) rig.engine.getPlayhead(), 6000 + 40 * block);
         }
+
+        const auto rampFile = tempFile ("backbeat-tle-rampa.wav");
+        writeRampWav (rampFile, 48000);
+
+        beginTest (L"loop [0, 4800) com rampa: cada amostra tocada = timeline na posição do cursor");
+        {
+            Rig rig { { rampFile, 0, 0, 48000 } };
+            rig.engine.setLoop (0, 4800, true);
+            expect (rig.engine.requestPlayFrom (1000));
+
+            tl::SamplePos pos = 1000;   // modelo independente do cursor
+            int wraps = 0, bad = 0, badPlayhead = 0;
+            for (int b = 0; b < 80; ++b)   // 20480 amostras: 4 voltas, blocos atravessando o fim do loop
+            {
+                if (b == 30)
+                    rig.engine.setLoop (0, 2400, true);   // tocando: só guarda, não muda o loop atual
+                rig.run (1);
+                for (int j = 0; j < block; ++j)
+                {
+                    if (! near (rig.output[(size_t) (b * block + j)], rampAt (pos)))
+                        ++bad;
+                    if (++pos >= 4800)
+                    {
+                        pos -= 4800;
+                        ++wraps;
+                    }
+                }
+                badPlayhead += rig.engine.getPlayhead() == pos ? 0 : 1;
+            }
+            expect (wraps >= 3, juce::String (wraps) + " voltas");
+            expectEquals (bad, 0, L"amostras fora da posição do cursor");
+            expectEquals (badPlayhead, 0, L"cursor diferente do modelo");
+            expectEquals ((int) rig.player.getUnderruns(), 0);
+        }
+
+        beginTest (L"gravar com loop ligado não dá a volta: timeline segue reta");
+        {
+            Rig rig { { rampFile, 0, 0, 48000 } };
+            rig.engine.setLoop (0, 4800, true);
+            const auto file = tempFile ("backbeat-tle-rec-loop.wav");
+            juce::String error;
+            auto writer = DiskWriter::createWav (file, rate, 2, 24, 4.0, error);
+            expect (writer != nullptr, error);
+            if (writer == nullptr)
+                return;
+
+            RecordTargets t;
+            t.drum = writer.get();
+            t.timelineStart = 2000;
+            expect (rig.engine.requestRecord (t));
+            constexpr int blocks = 40;   // 10240 amostras, passa bem de 4800
+            rig.run (blocks);
+            int bad = 0;
+            for (int k = 0; k < blocks * block; ++k)
+                bad += near (rig.output[(size_t) k], rampAt (2000 + k)) ? 0 : 1;
+            expectEquals (bad, 0);
+            expectEquals ((int) rig.engine.getPlayhead(), 2000 + blocks * block);
+
+            rig.engine.requestStop();
+            rig.run (1);
+            writer->finish();
+            file.deleteFile();
+        }
+        rampFile.deleteFile();
 
         beginTest (L"gravar no cursor 96000: timeline toca, WAV com a duração do take e clique no tempo 4");
         {
@@ -212,10 +296,95 @@ public:
             expect (rig.engine.requestPlayFrom (0));
         }
 
+        beginTest (L"cue falhou: pedido recusado e nada publicado");
+        {
+            testing::FakeDevice device { rate, block };
+            AudioEngine engine;
+            engine.audioDeviceAboutToStart (&device);
+            TimelinePlayer unprepared;                 // sem prepare(): cue() devolve false
+            engine.setTimelinePlayer (&unprepared);
+            engine.setPlayhead (500);
+            expect (! engine.requestPlayFrom (7000));
+            RecordTargets t;
+            t.timelineStart = 7000;
+            expect (! engine.requestRecord (t));
+            expectEquals ((int) engine.getPlayhead(), 500, L"cursor não mudou");
+            engine.setTimelinePlayer (nullptr);
+            expect (engine.requestPlayFrom (0), L"sem pedido pendente preso");
+            engine.audioDeviceStopped();
+        }
+
         quarterFile.deleteFile();
     }
 };
 
+class RecorderTakeDirTests final : public juce::UnitTest
+{
+public:
+    RecorderTakeDirTests() : juce::UnitTest (L"Recorder na pasta do take", "rec") {}
+
+    void runTest() override
+    {
+        testing::FakeDevice device { rate, block };
+        AudioEngine engine;
+        engine.audioDeviceAboutToStart (&device);
+        juce::AudioBuffer<float> out (2, block);
+        const auto runBlocks = [&] (int n)
+        {
+            for (int b = 0; b < n; ++b)
+                engine.audioDeviceIOCallbackWithContext (nullptr, 0, out.getArrayOfWritePointers(), 2, block, {});
+        };
+
+        const auto dir = tempFile ("backbeat-tle-take");
+        dir.deleteRecursively();
+
+        beginTest (L"take guarda timelineStart e a lista de WAVs");
+        {
+            Recorder rec (engine);
+            juce::String error;
+            expect (rec.startRecording (dir, {}, 12345, error), error);
+            runBlocks (20);
+            rec.stop();
+            runBlocks (1);
+            for (int i = 0; i < 400 && rec.getState() != Recorder::State::idle; ++i)
+            {
+                rec.poll();
+                juce::Thread::sleep (5);
+            }
+            expect (rec.getState() == Recorder::State::idle);
+
+            const auto* take = rec.getLastTake();
+            expect (take != nullptr);
+            if (take != nullptr)
+            {
+                expectEquals ((int) take->timelineStart, 12345);
+                expectEquals ((int) take->files.size(), 1);
+                if (take->files.size() == 1)
+                {
+                    expect (take->files[0].first == tl::Origin::bateria);
+                    expect (take->files[0].second == dir.getChildFile ("bateria.wav"));
+                    expect (take->files[0].second.existsAsFile());
+                }
+                expect (take->folder == dir);
+            }
+        }
+
+        beginTest (L"pasta do take com arquivos é recusada e nada é apagado");
+        {
+            Recorder rec (engine);
+            juce::String error;
+            expect (! rec.startRecording (dir, {}, 0, error));
+            expect (error.isNotEmpty());
+            expect (dir.getChildFile ("bateria.wav").existsAsFile(), L"o take anterior continua lá");
+            expect (rec.getState() == Recorder::State::idle);
+        }
+
+        engine.audioDeviceStopped();
+        dir.deleteRecursively();
+    }
+};
+
 static TimelineEngineTests timelineEngineTests;
+static RecorderTakeDirTests recorderTakeDirTests;
 
 } // namespace bb
