@@ -242,8 +242,7 @@ void Recorder::finishRecording()
     take->timelineStart = currentTimelineStart;
     take->files.emplace_back (tl::drumsSource(), currentFolder.getChildFile ("bateria.wav"));
     if (hadChrome)
-        take->files.emplace_back (tl::appSource (currentMeta.chromeProcess.isEmpty() ? juce::String ("chrome.exe")
-                                                                                   : currentMeta.chromeProcess),
+        take->files.emplace_back (tl::appSource ("chrome.exe"),
                                   currentFolder.getChildFile ("chrome.wav"));
     for (int k = 0; k < numInputTracks; ++k)
         if (hadInput[k])

@@ -2151,7 +2151,7 @@ void MainComponent::adoptFinishedTake()
     {
         // Só as origens armadas viram clipe (a bateria.wav sempre sai do gravador; desarmada, fica só no disco).
         auto armedOnly = *take;
-        std::erase_if (armedOnly.files, [this] (const auto& f) { return ! recordingOrigins[juce::jmax (0, fixedSlot (f.first))]; });
+        std::erase_if (armedOnly.files, [this] (const auto& f) { return fixedSlot (f.first) < 0 || ! recordingOrigins[fixedSlot (f.first)]; });
         const int dropped = project.addRecordedTake (armedOnly);   // sem arquivos (take descartado): nada muda
         if (dropped > 0)
             setStatus (L"Limite de " + juce::String (tl::maxTracks) + L" faixas: " + juce::String (dropped)
