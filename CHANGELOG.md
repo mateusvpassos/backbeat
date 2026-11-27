@@ -7,6 +7,9 @@ Mudanças de cada versão do Backbeat. Formato baseado em [Keep a Changelog](htt
 ### Adicionado
 - Janela nova com trilho de modos (Bateria, Gravar e os próximos), barra de transporte fixa embaixo e **Ctrl+1–5** para trocar de modo.
 - **Trocar plugin › Adicionar pasta de VST3...**: pastas extras (ex.: `D:\VST3`) entram na lista de plugins e ficam salvas; **Remover pasta** tira da lista.
+- **Timeline no modo Gravar:** faixas e clipes com forma de onda, gravar no cursor ouvindo o que já foi gravado, importar áudio, editar com desfazer/refazer, loop e exportar a timeline. **Tocar** agora toca o áudio gravado em vez de refazer a bateria pelo MIDI.
+- **Teclas do modo Gravar:** `S` divide o clipe selecionado no cursor, `Delete` apaga o clipe selecionado, `Ctrl+Z` / `Ctrl+Y` desfazem e refazem, `F5` mostra ou esconde o painel do mixer, `Ctrl`+roda dá zoom, `Shift`+roda rola no tempo, `Alt` desliga o ímã (snap) enquanto arrasta. `S` e `Delete` agem no clipe selecionado e, nesse caso, têm prioridade sobre teclas de bateria mapeadas nas mesmas teclas.
+- `bateria.wav` é sempre gravado como referência de duração do take, mesmo com a faixa Bateria desarmada; nesse caso ele não vira clipe.
 - Licença GNU AGPLv3, avisos de terceiros, guia de contribuição, política de segurança e modelos de issue.
 
 ### Alterado
