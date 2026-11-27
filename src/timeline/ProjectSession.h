@@ -33,11 +33,22 @@ public:
 
     // Cada arquivo do take vira um clipe em take.timelineStart, na 1ª faixa armada da mesma origem (sem
     // nenhuma: cria uma, armada). Um passo de desfazer ("Gravar"); take sem arquivos não muda nada.
-    void addRecordedTake (const Recorder::Take&);
+    // Devolve quantos arquivos ficaram fora por falta de faixa (limite de maxTracks).
+    int addRecordedTake (const Recorder::Take&);
 
     // Pasta de take do layout antigo (bateria.wav, chrome.wav, entrada-N.wav, bateria.mid, sessao.json):
-    // copia para audio/take-N e cria os clipes em 0, por origem.
+    // copia para audio/take-N e cria os clipes em 0, por origem. Atalho de copyOldTake + placeCopiedTake.
     bool importOldTakeFolder (const juce::File& takeFolder, juce::String& error);
+
+    using TakeFiles = std::vector<std::pair<Origin, juce::File>>;
+
+    // Só disco, sem tocar no modelo (pode rodar numa juce::Thread): confere taxa e copia os arquivos do take
+    // antigo para destDir (criada se preciso; apagada se falhar).
+    static bool copyOldTake (const juce::File& takeFolder, const juce::File& destDir, int projectRate,
+                             TakeFiles& copied, juce::String& error);
+    // Thread de mensagens: os arquivos copiados viram clipes em 0 ("Abrir take antigo"). Erro se algum
+    // arquivo ficou fora (16 faixas).
+    bool placeCopiedTake (const TakeFiles& copied, juce::String& error);
 
     void scheduleSave();
     bool saveNow (juce::String& error);         // salva já (cancela o pendente)
@@ -46,8 +57,7 @@ public:
 
 private:
     void timerCallback() override;
-    bool placeTakeFiles (const juce::String& actionName, const std::vector<std::pair<Origin, juce::File>>& files,
-                         SamplePos start);
+    bool placeTakeFiles (const juce::String& actionName, const TakeFiles& files, SamplePos start, int& dropped);
 
     ProjectEditor& editor;
     juce::File projectFolder;

@@ -21,6 +21,7 @@ public:
         bool stereo = true;          // dois VUs (L/R) ou um
         bool muteSolo = true;
         bool armAndMonitor = false;  // entradas
+        bool showArm = true;         // false: só Ouvir (quem arma é a faixa da timeline)
     };
 
     explicit ChannelStrip (Config);

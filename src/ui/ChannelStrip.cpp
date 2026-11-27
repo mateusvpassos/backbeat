@@ -88,7 +88,8 @@ ChannelStrip::ChannelStrip (Config c) : config (std::move (c))
     }
     if (config.armAndMonitor)
     {
-        addAndMakeVisible (arm);
+        if (config.showArm)
+            addAndMakeVisible (arm);
         addAndMakeVisible (monitor);
     }
 }
@@ -138,8 +139,11 @@ void ChannelStrip::resized()
     if (config.armAndMonitor)
     {
         auto row = r.removeFromBottom (24);
-        arm.setBounds (row.removeFromLeft ((row.getWidth() - 6) / 2));
-        row.removeFromLeft (6);
+        if (config.showArm)
+        {
+            arm.setBounds (row.removeFromLeft ((row.getWidth() - 6) / 2));
+            row.removeFromLeft (6);
+        }
         monitor.setBounds (row);
         r.removeFromBottom (6);
     }

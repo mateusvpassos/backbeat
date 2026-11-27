@@ -15,6 +15,8 @@ struct TransportSnapshot
 {
     bool recording = false, playing = false, countingIn = false;
     double positionSeconds = 0.0;
+    double playheadSeconds = 0.0;       // cursor da timeline (o relógio mostra este)
+    bool loopOn = false;
     double bpm = 120.0;
     int beatsPerBar = 4;
     bool metronomeOn = false;
@@ -35,6 +37,7 @@ public:
     virtual void setBpm (double) = 0;
     virtual void setMetronomeOn (bool) = 0;
     virtual void setCountInBars (int) = 0;
+    virtual void setLoopOn (bool) = 0;
 };
 
 // Barra de transporte fixa (64px) no rodapé do Studio.
@@ -65,7 +68,7 @@ public:
 private:
     TransportControl& control;
 
-    juce::TextButton rewindButton, playButton, recordButton, metronomeButton;
+    juce::TextButton rewindButton, playButton, recordButton, loopButton, metronomeButton;
     juce::Label clockLabel, barLabel, bpmLabel, signatureLabel, countInLabel;
     FocusWheelSlider bpmField;
     bool lastPlaying = false;

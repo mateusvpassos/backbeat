@@ -148,7 +148,7 @@ public:
     }
 
 private:
-    // Print sem janela: --shot=<png> [--modo=<id>] [--tamanho=<L>x<A>]. Monta a tela fora do desktop
+    // Print sem janela: --shot=<png> [--modo=<id>] [--tamanho=<L>x<A>] [--projeto=<pasta>]. Monta a tela fora do desktop
     // (sem dispositivos), deixa o timer rodar um pouco, salva o PNG e sai. Para conferir o layout.
     void renderShot (const juce::File& png)
     {
@@ -163,8 +163,15 @@ private:
         shotComponent->setSize (w, h);
         if (const auto modo = commandLineValue ("--modo"); modo.isNotEmpty())
             shotComponent->setMode (modeFromId (modo));
+        // --projeto=<pasta>: abre esse projeto (só leitura) e espera as formas de onda serem calculadas.
+        const auto projeto = commandLineValue ("--projeto");
+        if (projeto.isNotEmpty())
+        {
+            shotComponent->openProject (juce::File::getCurrentWorkingDirectory().getChildFile (projeto));
+            shotComponent->createComponentSnapshot (shotComponent->getLocalBounds());   // fora da tela nada pinta: dispara os picos
+        }
 
-        juce::Timer::callAfterDelay (400, [this, png]
+        juce::Timer::callAfterDelay (projeto.isNotEmpty() ? 1500 : 400, [this, png]
         {
             const auto image = shotComponent->createComponentSnapshot (shotComponent->getLocalBounds(), true, 1.0f);
             png.deleteFile();

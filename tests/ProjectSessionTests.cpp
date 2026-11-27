@@ -174,6 +174,57 @@ public:
             expect (! session.importOldTakeFolder (otherRate, error3), "taxa diferente: recusa");
         }
 
+        beginTest (L"copyOldTake (sem modelo) + placeCopiedTake, e o limite de 16 faixas é avisado");
+        {
+            const auto old = root.getChildFile ("antigo-2");
+            old.createDirectory();
+            testing::writeConstantWav (old.getChildFile ("bateria.wav"), 2, 600, 0.1f, 0.1f, sr);
+            testing::writeConstantWav (old.getChildFile ("entrada-2.wav"), 2, 400, 0.1f, 0.1f, sr);
+
+            ProjectEditor editor;
+            ProjectSession session (editor);
+            juce::String error;
+            session.create (root.getChildFile ("Copiar"), sr, error);
+
+            const auto dest = session.nextTakeDir();
+            ProjectSession::TakeFiles copied;
+            expect (ProjectSession::copyOldTake (old, dest, sr, copied, error), error);
+            expectEquals ((int) copied.size(), 2);
+            expect (dest.getChildFile ("entrada-2.wav").existsAsFile());
+            expect (! editor.canUndo(), "copiar não mexe no modelo");
+            expect (session.placeCopiedTake (copied, error), error);
+            const auto* in2 = trackByOrigin (editor.project(), Origin::entrada2);
+            expect (in2 != nullptr && in2->clips.size() == 1);
+
+            juce::String rateError;
+            ProjectSession::TakeFiles none;
+            expect (! ProjectSession::copyOldTake (old, session.nextTakeDir(), 44100, none, rateError));
+            expect (rateError.isNotEmpty());
+
+            // Enche até 16 faixas (nenhuma armada de entrada 1): o arquivo da entrada 1 fica fora e é contado.
+            editor.apply ("encher", [] (Project& p)
+            {
+                while (addTrack (p, Origin::importado, "x").isNotEmpty()) {}
+                return true;
+            });
+            const auto dir = session.nextTakeDir();
+            dir.createDirectory();
+            testing::writeConstantWav (dir.getChildFile ("entrada-1.wav"), 2, 300, 0.1f, 0.1f, sr);
+            Recorder::Take take;
+            take.folder = dir;
+            take.files.emplace_back (Origin::entrada1, dir.getChildFile ("entrada-1.wav"));
+            expectEquals (session.addRecordedTake (take), 1);
+            expectEquals ((int) editor.project().tracks.size(), maxTracks);
+
+            ProjectSession::TakeFiles again;
+            const auto dest3 = session.nextTakeDir();
+            testing::writeConstantWav (old.getChildFile ("chrome.wav"), 2, 300, 0.1f, 0.1f, sr);
+            juce::String limitError;
+            expect (ProjectSession::copyOldTake (old, dest3, sr, again, limitError), limitError);
+            expect (! session.placeCopiedTake (again, limitError), "chrome sem faixa: recusa com aviso");
+            expect (limitError.contains ("16"), limitError);
+        }
+
         beginTest ("open devolve o mesmo modelo salvo");
         {
             const auto folder = root.getChildFile ("Abrir");

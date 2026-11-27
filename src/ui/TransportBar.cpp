@@ -24,7 +24,7 @@ TransportBar::TransportBar (TransportControl& c)
 {
     rewindButton.getProperties().set ("variant", "ghost");
     rewindButton.getProperties().set ("icon", "skip-back");
-    rewindButton.setTooltip (L"Parar e voltar ao início");
+    rewindButton.setTooltip (L"Voltar ao início. Tocando: o 1º clique para, o 2º volta ao início.");
     rewindButton.onClick = [this] { control.stopTransport(); };
 
     playButton.getProperties().set ("icon", "play");
@@ -35,6 +35,11 @@ TransportBar::TransportBar (TransportControl& c)
     recordButton.getProperties().set ("onColour", (juce::int64) theme::danger.getARGB());
     recordButton.setTooltip (L"Gravar");
     recordButton.onClick = [this] { control.toggleRecord(); };
+
+    loopButton.getProperties().set ("icon", "repeat");
+    loopButton.getProperties().set ("onColour", (juce::int64) theme::accent.getARGB());
+    loopButton.setTooltip (L"Loop: repete o trecho marcado na régua da timeline (vale a partir do próximo play)");
+    loopButton.onClick = [this] { control.setLoopOn (! loopButton.getToggleState()); };
 
     clockLabel.setFont (theme::mono (22.0f));
     clockLabel.setColour (juce::Label::textColourId, theme::text);
@@ -80,7 +85,7 @@ TransportBar::TransportBar (TransportControl& c)
     meterR->setBarColour (theme::ok);
 
     for (juce::Component* comp : std::initializer_list<juce::Component*> {
-             &rewindButton, &playButton, &recordButton, &clockLabel, &barLabel, &bpmLabel, &bpmField,
+             &rewindButton, &playButton, &recordButton, &loopButton, &clockLabel, &barLabel, &bpmLabel, &bpmField,
              &signatureLabel, &metronomeButton, &countInLabel, &countInCombo,
              beatIndicator.get(), meterL.get(), meterR.get() })
         addAndMakeVisible (*comp);
@@ -102,8 +107,10 @@ void TransportBar::refresh()
     }
     recordButton.setToggleState (s.recording || s.countingIn, juce::dontSendNotification);
 
-    clockLabel.setText (formatClock (s.positionSeconds), juce::dontSendNotification);
-    barLabel.setText (juce::String (L"compasso ") + formatBarBeat (s.positionSeconds, s.bpm, s.beatsPerBar),
+    loopButton.setToggleState (s.loopOn, juce::dontSendNotification);
+
+    clockLabel.setText (formatClock (s.playheadSeconds), juce::dontSendNotification);
+    barLabel.setText (juce::String (L"compasso ") + formatBarBeat (s.playheadSeconds, s.bpm, s.beatsPerBar),
                       juce::dontSendNotification);
 
     // Não briga com o usuário arrastando ou digitando.
@@ -152,9 +159,10 @@ void TransportBar::resized()
 
     place (rewindButton, btnSize, btnSize, 6);
     place (playButton, btnSize, btnSize, 6);
-    place (recordButton, btnSize, btnSize, 16);
-    place (clockLabel, 100, 30, 4);
-    place (barLabel, 100, 20, 10);
+    place (recordButton, btnSize, btnSize, 6);
+    place (loopButton, btnSize, btnSize, 16);
+    place (clockLabel, 96, 30, 4);
+    place (barLabel, 90, 20, 10);
     separatorX = r.getX();
     r.removeFromLeft (16);
     place (bpmLabel, 32, 20, 4);
@@ -162,7 +170,7 @@ void TransportBar::resized()
     place (signatureLabel, 34, 20, 14);
     place (metronomeButton, 116, 32, 12);
     place (countInLabel, 62, 20, 4);
-    place (countInCombo, 132, 30, 14);
+    place (countInCombo, juce::jmax (0, juce::jmin (132, r.getWidth())), 30, 14);   // janela estreita: encolhe
     // Janela estreita (mínimo 1100px): sem espaço, o indicador de tempo some em vez de encolher ou sobrepor.
     beatIndicator->setVisible (r.getWidth() >= 80);
     place (*beatIndicator, juce::jmax (0, juce::jmin (120, r.getWidth())), 20, 0);

@@ -111,9 +111,11 @@ juce::File ProjectSession::nextTakeDir()
     return audio.getChildFile ("take-" + juce::String (highest + 1));
 }
 
-bool ProjectSession::placeTakeFiles (const juce::String& actionName,
-                                     const std::vector<std::pair<Origin, juce::File>>& files, SamplePos start)
+bool ProjectSession::placeTakeFiles (const juce::String& actionName, const TakeFiles& files, SamplePos start,
+                                     int& dropped)
 {
+    dropped = 0;
+
     // Lê as durações antes (I/O fora da edição).
     struct NewClip { Origin origin; Clip clip; };
     std::vector<NewClip> clips;
@@ -134,7 +136,7 @@ bool ProjectSession::placeTakeFiles (const juce::String& actionName,
     if (clips.empty())
         return false;
 
-    return editor.apply (actionName, [&clips] (Project& p)
+    return editor.apply (actionName, [&clips, &dropped] (Project& p)
     {
         bool changed = false;
         for (const auto& nc : clips)
@@ -150,7 +152,10 @@ bool ProjectSession::placeTakeFiles (const juce::String& actionName,
             {
                 trackId = addTrack (p, nc.origin, originLabel (nc.origin));
                 if (trackId.isEmpty())
-                    continue;     // 16 faixas: sem lugar para este arquivo
+                {
+                    ++dropped;    // 16 faixas: sem lugar para este arquivo
+                    continue;
+                }
                 findTrack (p, trackId)->armed = true;
             }
             changed = placeClip (p, trackId, nc.clip) || changed;
@@ -159,21 +164,19 @@ bool ProjectSession::placeTakeFiles (const juce::String& actionName,
     });
 }
 
-void ProjectSession::addRecordedTake (const Recorder::Take& take)
+int ProjectSession::addRecordedTake (const Recorder::Take& take)
 {
+    int dropped = 0;
     if (isOpen())
-        placeTakeFiles (L"Gravar", take.files, take.timelineStart);
+        placeTakeFiles (L"Gravar", take.files, take.timelineStart, dropped);
+    return dropped;
 }
 
-bool ProjectSession::importOldTakeFolder (const juce::File& takeFolder, juce::String& error)
+bool ProjectSession::copyOldTake (const juce::File& takeFolder, const juce::File& destDir, int projectRate,
+                                  TakeFiles& copied, juce::String& error)
 {
-    if (! isOpen())
-    {
-        error = L"Nenhum projeto aberto.";
-        return false;
-    }
-
-    std::vector<std::pair<Origin, juce::File>> sources;
+    copied.clear();
+    TakeFiles sources;
     for (const auto& [origin, name] : takeWavs)
     {
         const auto f = takeFolder.getChildFile (name);
@@ -182,10 +185,10 @@ bool ProjectSession::importOldTakeFolder (const juce::File& takeFolder, juce::St
         const auto info = readWavInfo (f);
         if (info.length <= 0)
             continue;
-        if (juce::roundToInt (info.sampleRate) != editor.project().sampleRate)
+        if (juce::roundToInt (info.sampleRate) != projectRate)
         {
             error = L"O take está em " + juce::String (juce::roundToInt (info.sampleRate)) + L" Hz e o projeto em "
-                    + juce::String (editor.project().sampleRate) + L" Hz.";
+                    + juce::String (projectRate) + L" Hz.";
             return false;
         }
         sources.emplace_back (origin, f);
@@ -196,20 +199,19 @@ bool ProjectSession::importOldTakeFolder (const juce::File& takeFolder, juce::St
         return false;
     }
 
-    const auto dest = nextTakeDir();
-    if (! dest.createDirectory())
+    if (! destDir.createDirectory())
     {
-        error = L"Não foi possível criar a pasta " + dest.getFullPathName();
+        error = L"Não foi possível criar a pasta " + destDir.getFullPathName();
         return false;
     }
 
-    std::vector<std::pair<Origin, juce::File>> copied;
     for (const auto& [origin, f] : sources)
     {
-        const auto target = dest.getChildFile (f.getFileName());
+        const auto target = destDir.getChildFile (f.getFileName());
         if (! f.copyFileTo (target))
         {
-            dest.deleteRecursively();
+            destDir.deleteRecursively();
+            copied.clear();
             error = L"Não foi possível copiar " + f.getFullPathName();
             return false;
         }
@@ -217,14 +219,45 @@ bool ProjectSession::importOldTakeFolder (const juce::File& takeFolder, juce::St
     }
     for (const auto* name : takeExtras)
         if (const auto f = takeFolder.getChildFile (name); f.existsAsFile())
-            f.copyFileTo (dest.getChildFile (name));
+            f.copyFileTo (destDir.getChildFile (name));
+    return true;
+}
 
-    if (! placeTakeFiles (L"Abrir take antigo", copied, 0))
+bool ProjectSession::placeCopiedTake (const TakeFiles& copied, juce::String& error)
+{
+    if (! isOpen())
     {
-        error = L"Não foi possível pôr o take no projeto (16 faixas?).";
+        error = L"Nenhum projeto aberto.";
+        return false;
+    }
+    int dropped = 0;
+    const bool placed = placeTakeFiles (L"Abrir take antigo", copied, 0, dropped);
+    if (dropped > 0)
+    {
+        error = L"Limite de " + juce::String (maxTracks) + L" faixas: " + juce::String (dropped)
+                + (dropped == 1 ? L" arquivo do take ficou fora." : L" arquivos do take ficaram fora.");
+        return false;
+    }
+    if (! placed)
+    {
+        error = L"Não foi possível pôr o take no projeto.";
         return false;
     }
     return true;
+}
+
+bool ProjectSession::importOldTakeFolder (const juce::File& takeFolder, juce::String& error)
+{
+    if (! isOpen())
+    {
+        error = L"Nenhum projeto aberto.";
+        return false;
+    }
+
+    TakeFiles copied;
+    if (! copyOldTake (takeFolder, nextTakeDir(), editor.project().sampleRate, copied, error))
+        return false;
+    return placeCopiedTake (copied, error);
 }
 
 void ProjectSession::scheduleSave()

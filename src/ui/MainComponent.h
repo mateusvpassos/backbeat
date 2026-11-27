@@ -14,18 +14,20 @@
 #include "capture/ChromeCapture.h"
 #include "timeline/ProjectEditor.h"
 #include "timeline/ProjectSession.h"
-#include "ui/BeatIndicator.h"
+#include "timeline/WaveformPeaks.h"
 #include "ui/ChannelStrip.h"
 #include "ui/LevelMeter.h"
 #include "ui/MappingWindow.h"
 #include "ui/ModeRail.h"
 #include "ui/PluginWindow.h"
 #include "ui/ShellModel.h"
+#include "ui/TimelineView.h"
 #include "ui/TransportBar.h"
 #include "util/Settings.h"
 
 #include <map>
 #include <memory>
+#include <optional>
 #include <vector>
 
 namespace bb
@@ -59,6 +61,10 @@ public:
     void setBpm (double) override;
     void setMetronomeOn (bool) override;
     void setCountInBars (int) override;
+    void setLoopOn (bool) override;
+
+    // Abre um projeto (Projeto › Abrir; no --shot, --projeto=<pasta>, só leitura).
+    bool openProject (const juce::File& folder);
 
 private:
     // Mapeamento (F2)
@@ -81,17 +87,32 @@ private:
     void updateInputCaptions();
     void updateCompensationInfo();
     int inputCompensationSamples() const;
-    void chooseRecordingsFolder();
     juce::File recordingsDirectory() const;
 
     // Projeto da timeline
     void openLastProject();                 // projeto.ultimo; na prévia só leitura
+    void projectOpened (const juce::File& folder);   // depois de criar/abrir: configurações, cursor e zoom
     bool ensureProject();                   // cria "Projeto AAAA-MM-DD" na pasta de gravação se não houver
     void onProjectChanged();                // salvar, plano do player, taxa e loop do motor
     void prepareTimelinePlayer();           // dispositivo abriu ou trocou de taxa
     void adoptFinishedTake();               // take que acabou de gravar vira clipe
     bool checkSampleRate();                 // taxa do projeto x dispositivo (mensagem na linha de status)
     void updateProjectLabels();
+    bool transportIdle() const;             // nem tocando nem gravando
+    void seekTo (tl::SamplePos);            // clique na régua/timeline (tocando: para e volta a tocar dali)
+    juce::String sourceCaption (tl::Origin) const;
+
+    // Página Gravar: barra de ferramentas (Projeto, + Faixa, Importar áudio, Mixer, Exportar mix)
+    void showProjectMenu();
+    void showAddTrackMenu();
+    void newProject();
+    void chooseProjectToOpen();
+    void chooseOldTake();
+    void importOldTake (const juce::File& takeFolder);
+    void chooseAudioToImport();
+    void importAudio (const juce::StringArray& files);
+    void exportTimeline();
+    void setMixerVisible (bool);
 
     // Metrônomo, contagem e exportação (F6)
     void setupMetronome();
@@ -99,11 +120,12 @@ private:
     void saveMetronomeSettings();
     void tapTempo();
     bool tempoLocked() const;   // andamento e compasso vão para o .mid: travados enquanto grava
-    void updateMetronomeUi();
-    void exportMix (const juce::File& takeFolder);
-    void chooseTakeToExport();
-    void pollExport();
-    mixexport::Gains currentMixGains() const;
+
+    // Trabalho de disco da interface (importar, abrir take antigo, exportar): um por vez, numa juce::Thread.
+    class Job;
+    std::unique_ptr<Job> job;
+    bool startJob (const juce::String& label, std::function<void (Job&)> work, std::function<void()> finished);
+    void pollJob();
     void showAbout();
 
     // Inicialização
@@ -157,6 +179,8 @@ private:
     TimelinePlayer timelinePlayer;          // desligado do motor antes de prepare() e da destruição
     double playerSampleRate = 0.0;
     juce::File recordingTakeDir;            // take em gravação (vira clipe ao terminar)
+    bool recordingOrigins[5] {};            // origens armadas na timeline quando o take começou (índice = tl::Origin)
+    std::optional<tl::SamplePos> pendingSeek;   // clique durante a reprodução: toca dali quando parar
     ChromeCapture chromeCapture { engine };
     MidiInputRouter midiRouter { engine };
     PluginHost pluginHost;
@@ -185,20 +209,16 @@ private:
     juce::Label profileLabel;
     juce::ComboBox profileCombo;
     juce::TextButton mappingButton { "Mapeamento..." };
-    juce::Label transportHeader, transportInfoLabel, folderLabel;
-    juce::TextButton chooseFolderButton { "Pasta..." }, openTakeButton { L"Abrir pasta do take" };
 
     juce::Label chromeHeader, chromeStatusLabel, chromeTipLabel, chromeProcessLabel;
     juce::ToggleButton chromeToggle { L"Capturar o áudio do Chrome" };
     juce::TextEditor chromeProcessEditor;
-    juce::Rectangle<int> leftColumn, rightColumn, mixerArea, topArea, recArea, metroArea;
+    juce::Rectangle<int> leftColumn, rightColumn, mixerArea, topArea, toolbarArea;
 
     juce::Label metronomeHeader, signatureLabel, metronomeVolumeLabel;
     juce::Slider metronomeVolumeSlider;
-    juce::TextButton tapButton { "Tap" }, exportButton { "Exportar mixagem" }, exportOtherButton { "..." },
-                     aboutButton { "Sobre" };
+    juce::TextButton tapButton { "Tap" }, exportButton { "Exportar mix" }, aboutButton { "Sobre" };
     juce::ComboBox signatureCombo;
-    BeatIndicator beatIndicator;
     std::vector<double> tapTimes;
 
     // Estado do transporte que antes morava nos widgets (mesmas chaves de configuração: metronomo.*).
@@ -211,8 +231,14 @@ private:
     std::unique_ptr<TransportBar> transportBar;
     Mode mode = Mode::bateria;
 
-    class ExportJob;
-    std::unique_ptr<ExportJob> exportJob;
+    // Página Gravar: timeline (o PeakCache vive mais que ela) e mixer das fontes ao vivo recolhível (F5).
+    tl::PeakCache peakCache { [this] { if (timeline != nullptr) timeline->markDirty(); } };
+    std::unique_ptr<TimelineView> timeline;
+    juce::Label pageTitle, pageInfo;
+    juce::TextButton projectButton { "Projeto" }, addTrackButton { "Faixa" }, importButton { L"Importar áudio" },
+                     mixerButton { "Mixer" };
+    bool mixerVisible = false;
+    float livePeaks[numTracks] {};          // picos das fontes ao vivo do último tick (mixer e timeline)
 
     juce::Label mixerHeader, outputPairLabel, compensationLabel, compensationInfo, mixerHint;
     juce::ComboBox outputCombo;

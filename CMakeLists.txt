@@ -93,6 +93,8 @@ target_sources(Backbeat PRIVATE
     src/ui/KeysPage.cpp
     src/ui/ModeRail.cpp
     src/ui/TransportBar.cpp
+    src/ui/TimelineView.cpp
+    src/ui/TimelineInteraction.cpp
     src/timeline/Project.cpp
     src/timeline/ProjectJson.cpp
     src/timeline/ProjectEditor.cpp
