@@ -73,6 +73,8 @@ public:
 MainComponent::MainComponent (bool previewOnly)
     : preview (previewOnly)
 {
+    settings.setReadOnly (preview);   // a prévia nunca grava configurações
+
     // ---------- casca do Studio: trilho de modos e transporte ----------
     transportBar = std::make_unique<TransportBar> (*this);
     addAndMakeVisible (*transportBar);
@@ -1603,8 +1605,7 @@ void MainComponent::runCommand (Command c)
         case Command::play:   togglePlay();    break;
         case Command::stop:   stopTransport(); break;
         case Command::metronome:
-            setMetronomeOn (! metronomeOn);
-            setMode (Mode::gravar);   // o metrônomo pertence à página Gravar
+            setMetronomeOn (! metronomeOn);   // não troca de página: o botão está na barra de transporte
             break;
 
         case Command::none:

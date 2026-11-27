@@ -5,6 +5,8 @@
 #include "ui/WindowChrome.h"
 #include "util/Settings.h"
 
+#include <cstdio>
+
 namespace bb
 {
 
@@ -93,6 +95,16 @@ public:
 
     void initialise (const juce::String&) override
     {
+        // --shot só com dados isolados: sem BACKBEAT_DATA, o log e o perfil iriam para os dados reais.
+        if (commandLineValue ("--shot").isNotEmpty()
+            && juce::SystemStats::getEnvironmentVariable ("BACKBEAT_DATA", {}).isEmpty())
+        {
+            std::fputs ("--shot exige BACKBEAT_DATA apontando para uma pasta temporaria\n", stderr);
+            setApplicationReturnValue (2);
+            quit();
+            return;
+        }
+
         // Log em <dados>/backbeat.log (inicialização, erros de dispositivo/plugin). Nunca na thread de áudio.
         logger.reset (new juce::FileLogger (Settings::defaultDataDirectory().getChildFile ("backbeat.log"),
                                             "Backbeat " + getApplicationVersion() + " iniciado", 256 * 1024));

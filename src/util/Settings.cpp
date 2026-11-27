@@ -37,6 +37,9 @@ bool Settings::load()
 
 bool Settings::save() const
 {
+    if (readOnly)
+        return true;
+
     if (! dataDir.createDirectory())
         return false;
 

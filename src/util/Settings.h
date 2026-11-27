@@ -17,7 +17,8 @@ public:
     static juce::File defaultDataDirectory();
 
     bool load();             // false se o arquivo não existe ou é inválido (começa vazio)
-    bool save() const;
+    bool save() const;       // não faz nada (true) em modo só leitura
+    void setReadOnly (bool r) { readOnly = r; }   // prévia (--shot): nunca grava o arquivo
 
     juce::var get (const juce::String& section, const juce::String& key, const juce::var& fallback = {}) const;
     void set (const juce::String& section, const juce::String& key, const juce::var& value);
@@ -32,6 +33,7 @@ private:
 
     juce::File dataDir;
     juce::var root;
+    bool readOnly = false;
 };
 
 } // namespace bb

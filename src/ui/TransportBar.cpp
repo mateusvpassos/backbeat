@@ -47,7 +47,7 @@ TransportBar::TransportBar (TransportControl& c)
     theme::lbl (bpmLabel, "BPM");
 
     bpmField.setSliderStyle (juce::Slider::LinearBar);
-    bpmField.setRange (40.0, 300.0, 1.0);
+    bpmField.setRange (30.0, 300.0, 1.0);
     bpmField.setValue (120.0, juce::dontSendNotification);
     bpmField.setTextBoxIsEditable (true);
     bpmField.setDoubleClickReturnValue (true, 120.0);
@@ -55,7 +55,7 @@ TransportBar::TransportBar (TransportControl& c)
     bpmField.setColour (juce::Slider::backgroundColourId, theme::field);
     bpmField.setColour (juce::Slider::trackColourId, theme::accentSoft());
     bpmField.setColour (juce::Slider::textBoxTextColourId, theme::text);
-    bpmField.setTooltip (L"Andamento: arraste, role ou clique duas vezes para digitar (40 a 300)");
+    bpmField.setTooltip (L"Andamento: arraste, role ou clique duas vezes para digitar (30 a 300)");
     bpmField.onValueChange = [this] { control.setBpm (bpmField.getValue()); };
 
     signatureLabel.setFont (theme::mono (13.0f));
