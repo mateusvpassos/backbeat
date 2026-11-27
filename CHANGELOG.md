@@ -22,6 +22,10 @@ Mudanças de cada versão do Backbeat. Formato baseado em [Keep a Changelog](htt
 - Interface sem nomes do equipamento do autor (Behringer, EDRUM, Songsterr); a primeira execução sem o SSD5 pede para escolher um VST3.
 
 ### Corrigido
+- A grade e o ímã da timeline seguem o andamento e o compasso do metrônomo, que agora ficam salvos no projeto.
+- Parar (ou terminar uma gravação) volta o cursor para onde o tocar/gravar começou, e tocar para sozinho no fim do projeto (exceto dentro do loop): gravar e depois tocar não toca mais silêncio.
+- Um engasgo na leitura do disco não atrasa mais a timeline pelo resto da reprodução.
+- `projeto.json` é salvo de forma atômica; se só sobrar o `projeto.json.tmp`, ele é aberto.
 - Um dispositivo escolhido em **Áudio...** (ex.: WASAPI) não volta mais para o ASIO toda vez que o app abre.
 - Sem driver ASIO, ou com o ASIO ocupado por outro programa, o app usa a saída do Windows em vez de ficar sem áudio. Com o ASIO ocupado, essa troca vale só para a sessão: na próxima abertura ele tenta o ASIO de novo.
 

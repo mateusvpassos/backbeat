@@ -21,21 +21,21 @@ C++20 / JUCE 8 / CMake. Interface em português do Brasil.
   - **Pads:** bata num pad e escolha a peça. Com o SSD5 a lista vem do próprio kit `.ssd5kit`; com outro plugin, da tabela General MIDI. Curva de força, força mínima e pedal do chimbal (CC, inverter, faixa, calibração).
   - **Teclado:** teclas do PC tocam peças ou disparam comandos (Gravar, Tocar, Parar, Pânico, Metrônomo). Comandos podem ser **globais** e funcionar com o navegador na frente.
   - **Perfis:** novo, duplicar, renomear, excluir. O perfil inicial "Nexus (General MIDI)" corrige o que difere entre GM e SSD5 (ex.: GM 50 é tom, no SSD5 é splash).
-- **Gravação:** **● Gravar** (F9), **▶ Tocar** (F10), **■ Parar** (F8). Cada take vira uma pasta `Música\Backbeat\AAAA-MM-DD HH-MM-SS\` (a pasta pode ser trocada) com:
+- **Gravação:** **● Gravar** (F9), **▶ Tocar** (F10), **■ Parar** (F8). A gravação começa no cursor da timeline e cada take vira uma pasta `<projeto>\audio\take-N\` dentro do projeto aberto (projetos novos ficam em `Música\Backbeat`, pasta que pode ser trocada) com:
   - `bateria.mid`: as notas que o plugin recebeu (já mapeadas), com o CC4 do chimbal, o andamento e o compasso do metrônomo;
   - `bateria.wav`: saída do plugin, 24 bits estéreo, alinhada amostra a amostra com o `.mid`;
   - `chrome.wav`, `entrada-1.wav`, `entrada-2.wav`: as outras faixas, com o mesmo início e tamanho;
   - `sessao.json`: duração, taxa, perfil, kit, andamento e perdas (se o disco não deu conta).
 
-  **Tocar** repete o último take pelo plugin com o kit atual. Para gravar, prefira **Ritmo estável** em "Tempo das notas" (no modo **Menor latência** cada nota cai no início do bloco seguinte).
+  **Tocar** toca o áudio gravado na timeline (não refaz a bateria pelo MIDI). Ao parar, o cursor volta para onde o tocar ou o gravar começou; tocar para sozinho no fim do projeto, exceto dentro do loop. Para gravar, prefira **Ritmo estável** em "Tempo das notas" (no modo **Menor latência** cada nota cai no início do bloco seguinte).
 - **Captura do navegador sem cabo virtual nem Voicemeeter:** loopback por processo do WASAPI. O processo pode ser trocado (`chrome.exe`, `msedge.exe`, `spotify.exe`...) e a captura volta sozinha se ele reabrir. A diferença de relógio entre a interface e o Windows é corrigida por um resampler adaptativo: o atraso fica fixo em ~40 ms por horas.
   **Para não ouvir em dobro:** Configurações › Sistema › Som › Mixer de volume › Chrome › Dispositivo de saída = uma saída que você não usa. A captura pega o processo em qualquer saída.
 - **Mixer:** uma tira por faixa (Bateria, Chrome, Entrada 1, Entrada 2, Master) com fader em dB, VU, mudo e solo. Volume, mudo e solo só mudam o que você ouve: a gravação é sempre antes do fader.
 - **Timeline (modo Gravar):** faixas e clipes com forma de onda. Grave no cursor ouvindo o que já foi gravado (a faixa armada decide o que entra), importe áudio (botão ou soltando arquivos na timeline), mova, apare e divida clipes com desfazer/refazer, marque um trecho de loop na régua e exporte a timeline em `mixagem.wav`. **Tocar** toca o áudio gravado, não refaz a bateria pelo MIDI. O projeto fica numa pasta com `projeto.json` e `audio/`.
-- **Teclas do modo Gravar:** `S` divide o clipe selecionado no cursor, `Delete` apaga o clipe selecionado, `Ctrl+Z` / `Ctrl+Y` desfazem e refazem, `F5` mostra ou esconde o painel do mixer, `Ctrl`+roda dá zoom, `Shift`+roda rola no tempo, `Alt` desliga o ímã (snap) enquanto arrasta. `S` e `Delete` agem no clipe selecionado e, nesse caso, têm prioridade sobre teclas de bateria mapeadas nas mesmas teclas.
-- **Entradas da interface** (mic/guitarra nos canais 1 e 2): armar para gravar e ouvir pelo Backbeat. São gravadas adiantadas pela latência de entrada + saída (com ajuste fino), para ficarem no tempo de quem tocou junto.
-- **Metrônomo:** 30–300 BPM, **Tap**, compasso 2/4 a 7/4, volume próprio. Nunca vai para a gravação. **Contagem** de 1 ou 2 compassos antes de gravar; o take começa exatamente no tempo 1.
-- **Exportar mixagem:** junta as faixas de um take em `mixagem.wav` (24 bits) com os volumes atuais do mixer; se passar de 0 dBFS, normaliza o pico em −1 dBFS.
+- **Teclas do modo Gravar:** `S` divide o clipe selecionado no cursor, `Delete` (ou `Backspace`) apaga o clipe selecionado, `Ctrl+Z` / `Ctrl+Y` (ou `Ctrl+Shift+Z`) desfazem e refazem, `F5` mostra ou esconde o painel do mixer, `Ctrl`+roda dá zoom, `Shift`+roda rola no tempo, `Alt` desliga o ímã (snap) enquanto arrasta. `S` e `Delete` agem no clipe selecionado e, nesse caso, têm prioridade sobre teclas de bateria mapeadas nas mesmas teclas.
+- **Entradas da interface** (mic/guitarra nos canais 1 e 2): ouvir pelo Backbeat e gravar armando a faixa da entrada na timeline. São gravadas adiantadas pela latência de entrada + saída (com ajuste fino), para ficarem no tempo de quem tocou junto.
+- **Metrônomo:** 30–300 BPM, **Tap**, compasso 2/4 a 7/4, volume próprio. Andamento e compasso ficam no projeto e definem a grade e o ímã da timeline. Nunca vai para a gravação. **Contagem** de 1 ou 2 compassos antes de gravar; o take começa exatamente no tempo 1.
+- **Exportar mixagem:** mistura as faixas da timeline em `mixagem.wav` (24 bits) com o volume, o mudo e o solo de cada faixa da timeline e o volume master; se passar de 0 dBFS, normaliza o pico em −1 dBFS.
 
 ### Teclas padrão (perfil Nexus)
 | Tecla | Peça | | Tecla | Peça |
