@@ -71,6 +71,16 @@ Clip* findClip (Project& p, const juce::String& clipId, Track** owner)
     return nullptr;
 }
 
+const Track* findTrack (const Project& p, const juce::String& trackId)
+{
+    return findTrack (const_cast<Project&> (p), trackId);   // mesma busca, só leitura
+}
+
+const Clip* findClip (const Project& p, const juce::String& clipId)
+{
+    return findClip (const_cast<Project&> (p), clipId);
+}
+
 juce::String addTrack (Project& p, Origin origin, const juce::String& name)
 {
     if ((int) p.tracks.size() >= maxTracks)

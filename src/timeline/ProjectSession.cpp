@@ -173,7 +173,7 @@ int ProjectSession::addRecordedTake (const Recorder::Take& take)
 }
 
 bool ProjectSession::copyOldTake (const juce::File& takeFolder, const juce::File& destDir, int projectRate,
-                                  TakeFiles& copied, juce::String& error)
+                                  TakeFiles& copied, juce::String& error, const std::function<bool (float)>& progress)
 {
     copied.clear();
     TakeFiles sources;
@@ -205,21 +205,58 @@ bool ProjectSession::copyOldTake (const juce::File& takeFolder, const juce::File
         return false;
     }
 
+    // Copia em blocos de 1 MB, informando o progresso pelo total de bytes (dá para cancelar no meio).
+    std::vector<juce::File> all;
     for (const auto& [origin, f] : sources)
-    {
-        const auto target = destDir.getChildFile (f.getFileName());
-        if (! f.copyFileTo (target))
-        {
-            destDir.deleteRecursively();
-            copied.clear();
-            error = L"Não foi possível copiar " + f.getFullPathName();
-            return false;
-        }
-        copied.emplace_back (origin, target);
-    }
+        all.push_back (f);
     for (const auto* name : takeExtras)
         if (const auto f = takeFolder.getChildFile (name); f.existsAsFile())
-            f.copyFileTo (destDir.getChildFile (name));
+            all.push_back (f);
+    juce::int64 total = 0, done = 0;
+    for (const auto& f : all)
+        total += f.getSize();
+
+    const auto fail = [&] (const juce::String& message)
+    {
+        destDir.deleteRecursively();
+        copied.clear();
+        error = message;
+        return false;
+    };
+
+    std::vector<char> buffer (1 << 20);
+    for (const auto& f : all)
+    {
+        const auto target = destDir.getChildFile (f.getFileName());
+        enum class Outcome { ok, ioError, cancelled } outcome = Outcome::ok;
+        {
+            juce::FileInputStream in (f);
+            juce::FileOutputStream out (target);
+            if (! in.openedOk() || ! out.openedOk())
+                outcome = Outcome::ioError;
+            while (outcome == Outcome::ok)
+            {
+                const int n = in.read (buffer.data(), (int) buffer.size());
+                if (n <= 0)
+                    break;
+                if (! out.write (buffer.data(), (size_t) n))
+                    outcome = Outcome::ioError;
+                done += n;
+                if (progress && ! progress (total > 0 ? (float) ((double) done / (double) total) : 1.0f))
+                    outcome = Outcome::cancelled;
+            }
+            out.flush();
+            if (outcome == Outcome::ok && out.getStatus().failed())
+                outcome = Outcome::ioError;
+        }   // arquivos fechados antes de apagar a pasta
+        if (outcome == Outcome::cancelled)
+            return fail (L"Abrir take antigo cancelado.");
+        if (outcome == Outcome::ioError)
+            return fail (L"Não foi possível copiar " + f.getFullPathName());
+        for (const auto& [origin, src] : sources)
+            if (src == f)
+                copied.emplace_back (origin, target);
+    }
     return true;
 }
 

@@ -1830,6 +1830,12 @@ void MainComponent::toggleRecord()
         setStatus (L"Arme uma faixa (●) na timeline para gravar.", true);
         return;
     }
+    if (armed[(int) tl::Origin::chrome] && ! chromeCapture.isEnabled() && ! armed[(int) tl::Origin::bateria]
+        && ! armed[(int) tl::Origin::entrada1] && ! armed[(int) tl::Origin::entrada2])
+    {
+        setStatus (L"Só a faixa do Chrome está armada e a captura do Chrome está desligada: ligue a captura na página Bateria.", true);
+        return;
+    }
 
     Recorder::Metadata meta;
     meta.profile = profiles.current().name;
@@ -2426,9 +2432,10 @@ void MainComponent::importOldTake (const juce::File& takeFolder)
     struct Result { tl::ProjectSession::TakeFiles files; juce::String error; bool ok = false; };
     auto r = std::make_shared<Result>();
 
-    startJob (L"Abrindo take antigo", [r, takeFolder, dest, rate] (Job&)
+    startJob (L"Abrindo take antigo", [r, takeFolder, dest, rate] (Job& j)
     {
-        r->ok = tl::ProjectSession::copyOldTake (takeFolder, dest, rate, r->files, r->error);
+        r->ok = tl::ProjectSession::copyOldTake (takeFolder, dest, rate, r->files, r->error,
+                                                 [&j] (float p) { return j.report (p); });
     },
     [this, r, dest]
     {

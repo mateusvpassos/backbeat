@@ -19,9 +19,11 @@ TimelineView::Hit TimelineView::hitClip (juce::Point<int> pos, juce::String& cli
     if (trackIndex < 0 || pos.x < headerWidth)
         return Hit::none;
 
-    const auto& t = editor.project().tracks[(size_t) trackIndex];
-    for (const auto& c : t.clips)
+    // De trás para a frente: o último pintado (o de cima) ganha.
+    const auto& clips = editor.project().tracks[(size_t) trackIndex].clips;
+    for (auto it = clips.rbegin(); it != clips.rend(); ++it)
     {
+        const auto& c = *it;
         const auto r = clipBounds (c, trackIndex);
         if (! r.contains (pos.toFloat()))
             continue;

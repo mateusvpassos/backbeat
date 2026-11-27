@@ -196,6 +196,32 @@ public:
             const auto* in2 = trackByOrigin (editor.project(), Origin::entrada2);
             expect (in2 != nullptr && in2->clips.size() == 1);
 
+            // Cancelar no meio: a pasta de destino some e os originais ficam intactos.
+            {
+                const auto sizeBefore = old.getChildFile ("bateria.wav").getSize();
+                const auto cancelDest = root.getChildFile ("cancelado");
+                ProjectSession::TakeFiles partial;
+                juce::String cancelError;
+                int calls = 0;
+                expect (! ProjectSession::copyOldTake (old, cancelDest, sr, partial, cancelError,
+                                                       [&calls] (float) { return ++calls < 2; }),
+                        "progress false: cancela");
+                expect (calls >= 2);
+                expect (! cancelDest.exists(), "destino parcial apagado");
+                expect (partial.empty());
+                expect (cancelError.isNotEmpty());
+                expectEquals (old.getChildFile ("bateria.wav").getSize(), sizeBefore, "original intacto");
+                expect (old.getChildFile ("entrada-2.wav").existsAsFile());
+
+                float last = 0.0f;
+                ProjectSession::TakeFiles full;
+                const auto progressDest = root.getChildFile ("progresso");
+                expect (ProjectSession::copyOldTake (old, progressDest, sr, full, cancelError,
+                                                     [&last] (float p) { last = p; return true; }));
+                expectWithinAbsoluteError (last, 1.0f, 1.0e-6f, "progresso chega a 1");
+                expectEquals (progressDest.getChildFile ("bateria.wav").getSize(), sizeBefore, "copia completa");
+            }
+
             juce::String rateError;
             ProjectSession::TakeFiles none;
             expect (! ProjectSession::copyOldTake (old, session.nextTakeDir(), 44100, none, rateError));

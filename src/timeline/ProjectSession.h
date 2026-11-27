@@ -43,9 +43,11 @@ public:
     using TakeFiles = std::vector<std::pair<Origin, juce::File>>;
 
     // Só disco, sem tocar no modelo (pode rodar numa juce::Thread): confere taxa e copia os arquivos do take
-    // antigo para destDir (criada se preciso; apagada se falhar).
+    // antigo para destDir (criada se preciso; apagada se falhar ou for cancelada), em blocos. progress (0..1)
+    // devolve false para cancelar. Os originais nunca são alterados.
     static bool copyOldTake (const juce::File& takeFolder, const juce::File& destDir, int projectRate,
-                             TakeFiles& copied, juce::String& error);
+                             TakeFiles& copied, juce::String& error,
+                             const std::function<bool (float)>& progress = {});
     // Thread de mensagens: os arquivos copiados viram clipes em 0 ("Abrir take antigo"). Erro se algum
     // arquivo ficou fora (16 faixas).
     bool placeCopiedTake (const TakeFiles& copied, juce::String& error);

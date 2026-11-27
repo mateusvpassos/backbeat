@@ -89,6 +89,8 @@ private:
     tl::SamplePos xToSample (float x) const;
     int rowTop (int trackIndex) const;
     int trackIndexAt (int y) const;             // -1 fora das faixas
+    // Faixas que existem no modelo e já têm cabeçalho (o aviso de mudança do editor é assíncrono).
+    int visibleTrackCount() const { return (int) juce::jmin (headers.size(), editor.project().tracks.size()); }
     juce::Rectangle<float> clipBounds (const tl::Clip&, int trackIndex) const;
     Hit hitClip (juce::Point<int>, juce::String& clipId, int& trackIndex) const;
     tl::SamplePos snap (tl::SamplePos, const juce::ModifierKeys&) const;

@@ -46,6 +46,8 @@ struct Project
 juce::String newId();
 Track* findTrack (Project&, const juce::String& trackId);
 Clip* findClip (Project&, const juce::String& clipId, Track** owner = nullptr);
+const Track* findTrack (const Project&, const juce::String& trackId);
+const Clip* findClip (const Project&, const juce::String& clipId);
 juce::String addTrack (Project&, Origin, const juce::String& name);   // "" se já há maxTracks
 bool removeTrack (Project&, const juce::String& trackId);
 bool placeClip (Project&, const juce::String& trackId, Clip clip);    // sobrescreve [start, start+length)

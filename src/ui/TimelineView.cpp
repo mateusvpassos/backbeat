@@ -210,7 +210,7 @@ void TimelineView::setTrackLevel (int trackIndex, float linearPeak)
 void TimelineView::changeListenerCallback (juce::ChangeBroadcaster*)
 {
     // A seleção some junto com o que foi apagado (ou desfeito).
-    auto& p = const_cast<tl::Project&> (editor.project());   // só leitura: findClip/findTrack pedem não-const
+    const auto& p = editor.project();
     if (selectedClipId.isNotEmpty() && tl::findClip (p, selectedClipId) == nullptr)
         selectedClipId = {};
     if (selectedTrackId.isNotEmpty() && tl::findTrack (p, selectedTrackId) == nullptr)
@@ -466,7 +466,7 @@ int TimelineView::trackIndexAt (int y) const
     if (y < rulerHeight)
         return -1;
     const int index = (y - rulerHeight + scrollY) / rowHeight;
-    return index < (int) headers.size() ? index : -1;
+    return index < visibleTrackCount() ? index : -1;
 }
 
 juce::Rectangle<float> TimelineView::clipBounds (const tl::Clip& c, int trackIndex) const
@@ -693,9 +693,12 @@ void TimelineView::paintClip (juce::Graphics& g, const tl::Clip& c, tl::Origin o
     const auto wave = r.withTrimmedTop ((float) labelHeight).reduced (4.0f, 4.0f);
     if (c.missing)
     {
-        // Riscado, com o aviso no meio (toca silêncio).
-        g.setColour (theme::danger.withAlpha (0.45f));
-        g.drawLine (r.getX() + 4.0f, wave.getCentreY(), r.getRight() - 4.0f, wave.getCentreY(), 1.0f);
+        // Riscado, com o aviso no meio (toca silêncio). O risco vem por último: aparece até em clipe estreito.
+        const auto strike = [&]
+        {
+            g.setColour (theme::danger.withAlpha (0.45f));
+            g.drawLine (r.getX() + 4.0f, wave.getCentreY(), r.getRight() - 4.0f, wave.getCentreY(), 1.0f);
+        };
         const auto text = juce::String (L"arquivo ausente");
         g.setFont (theme::font (11.0f, theme::Weight::medium));
         const float tw = juce::GlyphArrangement::getStringWidth (g.getCurrentFont(), text) + 12.0f;
@@ -704,8 +707,10 @@ void TimelineView::paintClip (juce::Graphics& g, const tl::Clip& c, tl::Origin o
             // Clipe estreito: o aviso cortado com reticências, sem a caixa.
             g.setColour (theme::danger.brighter (0.3f));
             g.drawText (text, wave.withSizeKeepingCentre (wave.getWidth(), 16.0f), juce::Justification::centredLeft, true);
+            strike();
             return;
         }
+        strike();
         const auto box = juce::Rectangle<float> (tw, 18.0f).withCentre (wave.getCentre());
         g.setColour (theme::bg);
         g.fillRoundedRectangle (box, 4.0f);
