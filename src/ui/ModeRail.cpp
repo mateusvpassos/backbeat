@@ -97,6 +97,8 @@ ModeRail::ModeRail()
     setActiveMode (active);
 }
 
+ModeRail::~ModeRail() = default;
+
 void ModeRail::setActiveMode (Mode m)
 {
     active = m;

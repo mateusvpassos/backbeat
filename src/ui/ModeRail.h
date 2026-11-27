@@ -18,6 +18,7 @@ public:
     static constexpr int width = 76;
 
     ModeRail();
+    ~ModeRail() override;
 
     void setActiveMode (Mode);
 
