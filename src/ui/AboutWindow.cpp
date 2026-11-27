@@ -85,11 +85,11 @@ namespace
             head.removeFromLeft (16);
             g.setColour (theme::text);
             g.setFont (theme::font (22.0f, theme::Weight::semibold));
-            g.drawText ("Backbeat", head.removeFromTop (30), juce::Justification::bottomLeft);
+            g.drawText ("Backbeat Studio", head.removeFromTop (30), juce::Justification::bottomLeft);
             g.setColour (theme::muted);
             g.setFont (theme::font (13.0f));
             g.drawText (juce::String (L"versão ") + JUCE_APPLICATION_VERSION_STRING
-                            + L" · bateria eletrônica + VST3 via ASIO",
+                            + L" · app de música: bateria, gravação e, nas próximas fases, teclado, looper e prática",
                         head, juce::Justification::topLeft);
 
             area.removeFromTop (22);
@@ -158,7 +158,7 @@ void showAboutWindow (const juce::StringArray& shortcuts, const juce::File& data
 {
     juce::DialogWindow::LaunchOptions options;
     options.content.setOwned (new AboutComponent (shortcuts, dataFolder));
-    options.dialogTitle = L"Sobre o Backbeat";
+    options.dialogTitle = L"Sobre o Backbeat Studio";
     options.dialogBackgroundColour = theme::bg;
     options.useNativeTitleBar = true;
     options.resizable = false;

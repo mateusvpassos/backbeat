@@ -41,7 +41,7 @@ set(BACKBEAT_COMMON_DEFS
 # App
 # ---------------------------------------------------------------------------
 juce_add_gui_app(Backbeat
-    PRODUCT_NAME "Backbeat"
+    PRODUCT_NAME "Backbeat Studio"
     COMPANY_NAME "mateusvpassos"
     ICON_BIG "${CMAKE_CURRENT_SOURCE_DIR}/assets/icon.svg"
     ICON_SMALL "${CMAKE_CURRENT_SOURCE_DIR}/assets/icon.svg"

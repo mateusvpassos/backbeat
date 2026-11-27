@@ -38,7 +38,7 @@ if (-not (Test-Path (Join-Path $build 'CMakeCache.txt'))) {
 & $cmake --build $build --config $config --parallel -- /nologo /verbosity:minimal
 if ($LASTEXITCODE -ne 0) { throw 'Falha na compilação.' }
 
-$exe = Join-Path $build "Backbeat_artefacts\$config\Backbeat.exe"
+$exe = Join-Path $build "Backbeat_artefacts\$config\Backbeat Studio.exe"
 Write-Host "`nPronto: $exe"
 
 if ($Test) {

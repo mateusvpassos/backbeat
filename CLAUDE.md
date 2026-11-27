@@ -1,6 +1,6 @@
-# Backbeat
+# Backbeat Studio
 
-Host de bateria eletrônica: EDRUM (MIDI) → SSD5 (VST3) → Behringer (ASIO), com captura do Chrome (WASAPI loopback por processo), entradas da Behringer, mixer e gravação em faixas sincronizadas.
+App de música (antes Backbeat; alvo CMake continua `Backbeat`, `PRODUCT_NAME` "Backbeat Studio", exe `Backbeat Studio.exe`; dados em `%APPDATA%\Backbeat`). Hoje: bateria e gravação; próximas fases: teclado, looper, prática. Host de bateria eletrônica: EDRUM (MIDI) → SSD5 (VST3) → Behringer (ASIO), com captura do Chrome (WASAPI loopback por processo), entradas da Behringer, mixer e gravação em faixas sincronizadas.
 
 C++20 / JUCE 8.0.15 / CMake (gerador VS 2022 ou 2026, detectado pelo `build.ps1` via vswhere). Interface em português do Brasil. Repo público, licença AGPLv3 (obrigatória por causa do JUCE/ASIO, não MIT); mudanças vão no `CHANGELOG.md` (seção Não lançado).
 

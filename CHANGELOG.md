@@ -5,10 +5,12 @@ Mudanças de cada versão do Backbeat. Formato baseado em [Keep a Changelog](htt
 ## [Não lançado]
 
 ### Adicionado
+- Janela nova com trilho de modos (Bateria, Gravar e os próximos), barra de transporte fixa embaixo e **Ctrl+1–5** para trocar de modo.
 - **Trocar plugin › Adicionar pasta de VST3...**: pastas extras (ex.: `D:\VST3`) entram na lista de plugins e ficam salvas; **Remover pasta** tira da lista.
 - Licença GNU AGPLv3, avisos de terceiros, guia de contribuição, política de segurança e modelos de issue.
 
 ### Alterado
+- Renomeado para **Backbeat Studio** (exe, instalação e atalhos; o `install.ps1` remove a instalação e os atalhos antigos "Backbeat"; seus dados em `%APPDATA%Backbeat` continuam).
 - Cor do app: azul `#5b9dff` no lugar do laranja, que era quase igual à do Orfeu (ícone incluído). A faixa Bateria do mixer continua laranja.
 - Visual alinhado ao guia da família: barra de título escura em todas as janelas, títulos de painel com ícone e linha (como o `.panel-head`), botões de 30 px com ícones Lucide, diálogo **Áudio...** em português.
 - README reescrito para quem chega de fora (requisitos, recursos, compilar).

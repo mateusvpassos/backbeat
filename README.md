@@ -1,6 +1,6 @@
-# Backbeat
+# Backbeat Studio
 
-Mini DAW para praticar e gravar bateria eletrônica no Windows. A bateria (MIDI) toca um plugin de bateria VST3 (feito para o **Steven Slate Drums 5**, aceita qualquer VST3) pelo ASIO da sua interface, com o menor atraso possível. Junto, ele captura o áudio do navegador (Songsterr, YouTube...) sem cabo virtual e grava tudo em faixas alinhadas amostra a amostra, prontas para abrir numa DAW.
+Backbeat Studio: app de música para Windows: bateria, gravação e, nas próximas fases, teclado, looper e prática. A bateria (MIDI) toca um plugin de bateria VST3 (feito para o **Steven Slate Drums 5**, aceita qualquer VST3) pelo ASIO da sua interface, com o menor atraso possível. Junto, captura o áudio do navegador (Songsterr, YouTube...) sem cabo virtual e grava tudo em faixas alinhadas amostra a amostra, prontas para abrir numa DAW.
 
 C++20 / JUCE 8 / CMake. Interface em português do Brasil.
 
@@ -71,7 +71,7 @@ O JUCE 8.0.15 já traz o **ASIO SDK da Steinberg** (GPLv3); o build só liga `JU
 .\scripts\install.ps1 -NoBuild    # instala o build que já existe
 .\scripts\install.ps1 -Uninstall  # remove programa e atalhos (seus dados em %APPDATA%\Backbeat ficam)
 ```
-Atalhos em `Área de Trabalho\Programs\` e no menu Iniciar. Não precisa de administrador. Feche o Backbeat antes de reinstalar.
+Atalhos em `Área de Trabalho\Programs\` e no menu Iniciar. Não precisa de administrador. Feche o Backbeat Studio antes de reinstalar.
 
 ## Dados e privacidade
 
@@ -80,7 +80,7 @@ O Backbeat funciona offline: não tem conta, não acessa a rede e não coleta da
 - `perfis\*.json`: perfis de mapeamento (pads, força, chimbal, teclas);
 - `backbeat.log`: tempos de inicialização e erros de dispositivo/plugin.
 
-Para testar sem mexer nos seus dados: `$env:BACKBEAT_DATA = "C:\temp\bb-teste"`. `Backbeat.exe --mapeamento` abre direto a janela de mapeamento.
+Para testar sem mexer nos seus dados: `$env:BACKBEAT_DATA = "C:\temp\bb-teste"`. `"Backbeat Studio.exe" --mapeamento` abre direto a janela de mapeamento.
 
 ## Contribuir e segurança
 
