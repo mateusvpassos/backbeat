@@ -18,6 +18,11 @@ juce::String trackFileName (int track)
     }
 }
 
+float dbToGain (double db)
+{
+    return db <= -59.95 ? 0.0f : juce::Decibels::decibelsToGain ((float) db);
+}
+
 namespace
 {
     struct Source
@@ -45,6 +50,93 @@ namespace
             mix.addFrom (1, 0, temp, ch > 1 ? 1 : 0, 0, len, g);
         }
     }
+}
+
+Result normalizeAndWrite (double sampleRate, juce::int64 length, const juce::File& finalFile,
+                          const std::function<void (juce::int64, int, juce::AudioBuffer<float>&)>& fill,
+                          const std::function<bool (float)>& progress, Result result)
+{
+    juce::AudioBuffer<float> mix (2, chunk);
+
+    // 1ª passada: pico da soma.
+    float peak = 0.0f;
+    for (juce::int64 pos = 0; pos < length; pos += chunk)
+    {
+        const int len = (int) juce::jmin ((juce::int64) chunk, length - pos);
+        fill (pos, len, mix);
+        peak = juce::jmax (peak, mix.getMagnitude (0, len));
+        if (progress && ! progress (0.5f * (float) pos / (float) length))
+        {
+            result.cancelled = true;
+            return result;
+        }
+    }
+
+    result.peak = peak;
+    result.appliedGain = peak > clipThreshold ? targetPeak / peak : 1.0f;
+
+    // 2ª passada: grava num arquivo temporário e só troca no fim (uma mixagem antiga nunca fica pela metade).
+    const auto tempFile = finalFile.getSiblingFile (finalFile.getFileNameWithoutExtension() + ".tmp.wav");
+    tempFile.deleteFile();
+
+    {
+        auto fileStream = std::make_unique<juce::FileOutputStream> (tempFile);
+        if (! fileStream->openedOk())
+        {
+            result.error = L"Não foi possível criar " + tempFile.getFullPathName();
+            return result;
+        }
+
+        std::unique_ptr<juce::OutputStream> stream (std::move (fileStream));
+        juce::WavAudioFormat wav;
+        auto writer = wav.createWriterFor (stream, juce::AudioFormatWriterOptions()
+                                                       .withSampleRate (sampleRate)
+                                                       .withNumChannels (2)
+                                                       .withBitsPerSample (24));
+        if (writer == nullptr)
+        {
+            result.error = L"Não foi possível criar o WAV da mixagem.";
+            return result;
+        }
+
+        for (juce::int64 pos = 0; pos < length; pos += chunk)
+        {
+            const int len = (int) juce::jmin ((juce::int64) chunk, length - pos);
+            fill (pos, len, mix);
+            if (result.appliedGain != 1.0f)
+                mix.applyGain (0, len, result.appliedGain);
+
+            if (! writer->writeFromAudioSampleBuffer (mix, 0, len))
+            {
+                writer.reset();
+                tempFile.deleteFile();
+                result.error = L"Erro ao gravar a mixagem (disco cheio?).";
+                return result;
+            }
+
+            if (progress && ! progress (0.5f + 0.5f * (float) pos / (float) length))
+            {
+                writer.reset();
+                tempFile.deleteFile();
+                result.cancelled = true;
+                return result;
+            }
+        }
+    }
+
+    finalFile.deleteFile();
+    if (! tempFile.moveFileTo (finalFile))
+    {
+        result.error = L"Não foi possível substituir " + finalFile.getFullPathName() + L" (aberto em outro programa?)";
+        return result;
+    }
+
+    if (progress)
+        progress (1.0f);
+
+    result.file = finalFile;
+    result.ok = true;
+    return result;
 }
 
 Result exportTake (const juce::File& takeFolder, const Gains& gains,
@@ -100,88 +192,13 @@ Result exportTake (const juce::File& takeFolder, const Gains& gains,
     result.tracksUsed = (int) sources.size();
     result.seconds = (double) length / sampleRate;
 
-    juce::AudioBuffer<float> mix (2, chunk), temp (2, chunk);
+    juce::AudioBuffer<float> temp (2, chunk);
 
-    // 1ª passada: pico da soma.
-    float peak = 0.0f;
-    for (juce::int64 pos = 0; pos < length; pos += chunk)
+    auto fill = [&] (juce::int64 pos, int len, juce::AudioBuffer<float>& mix)
     {
-        const int len = (int) juce::jmin ((juce::int64) chunk, length - pos);
         mixChunk (sources, mix, temp, pos, len, gains.master);
-        peak = juce::jmax (peak, mix.getMagnitude (0, len));
-        if (progress && ! progress (0.5f * (float) pos / (float) length))
-        {
-            result.cancelled = true;
-            return result;
-        }
-    }
-
-    result.peak = peak;
-    result.appliedGain = peak > clipThreshold ? targetPeak / peak : 1.0f;
-
-    // 2ª passada: grava num arquivo temporário e só troca no fim (uma mixagem antiga nunca fica pela metade).
-    const auto finalFile = takeFolder.getChildFile (outputName);
-    const auto tempFile = takeFolder.getChildFile (finalFile.getFileNameWithoutExtension() + ".tmp.wav");
-    tempFile.deleteFile();
-
-    {
-        auto fileStream = std::make_unique<juce::FileOutputStream> (tempFile);
-        if (! fileStream->openedOk())
-        {
-            result.error = L"Não foi possível criar " + tempFile.getFullPathName();
-            return result;
-        }
-
-        std::unique_ptr<juce::OutputStream> stream (std::move (fileStream));
-        juce::WavAudioFormat wav;
-        auto writer = wav.createWriterFor (stream, juce::AudioFormatWriterOptions()
-                                                       .withSampleRate (sampleRate)
-                                                       .withNumChannels (2)
-                                                       .withBitsPerSample (24));
-        if (writer == nullptr)
-        {
-            result.error = L"Não foi possível criar o WAV da mixagem.";
-            return result;
-        }
-
-        for (juce::int64 pos = 0; pos < length; pos += chunk)
-        {
-            const int len = (int) juce::jmin ((juce::int64) chunk, length - pos);
-            mixChunk (sources, mix, temp, pos, len, gains.master);
-            if (result.appliedGain != 1.0f)
-                mix.applyGain (0, len, result.appliedGain);
-
-            if (! writer->writeFromAudioSampleBuffer (mix, 0, len))
-            {
-                writer.reset();
-                tempFile.deleteFile();
-                result.error = L"Erro ao gravar a mixagem (disco cheio?).";
-                return result;
-            }
-
-            if (progress && ! progress (0.5f + 0.5f * (float) pos / (float) length))
-            {
-                writer.reset();
-                tempFile.deleteFile();
-                result.cancelled = true;
-                return result;
-            }
-        }
-    }
-
-    finalFile.deleteFile();
-    if (! tempFile.moveFileTo (finalFile))
-    {
-        result.error = L"Não foi possível substituir " + finalFile.getFullPathName() + L" (aberto em outro programa?)";
-        return result;
-    }
-
-    if (progress)
-        progress (1.0f);
-
-    result.file = finalFile;
-    result.ok = true;
-    return result;
+    };
+    return normalizeAndWrite (sampleRate, length, takeFolder.getChildFile (outputName), fill, progress, result);
 }
 
 } // namespace bb::mixexport

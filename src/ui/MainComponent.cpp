@@ -21,7 +21,7 @@ namespace
 
     const char* const trackKeys[numTracks] = { "bateria", "chrome", "entrada1", "entrada2" };
 
-    float dbToGain (double db) { return db <= -59.95 ? 0.0f : juce::Decibels::decibelsToGain ((float) db); }
+    float dbToGain (double db) { return mixexport::dbToGain (db); }
 
     // 44100 -> "44,1"; 48000 -> "48"
     juce::String khz (double rate)

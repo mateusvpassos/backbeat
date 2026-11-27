@@ -37,6 +37,16 @@ namespace mixexport
         float appliedGain = 1.0f;   // < 1 quando foi preciso abaixar para não clipar
     };
 
+    // dB -> ganho linear do mixer (-60 dB ou menos = 0).
+    float dbToGain (double db);
+
+    // Parte comum das exportações: `fill` preenche o trecho [start, start+len) da mixagem estéreo `mix`.
+    // Mede o pico; se passar de 0 dBFS, normaliza a -1 dBFS. Grava num .tmp.wav e troca em `finalFile`.
+    // `result` chega com tracksUsed/seconds preenchidos e volta com ok/peak/appliedGain/file.
+    Result normalizeAndWrite (double sampleRate, juce::int64 length, const juce::File& finalFile,
+                              const std::function<void (juce::int64 start, int len, juce::AudioBuffer<float>& mix)>& fill,
+                              const std::function<bool (float)>& progress, Result result);
+
     // `progress` (opcional) recebe 0..1 e devolve false para cancelar. Roda em qualquer thread.
     Result exportTake (const juce::File& takeFolder, const Gains& gains,
                        const std::function<bool (float)>& progress = {},
