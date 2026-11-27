@@ -38,6 +38,17 @@ public:
 };
 
 // Barra de transporte fixa (64px) no rodapé do Studio.
+// Slider cuja roda só age com foco de teclado (evita mudar o andamento sem querer).
+class FocusWheelSlider : public juce::Slider
+{
+public:
+    void mouseWheelMove (const juce::MouseEvent& e, const juce::MouseWheelDetails& w) override
+    {
+        if (hasKeyboardFocus (true))
+            juce::Slider::mouseWheelMove (e, w);
+    }
+};
+
 class TransportBar : public juce::Component
 {
 public:
@@ -56,7 +67,8 @@ private:
 
     juce::TextButton rewindButton, playButton, recordButton, metronomeButton;
     juce::Label clockLabel, barLabel, bpmLabel, signatureLabel, countInLabel;
-    juce::Slider bpmField;
+    FocusWheelSlider bpmField;
+    bool lastPlaying = false;
     juce::ComboBox countInCombo;
     std::unique_ptr<BeatIndicator> beatIndicator;
     std::unique_ptr<LevelMeter> meterL, meterR;

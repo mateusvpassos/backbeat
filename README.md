@@ -15,6 +15,7 @@ C++20 / JUCE 8 / CMake. Interface em português do Brasil.
 
 ## Recursos
 
+- **Modos e transporte:** trilho lateral com os modos Tocar, Bateria, Gravar, Looper e Praticar (por enquanto só Bateria e Gravar funcionam); `Ctrl+1` a `Ctrl+5` trocam de modo. A barra de transporte (voltar, tocar, gravar, relógio, andamento, metrônomo, contagem, VU) fica fixa no rodapé em todos os modos.
 - **Plugin de bateria:** **Trocar plugin** lista os .vst3 instalados (`Common Files\VST3`, a pasta VST3 do usuário e as pastas que você adicionar em **Adicionar pasta de VST3...**) ou abre outro arquivo. Cada plugin guarda o seu estado (kit, mixer interno). Mostra latência, CPU, falhas e VU.
 - **Mapeamento** (janela **Mapeamento...**):
   - **Pads:** bata num pad e escolha a peça. Com o SSD5 a lista vem do próprio kit `.ssd5kit`; com outro plugin, da tabela General MIDI. Curva de força, força mínima e pedal do chimbal (CC, inverter, faixa, calibração).

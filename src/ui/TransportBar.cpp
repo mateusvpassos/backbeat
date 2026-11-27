@@ -52,10 +52,11 @@ TransportBar::TransportBar (TransportControl& c)
     bpmField.setTextBoxIsEditable (true);
     bpmField.setDoubleClickReturnValue (true, 120.0);
     bpmField.setScrollWheelEnabled (true);
+    bpmField.setWantsKeyboardFocus (true);
     bpmField.setColour (juce::Slider::backgroundColourId, theme::field);
     bpmField.setColour (juce::Slider::trackColourId, theme::accentSoft());
     bpmField.setColour (juce::Slider::textBoxTextColourId, theme::text);
-    bpmField.setTooltip (L"Andamento: arraste, role ou clique duas vezes para digitar (30 a 300)");
+    bpmField.setTooltip (L"Andamento: arraste, clique duas vezes para digitar ou role com o campo focado duas vezes para digitar (30 a 300)");
     bpmField.onValueChange = [this] { control.setBpm (bpmField.getValue()); };
 
     signatureLabel.setFont (theme::mono (13.0f));
@@ -93,8 +94,12 @@ void TransportBar::refresh()
 {
     const auto s = control.transportSnapshot();
 
-    playButton.getProperties().set ("icon", s.playing ? "stop" : "play");
-    playButton.repaint();
+    if (s.playing != lastPlaying)
+    {
+        lastPlaying = s.playing;
+        playButton.getProperties().set ("icon", s.playing ? "stop" : "play");
+        playButton.repaint();
+    }
     recordButton.setToggleState (s.recording || s.countingIn, juce::dontSendNotification);
 
     clockLabel.setText (formatClock (s.positionSeconds), juce::dontSendNotification);
