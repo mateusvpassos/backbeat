@@ -17,7 +17,7 @@ public:
         setUsingNativeTitleBar (true);
         setContentOwned (new MainComponent(), true);
         setResizable (true, true);
-        setResizeLimits (1320, 790, 2400, 1600);
+        setResizeLimits (1100, 700, 2400, 1600);
         centreWithSize (getWidth(), getHeight());
         setVisible (true);
         darkTitleBar (*this, true);
@@ -41,6 +41,8 @@ public:
     }
 
 private:
+    juce::TooltipWindow tooltipWindow { nullptr, 600 }; // dicas dos botões e do trilho ("Em breve")
+
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (MainWindow)
 };
 
@@ -72,12 +74,22 @@ countries: br
 )pt");
 }
 
+// Valor de "--nome=valor" na linha de comando (vazio se não veio).
+static juce::String commandLineValue (const juce::String& name)
+{
+    for (const auto& arg : juce::JUCEApplicationBase::getCommandLineParameterArray())
+        if (arg.startsWith (name + "="))
+            return arg.fromFirstOccurrenceOf ("=", false, false).unquoted();
+    return {};
+}
+
 class BackbeatApplication final : public juce::JUCEApplication
 {
 public:
     const juce::String getApplicationName() override    { return JUCE_APPLICATION_NAME_STRING; }
     const juce::String getApplicationVersion() override { return JUCE_APPLICATION_VERSION_STRING; }
-    bool moreThanOneInstanceAllowed() override          { return false; } // o ASIO só abre em um processo
+    // O ASIO só abre em um processo. O --shot não abre dispositivos e não pode acordar o Backbeat aberto.
+    bool moreThanOneInstanceAllowed() override          { return commandLineValue ("--shot").isNotEmpty(); }
 
     void initialise (const juce::String&) override
     {
@@ -89,7 +101,14 @@ public:
         juce::LocalisedStrings::setCurrentMappings (new juce::LocalisedStrings (portugueseStrings(), false));
         lookAndFeel = std::make_unique<BackbeatLookAndFeel>(); // visual da família (Geist, cores, botões)
         juce::LookAndFeel::setDefaultLookAndFeel (lookAndFeel.get());
-        mainWindow = std::make_unique<MainWindow> (getApplicationName());
+
+        if (const auto shot = commandLineValue ("--shot"); shot.isNotEmpty())
+        {
+            renderShot (juce::File::getCurrentWorkingDirectory().getChildFile (shot));
+            return;
+        }
+
+        mainWindow = std::make_unique<MainWindow> ("Backbeat Studio");
         juce::Logger::writeToLog ("janela principal pronta");
 
         if (getCommandLineParameterArray().contains ("--mapeamento"))
@@ -99,6 +118,7 @@ public:
 
     void shutdown() override
     {
+        shotComponent.reset();
         mainWindow.reset();
         juce::LookAndFeel::setDefaultLookAndFeel (nullptr);
         lookAndFeel.reset();
@@ -116,6 +136,37 @@ public:
     }
 
 private:
+    // Print sem janela: --shot=<png> [--modo=<id>] [--tamanho=<L>x<A>]. Monta a tela fora do desktop
+    // (sem dispositivos), deixa o timer rodar um pouco, salva o PNG e sai. Para conferir o layout.
+    void renderShot (const juce::File& png)
+    {
+        int w = 1440, h = 900;
+        if (const auto size = commandLineValue ("--tamanho"); size.containsChar ('x'))
+        {
+            w = juce::jmax (200, size.upToFirstOccurrenceOf ("x", false, true).getIntValue());
+            h = juce::jmax (200, size.fromFirstOccurrenceOf ("x", false, true).getIntValue());
+        }
+
+        shotComponent = std::make_unique<MainComponent> (true);
+        shotComponent->setSize (w, h);
+        if (const auto modo = commandLineValue ("--modo"); modo.isNotEmpty())
+            shotComponent->setMode (modeFromId (modo));
+
+        juce::Timer::callAfterDelay (400, [this, png]
+        {
+            const auto image = shotComponent->createComponentSnapshot (shotComponent->getLocalBounds(), true, 1.0f);
+            png.deleteFile();
+            png.getParentDirectory().createDirectory();
+            bool ok = false;
+            if (juce::FileOutputStream out (png); out.openedOk())
+                ok = juce::PNGImageFormat().writeImageToStream (image, out);
+            juce::Logger::writeToLog ("shot " + png.getFullPathName() + (ok ? " ok" : " ERRO"));
+            setApplicationReturnValue (ok ? 0 : 1);
+            quit();
+        });
+    }
+
+    std::unique_ptr<MainComponent> shotComponent;
     std::unique_ptr<juce::FileLogger> logger;
     std::unique_ptr<BackbeatLookAndFeel> lookAndFeel;
     std::unique_ptr<MainWindow> mainWindow;

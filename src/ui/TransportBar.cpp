@@ -75,8 +75,8 @@ TransportBar::TransportBar (TransportControl& c)
     countInCombo.setSelectedId (1, juce::dontSendNotification);
     countInCombo.onChange = [this] { control.setCountInBars (countInCombo.getSelectedId() - 1); };
 
-    meterL->setBarColour (theme::trackDrums);
-    meterR->setBarColour (theme::trackDrums);
+    meterL->setBarColour (theme::ok);
+    meterR->setBarColour (theme::ok);
 
     for (juce::Component* comp : std::initializer_list<juce::Component*> {
              &rewindButton, &playButton, &recordButton, &clockLabel, &barLabel, &bpmLabel, &bpmField,
@@ -158,6 +158,8 @@ void TransportBar::resized()
     place (metronomeButton, 116, 32, 12);
     place (countInLabel, 62, 20, 4);
     place (countInCombo, 132, 30, 14);
+    // Janela estreita (mínimo 1100px): sem espaço, o indicador de tempo some em vez de encolher ou sobrepor.
+    beatIndicator->setVisible (r.getWidth() >= 80);
     place (*beatIndicator, juce::jmax (0, juce::jmin (120, r.getWidth())), 20, 0);
 }
 

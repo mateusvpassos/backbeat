@@ -15,21 +15,27 @@
 #include "ui/ChannelStrip.h"
 #include "ui/LevelMeter.h"
 #include "ui/MappingWindow.h"
+#include "ui/ModeRail.h"
 #include "ui/PluginWindow.h"
+#include "ui/ShellModel.h"
+#include "ui/TransportBar.h"
 #include "util/Settings.h"
 
 #include <map>
 #include <memory>
+#include <vector>
 
 namespace bb
 {
 
 class MainComponent final : public juce::Component,
+                            public TransportControl,
                             private juce::Timer,
                             private juce::ChangeListener
 {
 public:
-    MainComponent();
+    // preview = true: só a interface (sem áudio, MIDI, plugin, Chrome e atalhos globais), para o --shot.
+    explicit MainComponent (bool preview = false);
     ~MainComponent() override;
 
     void paint (juce::Graphics&) override;
@@ -37,7 +43,19 @@ public:
     bool keyPressed (const juce::KeyPress&) override;
     bool keyStateChanged (bool isKeyDown) override;
 
-    void openMappingWindow() { toggleMappingWindow(); } // também via linha de comando: --mapeamento
+    void openMappingWindow() { setMode (Mode::bateria); toggleMappingWindow(); } // também via linha de comando: --mapeamento
+
+    // Modo do trilho: troca só a página visível (o motor e a gravação não são tocados). Salvo em ui.modo.
+    void setMode (Mode);
+
+    // TransportControl (barra de transporte)
+    TransportSnapshot transportSnapshot() override;
+    void togglePlay() override;
+    void toggleRecord() override;
+    void stopTransport() override;
+    void setBpm (double) override;
+    void setMetronomeOn (bool) override;
+    void setCountInBars (int) override;
 
 private:
     // Mapeamento (F2)
@@ -51,9 +69,6 @@ private:
     void releaseHeldKeys();
 
     // Gravação (F3)
-    void toggleRecord();
-    void togglePlay();
-    void stopTransport();
     void updateTransportUi();
     void applyChromeSettings();
 
@@ -71,6 +86,7 @@ private:
     void loadMetronomeSettings();
     void saveMetronomeSettings();
     void tapTempo();
+    bool tempoLocked() const;   // andamento e compasso vão para o .mid: travados enquanto grava
     void updateMetronomeUi();
     void exportMix (const juce::File& takeFolder);
     void chooseTakeToExport();
@@ -111,6 +127,14 @@ private:
     void timerCallback() override;
     void changeListenerCallback (juce::ChangeBroadcaster*) override;
 
+    // Casca do Studio
+    void applyModeVisibility();
+    std::vector<juce::Component*> pageComponents (Mode);
+    void layoutBateriaPage (juce::Rectangle<int> page);
+    void layoutGravarPage (juce::Rectangle<int> page);
+
+    const bool preview;
+
     // ---- núcleo (ordem de destruição tratada no destrutor) ----
     Settings settings { Settings::defaultDataDirectory() };
     juce::AudioDeviceManager deviceManager;
@@ -134,33 +158,41 @@ private:
 
     // ---- interface ----
     juce::Label titleLabel, subtitleLabel;
-    juce::TextButton audioButton { L"Áudio..." }, openPluginButton { "Abrir plugin" },
+    juce::TextButton openPluginButton { "Abrir plugin" },
                      choosePluginButton { "Trocar plugin" }, saveStateButton { "Salvar estado" },
                      panicButton { L"Pânico" }, refreshMidiButton { "Atualizar" };
 
-    juce::Label deviceHeader, deviceLabel, latencyLabel, perfLabel;
+    juce::Label deviceHeader, deviceLabel, latencyLabel, perfLabel, pluginHeader;
     juce::Label midiHeader, midiInputLabel, timingLabel, lastNoteLabel, lastNoteDetail, lastOtherLabel;
     juce::ComboBox midiCombo, timingCombo;
     juce::Label profileLabel;
     juce::ComboBox profileCombo;
     juce::TextButton mappingButton { "Mapeamento..." };
-    juce::Label transportHeader, timeLabel, transportInfoLabel, folderLabel;
-    juce::TextButton recordButton { "Gravar" }, playButton { "Tocar" }, stopButton { "Parar" },
-                     chooseFolderButton { "Pasta..." }, openTakeButton { L"Abrir pasta do take" };
+    juce::Label transportHeader, transportInfoLabel, folderLabel;
+    juce::TextButton chooseFolderButton { "Pasta..." }, openTakeButton { L"Abrir pasta do take" };
 
     juce::Label chromeHeader, chromeStatusLabel, chromeTipLabel, chromeProcessLabel;
     juce::ToggleButton chromeToggle { L"Capturar o áudio do Chrome" };
     juce::TextEditor chromeProcessEditor;
-    juce::Rectangle<int> leftColumn, middleColumn, rightColumn, mixerArea, topArea;
+    juce::Rectangle<int> leftColumn, rightColumn, mixerArea, topArea, recArea, metroArea;
 
-    juce::Label metronomeHeader, bpmLabel, signatureLabel, countInLabel, metronomeVolumeLabel;
-    juce::ToggleButton metronomeToggle { L"Clique" };
-    juce::Slider bpmSlider, metronomeVolumeSlider;
+    juce::Label metronomeHeader, signatureLabel, metronomeVolumeLabel;
+    juce::Slider metronomeVolumeSlider;
     juce::TextButton tapButton { "Tap" }, exportButton { "Exportar mixagem" }, exportOtherButton { "..." },
                      aboutButton { "Sobre" };
-    juce::ComboBox signatureCombo, countInCombo;
+    juce::ComboBox signatureCombo;
     BeatIndicator beatIndicator;
     std::vector<double> tapTimes;
+
+    // Estado do transporte que antes morava nos widgets (mesmas chaves de configuração: metronomo.*).
+    bool metronomeOn = false;
+    int countInBars = 1;
+    bool metronomeSettingsDirty = false;   // BPM arrastado na barra: salvo pelo timer, não a cada passo
+    float masterPeakL = 0.0f, masterPeakR = 0.0f;
+
+    ModeRail rail;
+    std::unique_ptr<TransportBar> transportBar;
+    Mode mode = Mode::bateria;
 
     class ExportJob;
     std::unique_ptr<ExportJob> exportJob;
@@ -172,8 +204,8 @@ private:
     std::unique_ptr<ChannelStrip> masterStrip;
     std::unique_ptr<juce::Drawable> logo;
 
-    // Layout da família: barra do topo de 48px; título do painel, linha do .panel-head e conteúdo.
-    static constexpr int headerHeight = 48;
+    // Layout da família: barra do topo de 40px; título do painel, linha do .panel-head e conteúdo.
+    static constexpr int headerHeight = 40;
     static constexpr int headGap = 22;
     static int buttonWidth (juce::TextButton& b);  // texto + ícone + padding de 11px
     void paintPanelHead (juce::Graphics&, juce::Label& header, const char* icon, juce::Rectangle<float> panel);

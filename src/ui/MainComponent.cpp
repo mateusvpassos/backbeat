@@ -70,10 +70,18 @@ public:
     std::atomic<bool> done { false };
 };
 
-MainComponent::MainComponent()
+MainComponent::MainComponent (bool previewOnly)
+    : preview (previewOnly)
 {
+    // ---------- casca do Studio: trilho de modos e transporte ----------
+    transportBar = std::make_unique<TransportBar> (*this);
+    addAndMakeVisible (*transportBar);
+    addAndMakeVisible (rail);
+    rail.onModeSelected = [this] (Mode m) { setMode (m); };
+    rail.onSettings     = [this] { showAudioSettings(); };
+
     // ---------- interface ----------
-    titleLabel.setText ("Backbeat", juce::dontSendNotification);
+    titleLabel.setText ("Backbeat Studio", juce::dontSendNotification);
     titleLabel.setFont (theme::font (13.5f, theme::Weight::semibold).withExtraKerningFactor (-0.01f));
     titleLabel.setColour (juce::Label::textColourId, theme::text);
     subtitleLabel.setText (L"bateria eletrônica + VST3, via ASIO", juce::dontSendNotification);
@@ -82,7 +90,9 @@ MainComponent::MainComponent()
     logo = juce::Drawable::createFromImageData (BackbeatAssets::icon_svg, BackbeatAssets::icon_svgSize);
 
     styleHeader (deviceHeader, L"Áudio");
-    styleBody (deviceLabel);
+    styleHeader (pluginHeader, "Plugin");
+    deviceLabel.setFont (theme::mono (11.5f));   // status do dispositivo, à direita da barra do topo
+    deviceLabel.setJustificationType (juce::Justification::centredRight);
     styleBody (latencyLabel);
     styleBody (perfLabel);
     perfLabel.setColour (juce::Label::textColourId, textDim);
@@ -93,13 +103,8 @@ MainComponent::MainComponent()
     styleCaption (profileLabel, "Perfil");
 
     styleHeader (transportHeader, L"Gravação");
-    timeLabel.setFont (theme::mono (26.0f));
-    timeLabel.setColour (juce::Label::textColourId, theme::text);
     styleBody (transportInfoLabel);
     styleCaption (folderLabel, {});
-    recordButton.setTooltip (L"Grava o MIDI e o áudio da bateria (F9). Dica: o modo Ritmo estável deixa o tempo das notas exato.");
-    playButton.setTooltip (L"Toca o último take pelo plugin de bateria, com o kit atual (F10)");
-    stopButton.setTooltip (L"Para a gravação ou a reprodução (F8)");
     chooseFolderButton.setTooltip (L"Onde as gravações são salvas");
 
     styleHeader (chromeHeader, L"Navegador (Chrome)");
@@ -131,9 +136,7 @@ MainComponent::MainComponent()
     styleCaption (statusLabel, {});
 
     styleHeader (metronomeHeader, L"Metrônomo");
-    styleCaption (bpmLabel, "BPM");
     styleCaption (signatureLabel, "Compasso");
-    styleCaption (countInLabel, "Contagem");
     styleCaption (metronomeVolumeLabel, "Volume");
     exportButton.setTooltip (L"Junta as faixas do último take em mixagem.wav, com os volumes, mudo e solo atuais do mixer");
     exportOtherButton.setTooltip (L"Exportar a mixagem de outro take...");
@@ -144,45 +147,38 @@ MainComponent::MainComponent()
 
 
     for (auto* c : std::initializer_list<juce::Component*> {
-             &titleLabel, &subtitleLabel, &audioButton, &openPluginButton, &choosePluginButton,
-             &saveStateButton, &panicButton, &deviceHeader, &deviceLabel, &latencyLabel, &perfLabel,
+             &titleLabel, &subtitleLabel, &openPluginButton, &choosePluginButton,
+             &saveStateButton, &panicButton, &deviceHeader, &deviceLabel, &latencyLabel, &perfLabel, &pluginHeader,
              &midiHeader, &midiInputLabel, &midiCombo, &refreshMidiButton, &timingLabel, &timingCombo,
              &profileLabel, &profileCombo, &mappingButton,
-             &transportHeader, &recordButton, &playButton, &stopButton, &timeLabel, &transportInfoLabel,
+             &transportHeader, &transportInfoLabel,
              &folderLabel, &chooseFolderButton, &openTakeButton,
              &chromeHeader, &chromeToggle, &chromeProcessLabel, &chromeProcessEditor, &chromeStatusLabel,
              &chromeTipLabel, &lastNoteLabel, &lastNoteDetail, &lastOtherLabel,
              &mixerHeader, &outputPairLabel, &outputCombo, &compensationLabel, &compensationSlider,
              &compensationInfo, &mixerHint, &statusLabel,
-             &metronomeHeader, &beatIndicator, &metronomeToggle, &bpmLabel, &bpmSlider, &tapButton,
-             &signatureLabel, &signatureCombo, &countInLabel, &countInCombo, &metronomeVolumeLabel,
+             &metronomeHeader, &beatIndicator, &tapButton,
+             &signatureLabel, &signatureCombo, &metronomeVolumeLabel,
              &metronomeVolumeSlider, &exportButton, &exportOtherButton, &aboutButton })
         addAndMakeVisible (c);
 
     openPluginButton.getProperties().set ("variant", "primary");
-    for (auto [button, icon] : { std::pair<juce::Button*, const char*> { &audioButton, "gear" }, { &openPluginButton, "plug" },
+    for (auto [button, icon] : { std::pair<juce::Button*, const char*> { &openPluginButton, "plug" },
                                  { &choosePluginButton, "layers" }, { &saveStateButton, "save" }, { &panicButton, "zap" },
-                                 { &aboutButton, "info" }, { &recordButton, "record" }, { &playButton, "play" },
-                                 { &stopButton, "stop" }, { &exportButton, "download" }, { &openTakeButton, "folder" } })
+                                 { &aboutButton, "info" }, { &exportButton, "download" }, { &openTakeButton, "folder" } })
         button->getProperties().set ("icon", icon);
-    recordButton.getProperties().set ("onColour", (juce::int64) theme::danger.getARGB());
-    playButton.getProperties().set ("onColour", (juce::int64) theme::ok.getARGB());
     setupMixer();
     setupMetronome();
 
     exportButton.onClick       = [this] { if (const auto* take = recorder.getLastTake()) exportMix (take->folder); };
     exportOtherButton.onClick  = [this] { chooseTakeToExport(); };
     aboutButton.onClick        = [this] { showAbout(); };
-    audioButton.onClick        = [this] { showAudioSettings(); };
     openPluginButton.onClick   = [this] { togglePluginWindow(); };
     choosePluginButton.onClick = [this] { showPluginMenu(); };
     saveStateButton.onClick    = [this] { savePluginState(); setStatus ("Estado do plugin salvo."); };
     panicButton.onClick        = [this] { engine.panic(); setStatus ("Todas as notas paradas."); };
     refreshMidiButton.onClick  = [this] { refreshMidiDevices(); };
     mappingButton.onClick      = [this] { toggleMappingWindow(); };
-    recordButton.onClick       = [this] { toggleRecord(); };
-    playButton.onClick         = [this] { togglePlay(); };
-    stopButton.onClick         = [this] { stopTransport(); };
     chooseFolderButton.onClick = [this] { chooseRecordingsFolder(); };
     openTakeButton.onClick     = [this]
     {
@@ -239,6 +235,9 @@ MainComponent::MainComponent()
     settings.load();
     step ("configuracoes lidas");
 
+    mode = modeFromId (settings.get ("ui", "modo").toString());   // indisponível ou desconhecido: Bateria
+    rail.setActiveMode (mode);
+
     engine.setMidiTiming (settings.get ("midi", "tempo", "rapido").toString() == "estavel"
                               ? AudioEngine::MidiTiming::steady : AudioEngine::MidiTiming::lowestLatency);
     timingCombo.setSelectedId (1 + (int) engine.getMidiTiming(), juce::dontSendNotification);
@@ -246,15 +245,18 @@ MainComponent::MainComponent()
     engine.setOutputPair ((int) settings.get ("saida", "par", 0));
     loadMixerSettings();
     loadMetronomeSettings();
+    applyModeVisibility();
 
-    openAudioDevice();
+    if (! preview)
+        openAudioDevice();
     step ("dispositivo de audio aberto");
     deviceManager.addAudioCallback (&engine);
     deviceManager.addChangeListener (this);
     refreshOutputPairs();
     updateInputCaptions();
 
-    refreshMidiDevices();
+    if (! preview)
+        refreshMidiDevices();
     step ("entrada MIDI aberta");
 
     // Mapeamento: peças do kit do SSD5, perfil ativo e atalhos globais.
@@ -309,7 +311,11 @@ MainComponent::MainComponent()
     // Primeira execução sem o SSD5 instalado: não tenta abrir, só pede para escolher um VST3.
     const auto savedPluginPath = settings.get ("plugin", "caminho").toString();
     pluginFile = savedPluginPath.isNotEmpty() ? juce::File (savedPluginPath) : PluginHost::defaultDrumPluginFile();
-    if (savedPluginPath.isEmpty() && ! pluginFile.exists())
+    if (preview)
+    {
+        setStatus (L"Prévia: áudio, MIDI e plugin não abertos.");
+    }
+    else if (savedPluginPath.isEmpty() && ! pluginFile.exists())
     {
         setStatus (L"Nenhum plugin de bateria: clique em Trocar plugin e escolha um VST3.");
         openPluginButton.setEnabled (false);
@@ -337,6 +343,8 @@ MainComponent::~MainComponent()
     deviceManager.removeChangeListener (this);
 
     releaseHeldKeys();
+    if (metronomeSettingsDirty)
+        saveMetronomeSettings();
     profiles.onChanged = nullptr;
     hotkeys.onHotkey = nullptr;
     hotkeys.onRegistrationResult = nullptr;
@@ -537,7 +545,7 @@ void MainComponent::updateDeviceStatus()
     const int pluginLat = engine.getPlugin() != nullptr ? engine.getPlugin()->getLatencySamples() : 0;
     const bool steady = engine.getMidiTiming() == AudioEngine::MidiTiming::steady;
 
-    deviceLabel.setColour (juce::Label::textColourId, theme::text);
+    deviceLabel.setColour (juce::Label::textColourId, theme::muted);
     updateCompensationInfo();
     deviceLabel.setText (device->getTypeName() + L" · " + device->getName() + L" · "
                              + juce::String ((int) sr) + L" Hz · buffer " + juce::String (bs)
@@ -945,7 +953,9 @@ void MainComponent::timerCallback()
         const float peak = engine.takeTrackPeak (t);
         strips[t]->setLevels (peak, peak, engine.takeTrackClip (t));
     }
-    masterStrip->setLevels (engine.takeMasterPeakLeft(), engine.takeMasterPeakRight(), engine.takeMasterClip());
+    masterPeakL = engine.takeMasterPeakLeft();   // lido uma vez: vai para o Master e para a barra
+    masterPeakR = engine.takeMasterPeakRight();
+    masterStrip->setLevels (masterPeakL, masterPeakR, engine.takeMasterClip());
 
     if (timerTicks % 15 == 7) // 2x por segundo, defasado do status do dispositivo
     {
@@ -958,7 +968,11 @@ void MainComponent::timerCallback()
     if (recorder.getState() != Recorder::State::idle || timerTicks % 10 == 0)
         updateTransportUi();
     updateMetronomeUi();
+    transportBar->refresh();
     pollExport();
+
+    if (metronomeSettingsDirty && timerTicks % 15 == 0)
+        saveMetronomeSettings();
 
     if (++timerTicks % 15 == 0) // 2x por segundo
         updateDeviceStatus();
@@ -992,9 +1006,13 @@ void MainComponent::paint (juce::Graphics& g)
 {
     g.fillAll (background);
 
-    // Marca (como a barra de título dos outros apps): ícone 26px + nome.
+    // Barra do topo (40px): logo 18px + nome + "·" + subtítulo; status do dispositivo à direita.
     if (logo != nullptr)
-        logo->drawWithin (g, juce::Rectangle<float> (16.0f, 13.0f, 22.0f, 22.0f), juce::RectanglePlacement::centred, 1.0f);
+        logo->drawWithin (g, juce::Rectangle<float> (16.0f, 11.0f, 18.0f, 18.0f), juce::RectanglePlacement::centred, 1.0f);
+    g.setColour (theme::dim);
+    g.setFont (theme::font (13.5f));
+    g.drawText (juce::String (L"·"), juce::Rectangle<int> (titleLabel.getRight(), 0, 14, headerHeight),
+                juce::Justification::centred);
 
     // Painéis da família atrás de cada seção, na largura da coluna.
     const auto drawPanel = [&] (juce::Label& first, juce::Component& last, juce::Rectangle<int> column, const char* icon)
@@ -1006,7 +1024,7 @@ void MainComponent::paint (juce::Graphics& g)
         paintPanelHead (g, first, icon, r);
     };
 
-    // O último painel de cada coluna desce até o fim da área de cima: as três colunas terminam alinhadas.
+    // O último painel de cada coluna desce até o fim da área da página: as colunas terminam alinhadas.
     const auto drawLastPanel = [&] (juce::Label& first, juce::Rectangle<int> column, const char* icon)
     {
         auto r = juce::Rectangle<int>::leftTopRightBottom (column.getX(), first.getY(), column.getRight(), topArea.getBottom())
@@ -1015,14 +1033,26 @@ void MainComponent::paint (juce::Graphics& g)
         paintPanelHead (g, first, icon, r);
     };
 
-    drawPanel (deviceHeader, perfLabel, leftColumn, "speaker");
-    drawLastPanel (midiHeader, leftColumn, "drum");
-    drawPanel (transportHeader, folderLabel, middleColumn, "record");
-    drawLastPanel (metronomeHeader, middleColumn, "metronome");
-    drawLastPanel (chromeHeader, rightColumn, "waves");
-    const auto mixerPanel = mixerArea.expanded (14, 0).toFloat(); // mesmas bordas dos painéis de cima
-    theme::drawPanel (g, mixerPanel);
-    paintPanelHead (g, mixerHeader, "sliders", mixerPanel);
+    if (mode == Mode::bateria)
+    {
+        drawPanel (deviceHeader, perfLabel, leftColumn, "speaker");
+        drawLastPanel (midiHeader, leftColumn, "drum");
+        drawPanel (pluginHeader, saveStateButton, rightColumn, "plug");
+        drawLastPanel (chromeHeader, rightColumn, "waves");
+    }
+    else if (mode == Mode::gravar)
+    {
+        for (auto [area, header, icon] : { std::tuple<juce::Rectangle<int>, juce::Label*, const char*> { recArea, &transportHeader, "record" },
+                                           { metroArea, &metronomeHeader, "metronome" } })
+        {
+            const auto r = area.expanded (14, 12).toFloat();
+            theme::drawPanel (g, r);
+            paintPanelHead (g, *header, icon, r);
+        }
+        const auto mixerPanel = mixerArea.expanded (14, 0).toFloat(); // mesmas bordas dos painéis de cima
+        theme::drawPanel (g, mixerPanel);
+        paintPanelHead (g, mixerHeader, "sliders", mixerPanel);
+    }
 
     // linha da barra de título
     g.setColour (theme::border);
@@ -1032,76 +1062,54 @@ void MainComponent::paint (juce::Graphics& g)
 void MainComponent::resized()
 {
     auto area = getLocalBounds();
-    statusLabel.setBounds (area.removeFromBottom (28).reduced (24, 4));
 
-    // ---- barra de título: marca à esquerda, ações à direita ----
+    // ---- barra do topo: marca à esquerda, status do dispositivo à direita ----
     {
-        auto top = area.removeFromTop (headerHeight).reduced (16, 9);
-        top.removeFromLeft (31); // ícone 22px + gap 9px
-        titleLabel.setBounds (top.removeFromLeft (76));
-        subtitleLabel.setBounds (top.removeFromLeft (300));
-
-        for (auto* b : { &aboutButton, &panicButton, &saveStateButton, &choosePluginButton, &openPluginButton, &audioButton })
-        {
-            b->setBounds (top.removeFromRight (buttonWidth (*b)));
-            top.removeFromRight (6);
-        }
+        auto top = area.removeFromTop (headerHeight).reduced (16, 0);
+        top.removeFromLeft (18 + 9); // logo 18px + gap
+        const int titleW = juce::roundToInt (juce::GlyphArrangement::getStringWidth (titleLabel.getFont(), titleLabel.getText())) + 12;
+        titleLabel.setBounds (top.removeFromLeft (titleW));
+        top.removeFromLeft (14); // "·" desenhado no paint
+        deviceLabel.setBounds (top.removeFromRight (top.getWidth() / 2));
+        top.removeFromRight (16);
+        subtitleLabel.setBounds (top);
     }
+    area.removeFromTop (1); // linha
 
+    // ---- transporte fixo embaixo, trilho à esquerda ----
+    if (transportBar != nullptr)
+        transportBar->setBounds (area.removeFromBottom (TransportBar::height));
+    rail.setBounds (area.removeFromLeft (ModeRail::width));
+
+    // ---- conteúdo do modo; a linha de status fica logo acima do transporte ----
+    statusLabel.setBounds (area.removeFromBottom (28).reduced (24, 4));
     area = area.reduced (24, 0);
     area.removeFromTop (20);
+    area.removeFromBottom (12);
 
-    // ---- mixer embaixo, largura toda ----
-    mixerArea = area.removeFromBottom (330).withTrimmedBottom (6);
-    {
-        auto m = mixerArea.reduced (0, 12);
-        auto head = m.removeFromTop (18);
-        mixerHeader.setBounds (head.removeFromLeft (80));
-        mixerHint.setBounds (head);
-        m.removeFromTop (headGap);
+    // As duas páginas têm posição sempre calculada; só a do modo ativo fica visível.
+    layoutBateriaPage (area);
+    layoutGravarPage (area);
+}
 
-        constexpr int stripW = 170, gap = 10;
-        for (int t = 0; t < numTracks; ++t)
-        {
-            strips[t]->setBounds (m.removeFromLeft (stripW));
-            m.removeFromLeft (gap);
-        }
-        masterStrip->setBounds (m.removeFromLeft (stripW));
-        m.removeFromLeft (gap + 14);
-
-        // saída + compensação das entradas
-        auto side = m.removeFromLeft (juce::jmin (m.getWidth(), 380));
-        outputPairLabel.setBounds (side.removeFromTop (20));
-        outputCombo.setBounds (side.removeFromTop (28));
-        side.removeFromTop (18);
-        compensationLabel.setBounds (side.removeFromTop (20));
-        compensationSlider.setBounds (side.removeFromTop (28));
-        side.removeFromTop (4);
-        compensationInfo.setBounds (side.removeFromTop (54));
-    }
-    area.removeFromBottom (24);
-    topArea = area;
+void MainComponent::layoutBateriaPage (juce::Rectangle<int> page)
+{
+    // rodapé da página: Sobre
+    aboutButton.setBounds (page.removeFromBottom (28).removeFromLeft (buttonWidth (aboutButton)));
+    page.removeFromBottom (24);
+    topArea = page;
 
     const int gap = 40;
-    const int colW = (area.getWidth() - 2 * gap) / 3;
-    leftColumn = area.removeFromLeft (colW);
-    area.removeFromLeft (gap);
-    middleColumn = area.removeFromLeft (colW);
-    area.removeFromLeft (gap);
-    rightColumn = area;
-    const auto placeHeaders = [this]
-    {
-        // o ícone do .panel-head ocupa 16px + 8px à esquerda do título
-        for (auto* h : { &deviceHeader, &midiHeader, &transportHeader, &metronomeHeader, &chromeHeader, &mixerHeader })
-            h->setBounds (h->getBounds().withTrimmedLeft (24));
-    };
+    const int colW = (page.getWidth() - gap) / 2;
+    leftColumn = page.removeFromLeft (colW);
+    page.removeFromLeft (gap);
+    rightColumn = page;
 
-    // ================= coluna esquerda =================
+    // ================= coluna esquerda: áudio + MIDI =================
     auto col = leftColumn;
 
     deviceHeader.setBounds (col.removeFromTop (18));
     col.removeFromTop (headGap);
-    deviceLabel.setBounds (col.removeFromTop (22));
     latencyLabel.setBounds (col.removeFromTop (22));
     perfLabel.setBounds (col.removeFromTop (20));
     col.removeFromTop (34);
@@ -1119,7 +1127,7 @@ void MainComponent::resized()
     {
         auto row = col.removeFromTop (28);
         timingLabel.setBounds (row.removeFromLeft (110));
-        timingCombo.setBounds (row.removeFromLeft (230));
+        timingCombo.setBounds (row.removeFromLeft (juce::jmin (230, row.getWidth())));
     }
     col.removeFromTop (6);
     {
@@ -1134,73 +1142,21 @@ void MainComponent::resized()
     lastNoteDetail.setBounds (col.removeFromTop (20));
     lastOtherLabel.setBounds (col.removeFromTop (18));
 
-    // ================= coluna do meio: gravação + metrônomo =================
-    col = middleColumn;
-
-    transportHeader.setBounds (col.removeFromTop (18));
-    col.removeFromTop (headGap);
-    {
-        auto row = col.removeFromTop (34);
-        for (auto* b : { &recordButton, &playButton, &stopButton })
-        {
-            b->setBounds (row.removeFromLeft (94));
-            row.removeFromLeft (6);
-        }
-        row.removeFromLeft (6);
-        timeLabel.setBounds (row);
-    }
-    col.removeFromTop (6);
-    transportInfoLabel.setBounds (col.removeFromTop (22));
-    col.removeFromTop (6);
-    {
-        auto row = col.removeFromTop (28);
-        exportButton.setBounds (row.removeFromLeft (150));
-        row.removeFromLeft (4);
-        exportOtherButton.setBounds (row.removeFromLeft (34));
-        openTakeButton.setBounds (row.removeFromRight (150));
-    }
-    col.removeFromTop (6);
-    {
-        auto row = col.removeFromTop (28);
-        chooseFolderButton.setBounds (row.removeFromRight (80));
-        row.removeFromRight (8);
-        folderLabel.setBounds (row);
-    }
-    col.removeFromTop (34);
-
-    {
-        auto head = col.removeFromTop (18);
-        metronomeHeader.setBounds (head.removeFromLeft (140));
-        beatIndicator.setBounds (head.removeFromRight (180));
-    }
-    col.removeFromTop (headGap);
-    {
-        auto row = col.removeFromTop (28);
-        metronomeToggle.setBounds (row.removeFromLeft (92));
-        row.removeFromLeft (8);
-        bpmLabel.setBounds (row.removeFromLeft (36));
-        tapButton.setBounds (row.removeFromRight (56));
-        row.removeFromRight (8);
-        bpmSlider.setBounds (row);
-    }
-    col.removeFromTop (6);
-    {
-        auto row = col.removeFromTop (28);
-        signatureLabel.setBounds (row.removeFromLeft (72));
-        signatureCombo.setBounds (row.removeFromLeft (76));
-        row.removeFromLeft (16);
-        countInLabel.setBounds (row.removeFromLeft (70));
-        countInCombo.setBounds (row);
-    }
-    col.removeFromTop (6);
-    {
-        auto row = col.removeFromTop (28);
-        metronomeVolumeLabel.setBounds (row.removeFromLeft (72));
-        metronomeVolumeSlider.setBounds (row);
-    }
-
-    // ================= coluna direita: Chrome =================
+    // ================= coluna direita: plugin + Chrome =================
     col = rightColumn;
+
+    pluginHeader.setBounds (col.removeFromTop (18));
+    col.removeFromTop (headGap);
+    for (auto [first, second] : { std::pair<juce::TextButton*, juce::TextButton*> { &openPluginButton, &choosePluginButton },
+                                  { &saveStateButton, &panicButton } })
+    {
+        auto row = col.removeFromTop (30);
+        first->setBounds (row.removeFromLeft (juce::jmin (row.getWidth(), buttonWidth (*first))));
+        row.removeFromLeft (6);
+        second->setBounds (row.removeFromLeft (juce::jmin (row.getWidth(), buttonWidth (*second))));
+        col.removeFromTop (6);
+    }
+    col.removeFromTop (28);
 
     chromeHeader.setBounds (col.removeFromTop (18));
     col.removeFromTop (headGap);
@@ -1214,9 +1170,151 @@ void MainComponent::resized()
     col.removeFromTop (6);
     chromeStatusLabel.setBounds (col.removeFromTop (22));
     col.removeFromTop (8);
-    chromeTipLabel.setBounds (col.removeFromTop (100));
+    chromeTipLabel.setBounds (col.removeFromTop (juce::jmin (col.getHeight(), 120)));
 
-    placeHeaders();
+    // o ícone do .panel-head ocupa 16px + 8px à esquerda do título
+    for (auto* h : { &deviceHeader, &midiHeader, &pluginHeader, &chromeHeader })
+        h->setBounds (h->getBounds().withTrimmedLeft (24));
+}
+
+void MainComponent::layoutGravarPage (juce::Rectangle<int> page)
+{
+    const int gap = 40;
+    const int colW = (page.getWidth() - gap) / 2;
+
+    // ---- em cima: gravação (take, exportar, pasta) e detalhes do metrônomo ----
+    auto row = page.removeFromTop (130);
+    recArea = row.removeFromLeft (colW);
+    row.removeFromLeft (gap);
+    metroArea = row;
+
+    auto col = recArea;
+    transportHeader.setBounds (col.removeFromTop (18));
+    col.removeFromTop (headGap);
+    transportInfoLabel.setBounds (col.removeFromTop (22));
+    col.removeFromTop (6);
+    {
+        auto r = col.removeFromTop (28);
+        exportButton.setBounds (r.removeFromLeft (150));
+        r.removeFromLeft (4);
+        exportOtherButton.setBounds (r.removeFromLeft (34));
+        openTakeButton.setBounds (r.removeFromRight (150));
+    }
+    col.removeFromTop (6);
+    {
+        auto r = col.removeFromTop (28);
+        chooseFolderButton.setBounds (r.removeFromRight (80));
+        r.removeFromRight (8);
+        folderLabel.setBounds (r);
+    }
+
+    col = metroArea;
+    {
+        auto head = col.removeFromTop (18);
+        metronomeHeader.setBounds (head.removeFromLeft (140));
+        beatIndicator.setBounds (head.removeFromRight (180));
+    }
+    col.removeFromTop (headGap);
+    {
+        auto r = col.removeFromTop (28);
+        signatureLabel.setBounds (r.removeFromLeft (72));
+        signatureCombo.setBounds (r.removeFromLeft (76));
+        tapButton.setBounds (r.removeFromRight (56));
+    }
+    col.removeFromTop (6);
+    {
+        auto r = col.removeFromTop (28);
+        metronomeVolumeLabel.setBounds (r.removeFromLeft (72));
+        metronomeVolumeSlider.setBounds (r);
+    }
+
+    // ---- mixer embaixo, até o fim da página (desce como o último painel da Bateria) ----
+    mixerArea = page.withTrimmedTop (22).withTrimmedBottom (-12);
+    {
+        auto m = mixerArea.reduced (0, 12);
+        auto head = m.removeFromTop (18);
+        mixerHeader.setBounds (head.removeFromLeft (80));
+        mixerHint.setBounds (head);
+        m.removeFromTop (headGap);
+
+        // Faixas encolhem em janelas estreitas para caber a coluna de saída/compensação.
+        constexpr int stripGap = 10;
+        const int sideW = juce::jlimit (240, 380, m.getWidth() / 4);
+        const int stripW = juce::jlimit (110, 170, (m.getWidth() - sideW - 5 * stripGap - 14) / 5);
+        for (int t = 0; t < numTracks; ++t)
+        {
+            strips[t]->setBounds (m.removeFromLeft (stripW));
+            m.removeFromLeft (stripGap);
+        }
+        masterStrip->setBounds (m.removeFromLeft (stripW));
+        m.removeFromLeft (stripGap + 14);
+
+        // saída + compensação das entradas
+        auto side = m.removeFromLeft (juce::jmin (m.getWidth(), 380));
+        outputPairLabel.setBounds (side.removeFromTop (20));
+        outputCombo.setBounds (side.removeFromTop (28));
+        side.removeFromTop (18);
+        compensationLabel.setBounds (side.removeFromTop (20));
+        compensationSlider.setBounds (side.removeFromTop (28));
+        side.removeFromTop (4);
+        compensationInfo.setBounds (side.removeFromTop (54));
+    }
+
+    for (auto* h : { &transportHeader, &metronomeHeader, &mixerHeader })
+        h->setBounds (h->getBounds().withTrimmedLeft (24));
+}
+
+// ---------------------------------------------------------------------------
+// Casca do Studio: modos
+// ---------------------------------------------------------------------------
+
+std::vector<juce::Component*> MainComponent::pageComponents (Mode m)
+{
+    if (m == Mode::bateria)
+        return { &deviceHeader, &latencyLabel, &perfLabel,
+                 &midiHeader, &midiInputLabel, &midiCombo, &refreshMidiButton, &timingLabel, &timingCombo,
+                 &profileLabel, &profileCombo, &mappingButton, &lastNoteLabel, &lastNoteDetail, &lastOtherLabel,
+                 &pluginHeader, &openPluginButton, &choosePluginButton, &saveStateButton, &panicButton,
+                 &chromeHeader, &chromeToggle, &chromeProcessLabel, &chromeProcessEditor, &chromeStatusLabel,
+                 &chromeTipLabel, &aboutButton };
+
+    if (m == Mode::gravar)
+    {
+        std::vector<juce::Component*> list { &transportHeader, &transportInfoLabel, &exportButton, &exportOtherButton,
+                                             &openTakeButton, &folderLabel, &chooseFolderButton,
+                                             &metronomeHeader, &beatIndicator, &signatureLabel, &signatureCombo, &tapButton,
+                                             &metronomeVolumeLabel, &metronomeVolumeSlider,
+                                             &mixerHeader, &mixerHint, &outputPairLabel, &outputCombo,
+                                             &compensationLabel, &compensationSlider, &compensationInfo };
+        for (auto& s : strips)
+            list.push_back (s.get());
+        list.push_back (masterStrip.get());
+        return list;
+    }
+
+    return {};
+}
+
+void MainComponent::applyModeVisibility()
+{
+    for (auto m : { Mode::bateria, Mode::gravar })
+        for (auto* c : pageComponents (m))
+            c->setVisible (m == mode);
+}
+
+// Só interface: visibilidade, layout e a configuração ui.modo. Nunca toca no motor, no gravador ou no dispositivo.
+void MainComponent::setMode (Mode m)
+{
+    if (! modeIsAvailable (m))
+        return;
+
+    mode = m;
+    settings.set ("ui", "modo", modeId (m));
+    settings.save();
+    rail.setActiveMode (m);
+    applyModeVisibility();
+    resized();
+    repaint();
 }
 
 // ---------------------------------------------------------------------------
@@ -1471,6 +1569,9 @@ void MainComponent::refreshProfileCombo()
 
 void MainComponent::updateGlobalHotkeys()
 {
+    if (preview)
+        return; // não registra atalhos globais (tiraria do Backbeat aberto)
+
     std::vector<GlobalHotkeys::Binding> bindings;
     const auto& p = profiles.current();
 
@@ -1502,7 +1603,8 @@ void MainComponent::runCommand (Command c)
         case Command::play:   togglePlay();    break;
         case Command::stop:   stopTransport(); break;
         case Command::metronome:
-            metronomeToggle.setToggleState (! metronomeToggle.getToggleState(), juce::sendNotification);
+            setMetronomeOn (! metronomeOn);
+            setMode (Mode::gravar);   // o metrônomo pertence à página Gravar
             break;
 
         case Command::none:
@@ -1560,6 +1662,15 @@ bool MainComponent::keyPressed (const juce::KeyPress& key)
                                     juce::dontSendNotification);
             noteFlash = 1.0f;
         }
+        return true;
+    }
+
+    // Depois do perfil (que ganha num empate): Ctrl+1..5 troca de modo; modo indisponível é ignorado.
+    const auto mods = key.getModifiers();
+    if (const auto m = modeForShortcut (key.getKeyCode(), mods.isCtrlDown(), mods.isShiftDown(), mods.isAltDown()))
+    {
+        if (modeIsAvailable (*m))
+            setMode (*m);
         return true;
     }
 
@@ -1625,7 +1736,7 @@ void MainComponent::toggleRecord()
     meta.inputCompensationSamples = inputCompensationSamples();
     meta.bpm = engine.getTempo();
     meta.beatsPerBar = engine.getBeatsPerBar();
-    meta.countInBars = juce::jmax (0, countInCombo.getSelectedId() - 1);
+    meta.countInBars = countInBars;
     for (int k = 0; k < numInputTracks; ++k)
     {
         auto& strip = *strips[trackInput1 + k];
@@ -1643,6 +1754,24 @@ void MainComponent::toggleRecord()
         setStatus (error, true);
 
     updateTransportUi();
+}
+
+TransportSnapshot MainComponent::transportSnapshot()
+{
+    TransportSnapshot s;
+    const auto state = recorder.getState();
+    s.countingIn = state == Recorder::State::recording && recorder.isCountingIn();
+    s.recording = state == Recorder::State::recording && ! s.countingIn;
+    s.playing = state == Recorder::State::playing;
+    s.positionSeconds = (s.recording || s.playing) ? recorder.getPositionSeconds() : 0.0;
+    s.bpm = engine.getTempo();
+    s.beatsPerBar = engine.getBeatsPerBar();
+    s.metronomeOn = metronomeOn;
+    s.countInBars = countInBars;
+    s.peakL = masterPeakL;
+    s.peakR = masterPeakR;
+    s.beat = engine.getMetronomeBeat();
+    return s;
 }
 
 void MainComponent::togglePlay()
@@ -1679,22 +1808,9 @@ void MainComponent::updateTransportUi()
     const auto state = recorder.getState();
     const auto* take = recorder.getLastTake();
 
-    const auto formatTime = [] (double seconds)
-    {
-        const int tenths = juce::jmax (0, (int) std::floor (seconds * 10.0));
-        return juce::String::formatted ("%02d:%02d.%d", tenths / 600, (tenths / 10) % 60, tenths % 10);
-    };
-
-    const auto red = theme::danger, green = theme::ok;
-    recordButton.setToggleState (state == Recorder::State::recording, juce::dontSendNotification);
-    playButton.setToggleState (state == Recorder::State::playing, juce::dontSendNotification);
-    recordButton.setEnabled (state == Recorder::State::idle || state == Recorder::State::recording);
-    playButton.setEnabled ((state == Recorder::State::idle && take != nullptr) || state == Recorder::State::playing);
-    stopButton.setEnabled (state == Recorder::State::recording || state == Recorder::State::playing);
-
-    // O andamento e o compasso vão para o .mid: ficam travados enquanto grava.
-    const bool lockTempo = state == Recorder::State::recording || state == Recorder::State::finishing;
-    for (auto* c : std::initializer_list<juce::Component*> { &bpmSlider, &tapButton, &signatureCombo, &countInCombo })
+    // O andamento e o compasso vão para o .mid: ficam travados enquanto grava (BPM e contagem: setBpm/setCountInBars).
+    const bool lockTempo = tempoLocked();
+    for (auto* c : std::initializer_list<juce::Component*> { &tapButton, &signatureCombo })
         c->setEnabled (! lockTempo);
     exportButton.setEnabled (take != nullptr && exportJob == nullptr && state == Recorder::State::idle);
     exportOtherButton.setEnabled (exportJob == nullptr && state == Recorder::State::idle);
@@ -1706,10 +1822,8 @@ void MainComponent::updateTransportUi()
             if (recorder.isCountingIn())
             {
                 const int bpb = engine.getBeatsPerBar();
-                const int total = juce::jmax (1, countInCombo.getSelectedId() - 1) * bpb;
+                const int total = juce::jmax (1, countInBars) * bpb;
                 const auto index = engine.getMetronomeBeat() + total; // 0 = primeiro tempo da contagem
-                timeLabel.setText (formatTime (0.0), juce::dontSendNotification);
-                timeLabel.setColour (juce::Label::textColourId, theme::warn);
                 transportInfoLabel.setText (index >= 0 && index < total
                                                 ? L"Contagem: " + juce::String ((int) index % bpb + 1) + L" · compasso "
                                                       + juce::String ((int) index / bpb + 1) + " de " + juce::String (total / bpb)
@@ -1718,8 +1832,6 @@ void MainComponent::updateTransportUi()
                 break;
             }
 
-            timeLabel.setText (formatTime (recorder.getPositionSeconds()), juce::dontSendNotification);
-            timeLabel.setColour (juce::Label::textColourId, red.brighter (0.4f));
             const int disk = juce::roundToInt (recorder.getDiskFillLevel() * 100.0f);
             transportInfoLabel.setText (L"● Gravando · " + juce::String (recorder.getRecordingNoteCount()) + L" notas"
                                             + (disk > 20 ? L" · fila do disco " + juce::String (disk) + "%" : juce::String()),
@@ -1728,8 +1840,6 @@ void MainComponent::updateTransportUi()
         }
 
         case Recorder::State::playing:
-            timeLabel.setText (formatTime (recorder.getPositionSeconds()), juce::dontSendNotification);
-            timeLabel.setColour (juce::Label::textColourId, green.brighter (0.4f));
             transportInfoLabel.setText (L"▶ Tocando o último take pelo plugin", juce::dontSendNotification);
             break;
 
@@ -1738,17 +1848,15 @@ void MainComponent::updateTransportUi()
             break;
 
         case Recorder::State::idle:
-            timeLabel.setColour (juce::Label::textColourId, theme::text);
             if (take != nullptr)
             {
-                timeLabel.setText (formatTime (take->durationSec), juce::dontSendNotification);
                 transportInfoLabel.setText (L"Último take: " + take->folder.getFileName() + L" · "
-                                                + juce::String (take->noteCount) + " notas",
+                                                + juce::String (take->noteCount) + L" notas · "
+                                                + formatClock (take->durationSec),
                                             juce::dontSendNotification);
             }
             else
             {
-                timeLabel.setText (formatTime (0.0), juce::dontSendNotification);
                 transportInfoLabel.setText (L"Nada gravado ainda. F9 grava, F8 para.", juce::dontSendNotification);
             }
             break;
@@ -1782,16 +1890,6 @@ void MainComponent::chooseRecordingsFolder()
 
 void MainComponent::setupMetronome()
 {
-    metronomeToggle.setTooltip (L"Liga o clique do metrônomo (F7). A contagem antes de gravar toca mesmo com ele desligado.");
-
-    bpmSlider.setSliderStyle (juce::Slider::LinearHorizontal);
-    bpmSlider.setRange (30.0, 300.0, 1.0);
-    bpmSlider.setTextBoxStyle (juce::Slider::TextBoxRight, false, 52, 22);
-    bpmSlider.setDoubleClickReturnValue (true, 120.0);
-    bpmSlider.setTooltip (L"Andamento do metrônomo. Vai para o bateria.mid (a grade do FL Studio bate com o take).");
-    bpmSlider.onValueChange = [this] { engine.setTempo (bpmSlider.getValue()); };
-    bpmSlider.onDragEnd = [this] { saveMetronomeSettings(); };
-
     tapButton.setTooltip (L"Clique no ritmo da música (4 vezes ou mais) para achar o BPM");
     tapButton.onClick = [this] { tapTempo(); };
 
@@ -1803,12 +1901,6 @@ void MainComponent::setupMetronome()
         saveMetronomeSettings();
     };
 
-    countInCombo.addItem ("Sem contagem", 1);
-    countInCombo.addItem ("1 compasso", 2);
-    countInCombo.addItem ("2 compassos", 3);
-    countInCombo.setTooltip (L"Compassos de clique antes de a gravação começar (F9). O take começa no tempo 1.");
-    countInCombo.onChange = [this] { saveMetronomeSettings(); };
-
     metronomeVolumeSlider.setSliderStyle (juce::Slider::LinearHorizontal);
     metronomeVolumeSlider.setRange (-40.0, 0.0, 0.5);
     metronomeVolumeSlider.setTextBoxStyle (juce::Slider::TextBoxRight, false, 70, 22);
@@ -1817,12 +1909,6 @@ void MainComponent::setupMetronome()
     metronomeVolumeSlider.setTooltip (L"Volume do clique (passa pelo Master; nunca vai para a gravação)");
     metronomeVolumeSlider.onValueChange = [this] { engine.setMetronomeGain (dbToGain (metronomeVolumeSlider.getValue())); };
     metronomeVolumeSlider.onDragEnd = [this] { saveMetronomeSettings(); };
-
-    metronomeToggle.onClick = [this]
-    {
-        engine.setMetronomeOn (metronomeToggle.getToggleState());
-        saveMetronomeSettings();
-    };
 }
 
 void MainComponent::loadMetronomeSettings()
@@ -1833,10 +1919,9 @@ void MainComponent::loadMetronomeSettings()
     const int countIn = juce::jlimit (0, 2, (int) settings.get ("metronomo", "contagem", 1));
     const double volumeDb = juce::jlimit (-40.0, 0.0, (double) settings.get ("metronomo", "volumeDb", -6.0));
 
-    metronomeToggle.setToggleState (on, juce::dontSendNotification);
-    bpmSlider.setValue (bpm, juce::dontSendNotification);
+    metronomeOn = on;
+    countInBars = countIn;
     signatureCombo.setSelectedId (bpb, juce::dontSendNotification);
-    countInCombo.setSelectedId (countIn + 1, juce::dontSendNotification);
     metronomeVolumeSlider.setValue (volumeDb, juce::dontSendNotification);
 
     engine.setMetronomeOn (on);
@@ -1847,12 +1932,43 @@ void MainComponent::loadMetronomeSettings()
 
 void MainComponent::saveMetronomeSettings()
 {
-    settings.set ("metronomo", "ligado", metronomeToggle.getToggleState());
-    settings.set ("metronomo", "bpm", bpmSlider.getValue());
+    settings.set ("metronomo", "ligado", metronomeOn);
+    settings.set ("metronomo", "bpm", engine.getTempo());
     settings.set ("metronomo", "compasso", signatureCombo.getSelectedId());
-    settings.set ("metronomo", "contagem", juce::jmax (0, countInCombo.getSelectedId() - 1));
+    settings.set ("metronomo", "contagem", countInBars);
     settings.set ("metronomo", "volumeDb", metronomeVolumeSlider.getValue());
     settings.save();
+    metronomeSettingsDirty = false;
+}
+
+bool MainComponent::tempoLocked() const
+{
+    const auto state = recorder.getState();
+    return state == Recorder::State::recording || state == Recorder::State::finishing;
+}
+
+// A barra só fala por estes setters. Travado durante a gravação: a barra volta ao valor do motor no próximo refresh.
+void MainComponent::setBpm (double bpm)
+{
+    if (tempoLocked())
+        return;
+    engine.setTempo (juce::jlimit (30.0, 300.0, bpm));
+    metronomeSettingsDirty = true;   // arrastando: salvo pelo timer
+}
+
+void MainComponent::setMetronomeOn (bool on)
+{
+    metronomeOn = on;
+    engine.setMetronomeOn (on);
+    saveMetronomeSettings();
+}
+
+void MainComponent::setCountInBars (int bars)
+{
+    if (tempoLocked())
+        return;
+    countInBars = juce::jlimit (0, 2, bars);
+    saveMetronomeSettings();
 }
 
 void MainComponent::tapTempo()
@@ -1872,7 +1988,7 @@ void MainComponent::tapTempo()
 
     const double interval = (tapTimes.back() - tapTimes.front()) / (double) (tapTimes.size() - 1);
     const double bpm = juce::jlimit (30.0, 300.0, std::round (60.0 / interval));
-    bpmSlider.setValue (bpm, juce::sendNotificationSync);
+    engine.setTempo (bpm);
     saveMetronomeSettings();
     setStatus ("Tap: " + juce::String ((int) bpm) + " BPM");
 }
@@ -1996,7 +2112,8 @@ void MainComponent::applyChromeSettings()
     if (recorder.getState() == Recorder::State::recording && on != chromeCapture.isEnabled())
         setStatus (L"A captura do Chrome mudou durante a gravação: o chrome.wav só existe se ela estava ligada no início.");
 
-    chromeCapture.setEnabled (on, exe);
+    if (! preview)
+        chromeCapture.setEnabled (on, exe);
     chromeStatusLabel.setText (chromeCapture.getStatusText(), juce::dontSendNotification);
 }
 
