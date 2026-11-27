@@ -56,7 +56,7 @@ TransportBar::TransportBar (TransportControl& c)
     bpmField.setColour (juce::Slider::backgroundColourId, theme::field);
     bpmField.setColour (juce::Slider::trackColourId, theme::accentSoft());
     bpmField.setColour (juce::Slider::textBoxTextColourId, theme::text);
-    bpmField.setTooltip (L"Andamento: arraste, clique duas vezes para digitar ou role com o campo focado duas vezes para digitar (30 a 300)");
+    bpmField.setTooltip (L"Andamento: arraste, clique duas vezes para digitar ou role com o campo focado (30 a 300)");
     bpmField.onValueChange = [this] { control.setBpm (bpmField.getValue()); };
 
     signatureLabel.setFont (theme::mono (13.0f));
