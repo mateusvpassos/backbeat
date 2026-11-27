@@ -67,19 +67,21 @@ namespace
         return p;
     }
 
-    // Renderiza numBlocks blocos e devolve o canal esquerdo concatenado (confere que o direito é igual).
-    std::vector<float> renderBlocks (TimelinePlayer& player, int numBlocks, bool& channelsMatch)
+    // Renderiza numBlocks blocos no barramento de slots e devolve o canal esquerdo do slot concatenado
+    // (confere que o direito é igual). O barramento começa sujo: render() precisa escrever tudo.
+    std::vector<float> renderBlocks (TimelinePlayer& player, int numBlocks, bool& channelsMatch, int slot = 0)
     {
         std::vector<float> out;
-        juce::AudioBuffer<float> bus (2, block);
+        juce::AudioBuffer<float> bus (2 * tl::maxTracks, block);
         for (int b = 0; b < numBlocks; ++b)
         {
-            bus.clear();
+            for (int ch = 0; ch < bus.getNumChannels(); ++ch)
+                juce::FloatVectorOperations::fill (bus.getWritePointer (ch), 9.0f, block);
             player.render (bus, block);
             for (int i = 0; i < block; ++i)
             {
-                out.push_back (bus.getSample (0, i));
-                channelsMatch = channelsMatch && bus.getSample (0, i) == bus.getSample (1, i);
+                out.push_back (bus.getSample (2 * slot, i));
+                channelsMatch = channelsMatch && bus.getSample (2 * slot, i) == bus.getSample (2 * slot + 1, i);
             }
         }
         return out;
@@ -145,33 +147,30 @@ public:
             expectEquals (bad, 0);
         }
 
-        beginTest (L"mudo e solo");
+        beginTest (L"cada slot cru nos seus canais (2i, 2i+1), sem somar");
         {
-            TimelinePlayer p;
-            p.prepare (rate, block);
-            p.setPlan (planWith ({ { 0, { half, 0, 0, 10000 } } }));
-            expect (p.cue (0));
-            p.fillNowForTests();
-            p.setSlotMute (0, true);
-            bool same = true;
-            auto out = renderBlocks (p, 4, same);
-            float maxAbs = 0;
-            for (auto v : out) maxAbs = std::max (maxAbs, std::abs (v));
-            expectEquals (maxAbs, 0.0f);
-
             TimelinePlayer s;
             s.prepare (rate, block);
             s.setPlan (planWith ({ { 0, { half, 0, 0, 10000 } }, { 1, { quarter, 0, 0, 4000 } } }));
             expect (s.cue (0));
             s.fillNowForTests();
-            s.setSlotSolo (1, true);
-            out = renderBlocks (s, 4, same);
+            bool same = true;
+            juce::AudioBuffer<float> bus (2 * tl::maxTracks, block);
+            bus.clear();
+            s.render (bus, block);
             int bad = 0;
-            for (auto v : out) bad += near (v, 0.25f) ? 0 : 1;
+            for (int i = 0; i < block; ++i)
+            {
+                bad += near (bus.getSample (0, i), 0.5f) && near (bus.getSample (1, i), 0.5f) ? 0 : 1;
+                bad += near (bus.getSample (2, i), 0.25f) && near (bus.getSample (3, i), 0.25f) ? 0 : 1;
+                for (int ch = 4; ch < 2 * tl::maxTracks; ++ch)
+                    bad += bus.getSample (ch, i) == 0.0f ? 0 : 1;
+            }
             expectEquals (bad, 0);
-            expect (s.takeSlotPeak (0) == 0.0f);
-            expect (near (s.takeSlotPeak (1), 0.25f));
-            expect (s.takeSlotPeak (1) == 0.0f);
+            const auto slot1 = renderBlocks (s, 2, same, 1);
+            for (auto v : slot1) bad += near (v, 0.25f) ? 0 : 1;
+            expectEquals (bad, 0);
+            expect (same);
         }
 
         beginTest (L"filas vazias: silêncio e underrun");

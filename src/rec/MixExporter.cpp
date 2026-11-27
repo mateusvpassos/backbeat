@@ -10,10 +10,10 @@ juce::String trackFileName (int track)
 {
     switch (track)
     {
-        case trackDrums:  return "bateria.wav";
-        case trackChrome: return "chrome.wav";
-        case trackInput1: return "entrada-1.wav";
-        case trackInput2: return "entrada-2.wav";
+        case takeDrums:  return "bateria.wav";
+        case takeChrome: return "chrome.wav";
+        case takeInput1: return "entrada-1.wav";
+        case takeInput2: return "entrada-2.wav";
         default:          return {};
     }
 }
@@ -151,7 +151,7 @@ Result exportTake (const juce::File& takeFolder, const Gains& gains,
     juce::int64 length = 0;
     bool anyFile = false;
 
-    for (int t = 0; t < numTracks; ++t)
+    for (int t = 0; t < numTakeTracks; ++t)
     {
         const auto file = takeFolder.getChildFile (trackFileName (t));
         if (! file.existsAsFile())

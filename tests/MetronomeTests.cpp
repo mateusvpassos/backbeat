@@ -250,9 +250,9 @@ public:
             writeConstantWav (folder.getChildFile ("chrome.wav"), 2, 10000, 0.3f, 0.3f);
 
             mixexport::Gains g;
-            g.track[trackDrums] = 1.0f;
-            g.track[trackInput1] = 2.0f;
-            g.track[trackChrome] = 0.0f; // muda: fica de fora
+            g.track[mixexport::takeDrums] = 1.0f;
+            g.track[mixexport::takeInput1] = 2.0f;
+            g.track[mixexport::takeChrome] = 0.0f; // muda: fica de fora
             g.master = 1.0f;
 
             const auto r = mixexport::exportTake (folder, g);
@@ -277,7 +277,7 @@ public:
             writeConstantWav (folder.getChildFile ("bateria.wav"), 2, 4000, 0.5f, 0.25f);
 
             mixexport::Gains g;
-            g.track[trackDrums] = 1.0f;
+            g.track[mixexport::takeDrums] = 1.0f;
             g.master = 4.0f; // pico 2.0
 
             const auto r = mixexport::exportTake (folder, g);
@@ -298,12 +298,12 @@ public:
             expect (! r.ok && r.error.isNotEmpty());
 
             writeConstantWav (folder.getChildFile ("bateria.wav"), 2, 100, 0.1f, 0.1f);
-            g.track[trackDrums] = 0.0f;
+            g.track[mixexport::takeDrums] = 0.0f;
             r = mixexport::exportTake (folder, g);
             expect (! r.ok && r.error.isNotEmpty());
             expect (! folder.getChildFile ("mixagem.wav").exists());
 
-            g.track[trackDrums] = 1.0f;
+            g.track[mixexport::takeDrums] = 1.0f;
             r = mixexport::exportTake (folder, g, [] (float) { return false; }); // cancelado
             expect (r.cancelled && ! r.ok);
             expect (! folder.getChildFile ("mixagem.wav").exists());

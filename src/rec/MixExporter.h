@@ -16,12 +16,22 @@ namespace bb
 // a mixagem inteira é abaixada para o pico ficar em -1 dBFS (nada de clipar).
 namespace mixexport
 {
-    // Arquivo de cada faixa do mixer dentro da pasta do take.
+    // Arquivos de um take antigo (pasta com bateria/chrome/entrada-N.wav).
+    enum TakeTrack
+    {
+        takeDrums = 0,
+        takeChrome,
+        takeInput1,
+        takeInput2,
+        numTakeTracks
+    };
+
+    // Arquivo de cada faixa dentro da pasta do take.
     juce::String trackFileName (int track);
 
     struct Gains
     {
-        float track[numTracks] { 1.0f, 1.0f, 1.0f, 1.0f }; // já com mudo/solo aplicados (0 = fora)
+        float track[numTakeTracks] { 1.0f, 1.0f, 1.0f, 1.0f }; // já com mudo/solo aplicados (0 = fora)
         float master = 1.0f;
     };
 

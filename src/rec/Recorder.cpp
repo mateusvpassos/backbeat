@@ -115,7 +115,7 @@ bool Recorder::startRecording (const juce::File& takeDir, const Metadata& meta, 
         }
     }
 
-    for (int k = 0; k < numInputTracks; ++k)
+    for (int k = 0; k < maxRecordInputs; ++k)
     {
         if (! meta.recordInput[k])
             continue;
@@ -143,7 +143,7 @@ bool Recorder::startRecording (const juce::File& takeDir, const Metadata& meta, 
     RecordTargets targets;
     targets.drum = drumWriter.get();
     targets.chrome = chromeWriter.get();
-    for (int k = 0; k < numInputTracks; ++k)
+    for (int k = 0; k < maxRecordInputs; ++k)
         targets.inputs[k] = inputWriters[k].get();
     targets.pluginLatency = meta.pluginLatencySamples;
     targets.inputCompensation = meta.inputCompensationSamples;
@@ -223,8 +223,8 @@ void Recorder::finishRecording()
 
     // Entradas: foram gravadas adiantadas; completa o fim com o mesmo tanto de silêncio para terem o
     // mesmo tamanho da bateria. A thread de áudio já largou os writers: aqui a escrita é só desta thread.
-    bool hadInput[numInputTracks] {};
-    for (int k = 0; k < numInputTracks; ++k)
+    bool hadInput[maxRecordInputs] {};
+    for (int k = 0; k < maxRecordInputs; ++k)
     {
         if (inputWriters[k] == nullptr)
             continue;
@@ -244,7 +244,7 @@ void Recorder::finishRecording()
     if (hadChrome)
         take->files.emplace_back (tl::appSource ("chrome.exe"),
                                   currentFolder.getChildFile ("chrome.wav"));
-    for (int k = 0; k < numInputTracks; ++k)
+    for (int k = 0; k < maxRecordInputs; ++k)
         if (hadInput[k])
             take->files.emplace_back (tl::inputSource (k),
                                       currentFolder.getChildFile ("entrada-" + juce::String (k + 1) + ".wav"));
@@ -312,7 +312,7 @@ void Recorder::finishRecording()
         t->setProperty ("faltasDeAudio", (int) chromeGaps);
         tracks.add (juce::var (t));
     }
-    for (int k = 0; k < numInputTracks; ++k)
+    for (int k = 0; k < maxRecordInputs; ++k)
     {
         if (! hadInput[k])
             continue;

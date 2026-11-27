@@ -119,10 +119,15 @@ namespace
         // `input` (opcional): canal de entrada 1 da "Behringer" neste bloco.
         std::vector<int> runBlock (const float* input = nullptr)
         {
-            out.clear();
             const float* inputs[] = { input };
-            engine.audioDeviceIOCallbackWithContext (input != nullptr ? inputs : nullptr, input != nullptr ? 1 : 0,
-                                                     out.getArrayOfWritePointers(), 2, testBlock, {});
+            return runBlockWithInputs (input != nullptr ? inputs : nullptr, input != nullptr ? 1 : 0);
+        }
+
+        // Idem, com vários canais de entrada ativos.
+        std::vector<int> runBlockWithInputs (const float* const* inputs, int numInputs)
+        {
+            out.clear();
+            engine.audioDeviceIOCallbackWithContext (inputs, numInputs, out.getArrayOfWritePointers(), 2, testBlock, {});
             std::vector<int> hits;
             for (int i = 0; i < testBlock; ++i)
                 if (out.getSample (0, i) > 0.5f)
@@ -405,51 +410,119 @@ public:
 
     void runTest() override
     {
-        beginTest ("mudo, solo, master e monitor da entrada");
+        std::vector<float> in0 ((size_t) testBlock, 0.2f), in1 ((size_t) testBlock, 0.4f);
+        const float* twoInputs[] = { in0.data(), in1.data() };
+        const auto mid = testBlock / 2;
+
+        beginTest (L"entrada mono ouvida no canal 3");
+        {
+            Harness h (0);
+            h.engine.setMasterGain (0.8f);
+            h.engine.setTrackSource (3, { tl::SourceKind::input, 0, -1 });
+            h.engine.setTrackMonitor (3, true);
+            h.engine.setTrackGain (3, 0.5f);
+            h.runBlockWithInputs (twoInputs, 2);
+            expectWithinAbsoluteError (h.out.getSample (0, mid), 0.2f * 0.5f * 0.8f, 1.0e-6f);
+            expectWithinAbsoluteError (h.out.getSample (1, mid), 0.2f * 0.5f * 0.8f, 1.0e-6f);
+            expectWithinAbsoluteError (h.engine.takeTrackPeak (3), 0.2f, 1.0e-6f, L"medidor antes do fader");
+        }
+
+        beginTest (L"entrada estéreo");
+        {
+            Harness h (0);
+            h.engine.setTrackSource (0, { tl::SourceKind::input, 0, 1 });
+            h.engine.setTrackMonitor (0, true);
+            h.engine.setTrackGain (0, 0.5f);
+            h.runBlockWithInputs (twoInputs, 2);
+            expectWithinAbsoluteError (h.out.getSample (0, mid), 0.1f, 1.0e-6f);
+            expectWithinAbsoluteError (h.out.getSample (1, mid), 0.2f, 1.0e-6f);
+        }
+
+        beginTest (L"solo entre faixas");
+        {
+            Harness h (0);
+            h.engine.setTrackSource (0, { tl::SourceKind::input, 0, -1 });
+            h.engine.setTrackSource (1, { tl::SourceKind::input, 1, -1 });
+            h.engine.setTrackMonitor (0, true);
+            h.engine.setTrackMonitor (1, true);
+            h.runBlockWithInputs (twoInputs, 2);
+            expectWithinAbsoluteError (h.out.getSample (0, mid), 0.6f, 1.0e-6f, L"as duas somadas");
+            h.engine.setTrackSolo (1, true);
+            h.runBlockWithInputs (twoInputs, 2);
+            expectWithinAbsoluteError (h.out.getSample (0, mid), 0.4f, 1.0e-6f, L"só a faixa em solo");
+            h.engine.setTrackMute (1, true);
+            h.runBlockWithInputs (twoInputs, 2);
+            expectWithinAbsoluteError (h.out.getSample (0, mid), 0.0f, 1.0e-6f, L"solo e mudo: mudo vence");
+        }
+
+        beginTest (L"solo não cala a bateria");
+        {
+            Harness h (0);
+            h.engine.setDrumBusGain (0.5f);
+            h.engine.setTrackSolo (5, true);      // slot vazio em solo
+            h.engine.setTrackSource (0, { tl::SourceKind::input, 0, -1 });
+            h.engine.setTrackMonitor (0, true);   // calada pelo solo do slot 5
+            h.runBlockWithInputs (twoInputs, 2);
+            h.engine.pushMidi (noteOn (38));
+            float maxOut = 0.0f;
+            for (int b = 0; b < 2; ++b)
+            {
+                h.runBlockWithInputs (twoInputs, 2);
+                maxOut = juce::jmax (maxOut, h.out.getMagnitude (0, 0, testBlock));
+            }
+            expectWithinAbsoluteError (maxOut, 0.5f, 1.0e-6f, L"impulso da bateria × drumBusGain");
+            expectWithinAbsoluteError (h.engine.takeDrumBusPeak(), 0.5f, 1.0e-6f);
+        }
+
+        beginTest (L"monitor desligado não soma origem ao vivo");
+        {
+            Harness h (0);
+            h.engine.setTrackSource (2, { tl::SourceKind::input, 0, 1 });
+            h.engine.setTrackGain (2, 1.0f);
+            h.runBlockWithInputs (twoInputs, 2);
+            expectEquals (h.out.getMagnitude (0, testBlock), 0.0f);
+            expectEquals (h.engine.takeTrackPeak (2), 0.0f);
+        }
+
+        beginTest (L"canal indisponível (left = -1) = silêncio");
+        {
+            Harness h (0);
+            h.engine.setTrackSource (2, { tl::SourceKind::input, -1, -1 });
+            h.engine.setTrackSource (3, { tl::SourceKind::input, 7, -1 });   // fora dos canais ativos
+            h.engine.setTrackMonitor (2, true);
+            h.engine.setTrackMonitor (3, true);
+            h.runBlockWithInputs (twoInputs, 2);
+            expectEquals (h.out.getMagnitude (0, testBlock), 0.0f);
+            h.runBlock();                                                   // sem entradas
+            expectEquals (h.out.getMagnitude (0, testBlock), 0.0f);
+        }
+
+        beginTest (L"programa ouvido pela faixa (Chrome = appSlot 0), mudo e master");
         {
             Harness h (0);
             LoopbackStream stream ((int) testRate);
             h.engine.setChromeStream (&stream);
-
             std::vector<float> chromeTone ((size_t) testBlock * 2, 0.5f);
-            std::vector<float> guitar ((size_t) testBlock, 0.2f);
-            const auto block = [&] (bool withInput)
+            const auto block = [&]
             {
                 stream.pushInterleaved (chromeTone.data(), testBlock, 2);
-                h.runBlock (withInput ? guitar.data() : nullptr);
-                return h.out.getSample (0, testBlock / 2); // saída esquerda no meio do bloco
+                h.runBlock();
+                return h.out.getSample (0, mid);
             };
 
             for (int i = 0; i < 12; ++i)
-                block (false);                                   // resampler do Chrome enche e começa
+                block();                                                    // resampler do Chrome enche e começa
+            expectWithinAbsoluteError (block(), 0.0f, 1.0e-6f, L"sem faixa ouvindo o programa: nada");
 
-            expectWithinAbsoluteError (block (false), 0.5f, 0.01f);       // Chrome sozinho
-
-            h.engine.setTrackMute (trackChrome, true);
-            expectWithinAbsoluteError (block (false), 0.0f, 0.001f);      // mudo
-            h.engine.setTrackMute (trackChrome, false);
-
-            h.engine.setTrackSolo (trackInput1, true);
-            expectWithinAbsoluteError (block (false), 0.0f, 0.001f);      // solo em outra faixa cala o Chrome
-            h.engine.setTrackSolo (trackChrome, true);
-            expectWithinAbsoluteError (block (false), 0.5f, 0.01f);       // as duas em solo
-            h.engine.setTrackSolo (trackInput1, false);
-            h.engine.setTrackSolo (trackChrome, false);
-
+            h.engine.setTrackSource (4, { tl::SourceKind::app, -1, -1, 0 });
+            h.engine.setTrackMonitor (4, true);
+            expectWithinAbsoluteError (block(), 0.5f, 0.01f);
+            h.engine.setTrackMute (4, true);
+            expectWithinAbsoluteError (block(), 0.0f, 1.0e-6f);
+            expectWithinAbsoluteError (h.engine.takeTrackPeak (4), 0.5f, 0.01f, L"mudo: medidor segue antes do fader");
+            h.engine.setTrackMute (4, false);
             h.engine.setMasterGain (0.5f);
-            expectWithinAbsoluteError (block (false), 0.25f, 0.01f);      // master
-            h.engine.setMasterGain (1.0f);
-
-            // Entrada sem "Ouvir": não aparece na saída, mas o VU (antes do fader) mede.
-            h.engine.takeTrackPeak (trackInput1);
-            h.engine.setTrackGain (trackInput1, 0.0f);
-            expectWithinAbsoluteError (block (true), 0.5f, 0.01f);
-            expectWithinAbsoluteError (h.engine.takeTrackPeak (trackInput1), 0.2f, 0.001f);
-
-            h.engine.setTrackGain (trackInput1, 1.0f);
-            h.engine.setInputMonitor (0, true);
-            expectWithinAbsoluteError (block (true), 0.7f, 0.01f);        // Chrome + guitarra
-
+            expectWithinAbsoluteError (block(), 0.25f, 0.01f);
             h.engine.setChromeStream (nullptr);
         }
 

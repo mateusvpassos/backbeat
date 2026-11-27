@@ -341,6 +341,38 @@ public:
             engine.audioDeviceStopped();
         }
 
+        beginTest (L"canais de faixa: ganho do slot 2, mudo no slot 0, origem do slot 5 não interfere");
+        {
+            const auto halfFile = tempFile ("backbeat-tle-050.wav");
+            testing::writeConstantWav (halfFile, 2, (int) rate, 0.5f, 0.5f, rate);
+            Rig rig {};
+            PlaybackPlan plan;
+            plan.slots[0].push_back ({ halfFile, 0, 0, 48000 });
+            plan.slots[2].push_back ({ quarterFile, 0, 0, 48000 });
+            rig.player.setPlan (std::move (plan));
+            rig.engine.setTrackGain (2, 0.25f);
+            rig.engine.setTrackMute (0, true);
+            expect (rig.engine.requestPlayFrom (0));
+            rig.run (4);
+            for (int b = 0; b < 4; ++b)
+            {
+                // Trocar a origem e o "ouvir" de outro slot entre blocos não muda a saída do slot 2.
+                rig.engine.setTrackSource (5, b % 2 == 0 ? LiveSource { tl::SourceKind::input, 0, -1 }
+                                                         : LiveSource { tl::SourceKind::app, -1, -1, 0 });
+                rig.engine.setTrackMonitor (5, b % 2 == 0);
+                rig.run (1);
+            }
+            int bad = 0;
+            for (auto v : rig.output)
+                bad += near (v, 0.25f * 0.25f) ? 0 : 1;
+            expectEquals (bad, 0, L"saída = clipe do slot 2 × 0,25");
+            expectWithinAbsoluteError (rig.engine.takeTrackPeak (2), 0.25f * 0.25f, 1.0e-5f, L"medidor depois do fader");
+            expectEquals (rig.engine.takeTrackPeak (0), 0.0f, L"slot mudo: medidor zerado");
+            rig.engine.requestStop();
+            rig.run (1);
+            halfFile.deleteFile();
+        }
+
         quarterFile.deleteFile();
     }
 };

@@ -34,8 +34,6 @@ namespace
     const juce::Colour& textDim = theme::muted;
     const juce::Colour& errorColour = theme::danger;
 
-    const char* const trackKeys[numTracks] = { "bateria", "chrome", "entrada1", "entrada2" };
-
     float dbToGain (double db) { return mixexport::dbToGain (db); }
 
     // 44100 -> "44,1"; 48000 -> "48"
@@ -831,7 +829,7 @@ void MainComponent::storeStateFor (const juce::File& file, const juce::String& b
 
 void MainComponent::updatePluginLabels()
 {
-    strips[trackDrums]->setCaption (pluginName);
+    drumStrip->setCaption (pluginName);
     timeline->refreshTrackCaptions();
 }
 
@@ -1018,10 +1016,9 @@ void MainComponent::choosePluginFile()
 void MainComponent::timerCallback()
 {
     drainMidiMonitor();
-    for (int t = 0; t < numTracks; ++t)
     {
-        livePeaks[t] = engine.takeTrackPeak (t);
-        strips[t]->setLevels (livePeaks[t], livePeaks[t], engine.takeTrackClip (t));
+        const float drumPeak = engine.takeDrumBusPeak();
+        drumStrip->setLevels (drumPeak, drumPeak, false);
     }
     masterPeakL = engine.takeMasterPeakLeft();   // lido uma vez: vai para o Master e para a barra
     masterPeakR = engine.takeMasterPeakRight();
@@ -1056,22 +1053,13 @@ void MainComponent::timerCallback()
             setStatus (L"Não foi possível tocar: transporte ocupado ou disco lento.", true);
     }
 
-    // Medidores das faixas: reprodução do slot ou, armada, a fonte ao vivo da origem.
+    // Medidores das faixas: canal do motor (origem ao vivo com "ouvir", senão reprodução depois do fader).
     {
         const auto& p = projectEditor.project();
         for (int i = 0; i < (int) p.tracks.size(); ++i)
         {
-            const auto& t = p.tracks[(size_t) i];
-            float peak = timelinePlayer.takeSlotPeak (i);
-            if (t.armed)
-            {
-                const int slot = fixedSlot (t.source);
-                const int live = slot == 0 ? trackDrums : slot == 1 ? trackChrome
-                               : slot == 2 ? trackInput1 : slot == 3 ? trackInput1 + 1 : -1;
-                if (live >= 0)
-                    peak = juce::jmax (peak, livePeaks[live]);
-            }
-            timeline->setTrackLevel (i, peak);
+            engine.takeTrackClip (i);
+            timeline->setTrackLevel (i, engine.takeTrackPeak (i));
         }
     }
     timeline->tick();
@@ -1316,11 +1304,8 @@ void MainComponent::layoutGravarPage (juce::Rectangle<int> page)
         // Faixas ao vivo + Master à esquerda; saída/ajuste e metrônomo em duas colunas à direita.
         constexpr int stripGap = 10, sideMin = 364;
         const int stripW = juce::jlimit (100, 150, (m.getWidth() - sideMin - 24 - 5 * stripGap) / 5);
-        for (int t = 0; t < numTracks; ++t)
-        {
-            strips[t]->setBounds (m.removeFromLeft (stripW));
-            m.removeFromLeft (stripGap);
-        }
+        drumStrip->setBounds (m.removeFromLeft (stripW));
+        m.removeFromLeft (stripGap);
         masterStrip->setBounds (m.removeFromLeft (stripW));
         m.removeFromLeft (24);
 
@@ -1385,8 +1370,7 @@ void MainComponent::applyModeVisibility()
                                           &compensationSlider, &compensationInfo, &metronomeHeader, &signatureLabel,
                                           &signatureCombo, &tapButton, &metronomeVolumeLabel, &metronomeVolumeSlider,
                                           masterStrip.get() };
-    for (auto& s : strips)
-        mixer.push_back (s.get());
+    mixer.push_back (drumStrip.get());
     for (auto* c : mixer)
         c->setVisible (mode == Mode::gravar && mixerVisible);
 }
@@ -1423,52 +1407,17 @@ void MainComponent::setMode (Mode m)
 
 void MainComponent::setupMixer()
 {
-    const ChannelStrip::Config configs[numTracks] = {
-        { "Bateria", theme::trackDrums, true, true, false },
-        { "Chrome", theme::trackChrome, true, true, false },
-        { "Entrada 1", theme::trackInput1, false, true, true, false },   // quem arma é a faixa da timeline
-        { "Entrada 2", theme::trackInput2, false, true, true, false },
-    };
-
-    for (int t = 0; t < numTracks; ++t)
+    // Só o volume do barramento da bateria ao vivo: volume, mudo, solo e "ouvir" das outras fontes moram
+    // nas faixas da timeline.
+    drumStrip = std::make_unique<ChannelStrip> (ChannelStrip::Config { "Bateria", theme::trackDrums, true, false, false });
+    addAndMakeVisible (*drumStrip);
+    drumStrip->onGain = [this] (double db) { engine.setDrumBusGain (dbToGain (db)); };
+    drumStrip->onGainCommitted = [this]
     {
-        strips[t] = std::make_unique<ChannelStrip> (configs[t]);
-        addAndMakeVisible (*strips[t]);
-        const juce::String key (trackKeys[t]);
-
-        strips[t]->onGain = [this, t] (double db) { engine.setTrackGain (t, dbToGain (db)); };
-        strips[t]->onGainCommitted = [this, t, key]
-        {
-            settings.set ("mixer", key + "Db", strips[t]->getGainDb());
-            settings.save();
-        };
-        strips[t]->onMute = [this, t, key] (bool on)
-        {
-            engine.setTrackMute (t, on);
-            settings.set ("mixer", key + "Mudo", on);
-            settings.save();
-        };
-        strips[t]->onSolo = [this, t, key] (bool on)
-        {
-            engine.setTrackSolo (t, on);
-            settings.set ("mixer", key + "Solo", on);
-            settings.save();
-        };
-
-        if (t >= trackInput1)
-        {
-            const int k = t - trackInput1;
-            strips[t]->onMonitor = [this, k, key] (bool on)
-            {
-                engine.setInputMonitor (k, on);
-                settings.set ("mixer", key + "Ouvir", on);
-                settings.save();
-            };
-        }
-    }
-
-    strips[trackDrums]->setCaption (pluginName);
-    strips[trackChrome]->setCaption ("Navegador");
+        settings.set ("mixer", "bateriaDb", drumStrip->getGainDb());
+        settings.save();
+    };
+    drumStrip->setCaption (pluginName);
 
     masterStrip = std::make_unique<ChannelStrip> (ChannelStrip::Config { "Master", theme::accent, true, false, false });
     masterStrip->setCaption (L"Saída");
@@ -1496,37 +1445,10 @@ void MainComponent::setupMixer()
 
 void MainComponent::loadMixerSettings()
 {
-    // Valores das versões anteriores (F1–F4) viram o padrão do mixer.
-    const double legacyDb[numTracks] = {
-        (double) settings.get ("saida", "volumeBateriaDb", 0.0),
-        (double) settings.get ("chrome", "volumeDb", 0.0),
-        0.0, 0.0
-    };
-    const bool legacyMute[numTracks] = { false, (bool) settings.get ("chrome", "mudo", false), false, false };
-
-    for (int t = 0; t < numTracks; ++t)
-    {
-        const juce::String key (trackKeys[t]);
-        const double db = (double) settings.get ("mixer", key + "Db", legacyDb[t]);
-        const bool mute = (bool) settings.get ("mixer", key + "Mudo", legacyMute[t]);
-        const bool solo = (bool) settings.get ("mixer", key + "Solo", false);
-
-        strips[t]->setGainDb (db);
-        strips[t]->setMute (mute);
-        strips[t]->setSolo (solo);
-        engine.setTrackGain (t, dbToGain (db));
-        engine.setTrackMute (t, mute);
-        engine.setTrackSolo (t, solo);
-
-        if (t >= trackInput1)
-        {
-            const int k = t - trackInput1;
-            const bool monitor = (bool) settings.get ("mixer", key + "Ouvir", false);
-            strips[t]->setMonitor (monitor);
-            engine.setInputMonitor (k, monitor);
-            engine.setInputChannel (k, k);
-        }
-    }
+    // Valor das versões anteriores (F1–F4) vira o padrão.
+    const double drumDb = (double) settings.get ("mixer", "bateriaDb", settings.get ("saida", "volumeBateriaDb", 0.0));
+    drumStrip->setGainDb (drumDb);
+    engine.setDrumBusGain (dbToGain (drumDb));
 
     const double masterDb = (double) settings.get ("mixer", "masterDb", 0.0);
     masterStrip->setGainDb (masterDb);
@@ -1549,9 +1471,7 @@ void MainComponent::updateInputCaptions()
                 activeNames.add (names[i]);
     }
 
-    for (int k = 0; k < numInputTracks; ++k)
-        strips[trackInput1 + k]->setCaption (k < activeNames.size() ? activeNames[k]
-                                                                    : juce::String (L"sem canal (ative em Áudio...)"));
+    syncEngineTracks();   // os índices entre canais ativos mudam com o dispositivo
     updateCompensationInfo();
     timeline->refreshTrackCaptions();
 }
@@ -1864,11 +1784,10 @@ void MainComponent::toggleRecord()
     meta.bpm = engine.getTempo();
     meta.beatsPerBar = engine.getBeatsPerBar();
     meta.countInBars = countInBars;
-    for (int k = 0; k < numInputTracks; ++k)
+    for (int k = 0; k < maxRecordInputs; ++k)
     {
-        auto& strip = *strips[trackInput1 + k];
         meta.recordInput[k] = armed[slotInput1 + k];
-        meta.inputName[k] = strip.getName();
+        meta.inputName[k] = "Entrada " + juce::String (k + 1);
     }
     if (auto* p = engine.getPlugin())
     {
@@ -2118,14 +2037,60 @@ void MainComponent::onProjectChanged()
     timelinePlayer.setPlan (makePlan (p, project.audioDir()));
     timeline->setAudioDir (project.audioDir());
 
+    syncEngineTracks();
+    updateProjectLabels();
+}
+
+void MainComponent::syncEngineTracks()
+{
+    const auto& p = projectEditor.project();
+
+    // Canal do dispositivo -> índice entre os canais de entrada ativos (o que o callback recebe); -1 = inativo.
+    juce::BigInteger active;
+    if (auto* device = deviceManager.getCurrentAudioDevice())
+        active = device->getActiveInputChannels();
+    const auto activeIndex = [&active] (int deviceChannel)
+    {
+        if (deviceChannel < 0 || ! active[deviceChannel])
+            return -1;
+        int index = 0;
+        for (int c = 0; c < deviceChannel; ++c)
+            index += active[c] ? 1 : 0;
+        return index;
+    };
+
     for (int i = 0; i < tl::maxTracks; ++i)
     {
-        const auto* t = i < (int) p.tracks.size() ? &p.tracks[(size_t) i] : nullptr;
-        timelinePlayer.setSlotGain (i, t != nullptr ? dbToGain (t->gainDb) : 1.0f);
-        timelinePlayer.setSlotMute (i, t != nullptr && t->mute);
-        timelinePlayer.setSlotSolo (i, t != nullptr && t->solo);
+        if (i >= (int) p.tracks.size())
+        {
+            engine.setTrackSource (i, {});
+            engine.setTrackGain (i, 0.0f);
+            engine.setTrackMute (i, false);
+            engine.setTrackSolo (i, false);
+            engine.setTrackMonitor (i, false);
+            continue;
+        }
+
+        const auto& t = p.tracks[(size_t) i];
+        LiveSource src;
+        src.kind = t.source.kind;
+        if (t.source.kind == tl::SourceKind::input)
+        {
+            src.left = activeIndex (t.source.inputLeft);
+            src.right = t.source.inputRight >= 0 ? activeIndex (t.source.inputRight) : -1;
+            if (t.source.inputRight >= 0 && src.right < 0)
+                src.left = -1;   // par estéreo com um lado inativo: indisponível
+        }
+        else if (t.source.kind == tl::SourceKind::app)
+        {
+            src.appSlot = 0;     // hoje um programa só (o fluxo do Chrome)
+        }
+        engine.setTrackSource (i, src);
+        engine.setTrackGain (i, dbToGain (t.gainDb));
+        engine.setTrackMute (i, t.mute);
+        engine.setTrackSolo (i, t.solo);
+        engine.setTrackMonitor (i, t.monitor);
     }
-    updateProjectLabels();
 }
 
 void MainComponent::prepareTimelinePlayer()

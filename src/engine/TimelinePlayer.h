@@ -46,22 +46,14 @@ public:
     void setRunning (bool) noexcept;
 
     // ---- thread de áudio ----
-    void render (juce::AudioBuffer<float>& mixBus, int numSamples) noexcept;
-    void setSlotGain (int slot, float linear) noexcept;
-    void setSlotMute (int slot, bool) noexcept;
-    void setSlotSolo (int slot, bool) noexcept;
-    float takeSlotPeak (int slot) noexcept;
+    // Escreve o slot i (cru: sem ganho, sem somar) nos canais 2i, 2i+1 de slotBus, amostras [0, numSamples).
+    // Sem dados (cue, sem plano, underrun) o trecho que faltou sai em silêncio.
+    void render (juce::AudioBuffer<float>& slotBus, int numSamples) noexcept;
     std::int64_t getUnderruns() const noexcept;
 
     void fillNowForTests();
 
 private:
-    struct SlotControl
-    {
-        std::atomic<float> gain { 1.0f }, peak { 0.0f };
-        std::atomic<bool> mute { false }, solo { false };
-    };
-
     struct Loop { tl::SamplePos start = 0, end = 0; bool on = false; };
 
     void run() override;
@@ -77,7 +69,6 @@ private:
     juce::AudioBuffer<float> rings;        // canais 2*slot e 2*slot+1
     double sampleRate = 48000.0;
 
-    std::array<SlotControl, tl::maxTracks> controls;
     std::atomic<std::int64_t> underruns { 0 };
     std::atomic<tl::SamplePos> deficit { 0 };   // amostras que faltaram num underrun (render descarta depois; cue zera)
     std::atomic<bool> running { false }, cueing { false }, rendering { false }, hasPlan { false };

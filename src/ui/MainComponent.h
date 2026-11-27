@@ -85,6 +85,7 @@ private:
     void setupMixer();
     void loadMixerSettings();
     void updateInputCaptions();
+    void syncEngineTracks();                // faixas da timeline -> canais de faixa do motor (slot i = faixa i)
     void updateCompensationInfo();
     int inputCompensationSamples() const;
     juce::File recordingsDirectory() const;
@@ -239,12 +240,11 @@ private:
     juce::TextButton projectButton { "Projeto" }, addTrackButton { "Faixa" }, importButton { L"Importar áudio" },
                      mixerButton { "Mixer" };
     bool mixerVisible = false;
-    float livePeaks[numTracks] {};          // picos das fontes ao vivo do último tick (mixer e timeline)
 
     juce::Label mixerHeader, outputPairLabel, compensationLabel, compensationInfo, mixerHint;
     juce::ComboBox outputCombo;
     juce::Slider compensationSlider;
-    std::unique_ptr<ChannelStrip> strips[numTracks];
+    std::unique_ptr<ChannelStrip> drumStrip;   // volume do barramento da bateria ao vivo
     std::unique_ptr<ChannelStrip> masterStrip;
     std::unique_ptr<juce::Drawable> logo;
 

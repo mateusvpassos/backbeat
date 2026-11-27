@@ -35,8 +35,8 @@ public:
         juce::String chromeProcess;
 
         // Entradas da Behringer (F5): armadas para gravar, nome e compensação de latência.
-        bool recordInput[numInputTracks] {};
-        juce::String inputName[numInputTracks];
+        bool recordInput[maxRecordInputs] {};
+        juce::String inputName[maxRecordInputs];
         int inputCompensationSamples = 0;   // entrada + saída (+ ajuste fino), em amostras
     };
 
@@ -90,7 +90,7 @@ private:
 
     // Gravação em andamento
     std::unique_ptr<DiskWriter> drumWriter, chromeWriter;
-    std::unique_ptr<DiskWriter> inputWriters[numInputTracks];
+    std::unique_ptr<DiskWriter> inputWriters[maxRecordInputs];
     void finishAllWriters();
     std::uint32_t chromeUnderrunsAtStart = 0;
     juce::File currentFolder;

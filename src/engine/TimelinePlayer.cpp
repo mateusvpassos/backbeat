@@ -105,11 +105,16 @@ void TimelinePlayer::setRunning (bool shouldRun) noexcept
     running.store (shouldRun);   // a thread de leitura percebe na próxima volta (acorda sozinha)
 }
 
-void TimelinePlayer::render (juce::AudioBuffer<float>& mixBus, int numSamples) noexcept
+void TimelinePlayer::render (juce::AudioBuffer<float>& slotBus, int numSamples) noexcept
 {
+    numSamples = juce::jmin (numSamples, slotBus.getNumSamples());
+    const int busChannels = juce::jmin (slotBus.getNumChannels(), 2 * tl::maxTracks);
+
     rendering.store (true);
     if (cueing.load() || ! hasPlan.load() || fifos[0] == nullptr || numSamples <= 0)
     {
+        for (int ch = 0; ch < busChannels; ++ch)
+            slotBus.clear (ch, 0, juce::jmax (0, numSamples));
         rendering.store (false);
         return;
     }
@@ -132,73 +137,25 @@ void TimelinePlayer::render (juce::AudioBuffer<float>& mixBus, int numSamples) n
     }
     deficit.store (owed, std::memory_order_relaxed);
 
-    bool anySolo = false;
-    for (auto& c : controls)
-        anySolo = anySolo || c.solo.load (std::memory_order_relaxed);
-
-    const int outChannels = juce::jmin (2, mixBus.getNumChannels());
-
     for (int i = 0; i < tl::maxTracks; ++i)
     {
-        auto& c = controls[(size_t) i];
-        const bool audible = ! c.mute.load (std::memory_order_relaxed)
-                          && (! anySolo || c.solo.load (std::memory_order_relaxed));
-        const float gain = audible ? c.gain.load (std::memory_order_relaxed) : 0.0f;
-
-        // Todos os slots consomem n amostras, mesmo mudos, para seguirem alinhados.
+        // Todos os slots consomem n amostras, para seguirem alinhados.
         const auto scope = fifos[(size_t) i]->read (n);
-        if (gain == 0.0f)
-            continue;
-
-        float peak = 0.0f;
         for (int ch = 0; ch < 2; ++ch)
         {
-            const int src = 2 * i + ch;
+            const int idx = 2 * i + ch;
+            if (idx >= busChannels)
+                continue;
             if (scope.blockSize1 > 0)
-                peak = juce::jmax (peak, rings.getMagnitude (src, scope.startIndex1, scope.blockSize1));
+                slotBus.copyFrom (idx, 0, rings, idx, scope.startIndex1, scope.blockSize1);
             if (scope.blockSize2 > 0)
-                peak = juce::jmax (peak, rings.getMagnitude (src, scope.startIndex2, scope.blockSize2));
+                slotBus.copyFrom (idx, scope.blockSize1, rings, idx, scope.startIndex2, scope.blockSize2);
+            if (n < numSamples)
+                slotBus.clear (idx, n, numSamples - n);
         }
-        for (int ch = 0; ch < outChannels; ++ch)
-        {
-            const int src = 2 * i + ch;
-            if (scope.blockSize1 > 0)
-                mixBus.addFrom (ch, 0, rings, src, scope.startIndex1, scope.blockSize1, gain);
-            if (scope.blockSize2 > 0)
-                mixBus.addFrom (ch, scope.blockSize1, rings, src, scope.startIndex2, scope.blockSize2, gain);
-        }
-
-        peak *= gain;
-        float old = c.peak.load (std::memory_order_relaxed);
-        while (peak > old && ! c.peak.compare_exchange_weak (old, peak, std::memory_order_relaxed)) {}
     }
 
     rendering.store (false);
-}
-
-void TimelinePlayer::setSlotGain (int slot, float linear) noexcept
-{
-    if (juce::isPositiveAndBelow (slot, tl::maxTracks))
-        controls[(size_t) slot].gain.store (linear, std::memory_order_relaxed);
-}
-
-void TimelinePlayer::setSlotMute (int slot, bool m) noexcept
-{
-    if (juce::isPositiveAndBelow (slot, tl::maxTracks))
-        controls[(size_t) slot].mute.store (m, std::memory_order_relaxed);
-}
-
-void TimelinePlayer::setSlotSolo (int slot, bool s) noexcept
-{
-    if (juce::isPositiveAndBelow (slot, tl::maxTracks))
-        controls[(size_t) slot].solo.store (s, std::memory_order_relaxed);
-}
-
-float TimelinePlayer::takeSlotPeak (int slot) noexcept
-{
-    return juce::isPositiveAndBelow (slot, tl::maxTracks)
-               ? controls[(size_t) slot].peak.exchange (0.0f, std::memory_order_relaxed)
-               : 0.0f;
 }
 
 std::int64_t TimelinePlayer::getUnderruns() const noexcept

@@ -26,23 +26,23 @@ enum class TransportState
     countIn     // contagem antes de gravar (metrônomo tocando, nada sendo gravado ainda)
 };
 
-// Faixas do mixer (F5). Tudo sai pelo mesmo par de saídas da Behringer.
-enum TrackId
+// Origem ao vivo de um canal de faixa (o que "ouvir" soma na saída).
+struct LiveSource
 {
-    trackDrums = 0,
-    trackChrome,
-    trackInput1,
-    trackInput2,
-    numTracks
+    tl::SourceKind kind = tl::SourceKind::none;
+    int left = -1, right = -1;   // índice entre os canais de entrada ATIVOS; -1 = indisponível (right -1 = mono)
+    int appSlot = -1;            // programa capturado (hoje só o 0 = Chrome)
 };
-constexpr int numInputTracks = 2;
+
+// Entradas gravadas hoje: entrada k = canal de entrada ativo k (a gravação por faixa substitui isto).
+constexpr int maxRecordInputs = 2;
 
 // O que gravar e onde (writers podem ser nulos). Pertencem a quem pediu até takeResourcesReleased().
 struct RecordTargets
 {
     DiskWriter* drum = nullptr;
     DiskWriter* chrome = nullptr;
-    DiskWriter* inputs[numInputTracks] {};
+    DiskWriter* inputs[maxRecordInputs] {};
     int pluginLatency = 0;      // descarta o começo da bateria/Chrome (latência do plugin)
     int inputCompensation = 0;  // adianta as entradas: latência de entrada + saída (+ ajuste fino)
     int countInBeats = 0;       // tempos de contagem antes de começar (0 = grava na hora)
@@ -79,18 +79,24 @@ public:
     void setOutputPair (int firstChannel) noexcept { outputPair.store (juce::jmax (0, firstChannel)); }
     int getOutputPair() const noexcept             { return outputPair.load(); }
 
-    // ---- Mixer (F5): só afeta o que você ouve; a gravação é sempre antes do fader ----
-    void setTrackGain (int track, float gain) noexcept { tracks[track].gain.store (gain); }
-    void setTrackMute (int track, bool m) noexcept     { tracks[track].mute.store (m); }
-    void setTrackSolo (int track, bool s) noexcept     { tracks[track].solo.store (s); }
-    void setInputMonitor (int input, bool on) noexcept { tracks[trackInput1 + input].monitor.store (on); }
-    void setInputChannel (int input, int ch) noexcept  { tracks[trackInput1 + input].channel.store (juce::jmax (0, ch)); }
-    void setMasterGain (float g) noexcept              { masterGain.store (g); }
+    // ---- Canais de faixa (slot i = faixa i da timeline): só afetam o que você ouve ----
+    // Cada canal soma a reprodução do slot e, com "ouvir", a origem ao vivo (entrada/programa), com o
+    // ganho da faixa (0 se muda, ou se há solo em outro canal). Atômicos por campo; lidos no começo do bloco.
+    void setTrackSource (int slot, const LiveSource&) noexcept;
+    void setTrackGain (int slot, float linear) noexcept;
+    void setTrackMute (int slot, bool) noexcept;
+    void setTrackSolo (int slot, bool) noexcept;
+    void setTrackMonitor (int slot, bool) noexcept;
+    // Pico desde a última leitura: origem ao vivo antes do fader com "ouvir"; senão reprodução depois do fader.
+    float takeTrackPeak (int slot) noexcept;
+    bool takeTrackClip (int slot) noexcept;
 
-    // Medidores (pico desde a última leitura). Bateria/Chrome: depois do fader. Entradas: ANTES do fader
-    // (é o nível que vai para a gravação). Clip: pico >= 0 dBFS desde a última leitura.
-    float takeTrackPeak (int track) noexcept { return tracks[track].peak.exchange (0.0f); }
-    bool takeTrackClip (int track) noexcept  { return tracks[track].clip.exchange (false); }
+    // Bateria ao vivo: barramento próprio, sempre soando (solo/mudo das faixas não afetam).
+    void setDrumBusGain (float g) noexcept       { drumBusGain.store (g); }
+    float takeDrumBusPeak() noexcept             { return drumBusPeak.exchange (0.0f); }
+    void setMasterGain (float g) noexcept        { masterGain.store (g); }
+
+    // Clip: pico >= 0 dBFS desde a última leitura.
     float takeMasterPeakLeft() noexcept      { return masterPeakL.exchange (0.0f); }
     float takeMasterPeakRight() noexcept     { return masterPeakR.exchange (0.0f); }
     bool takeMasterClip() noexcept           { return masterClip.exchange (false); }
@@ -200,8 +206,9 @@ private:
     void allocateBuffers (int bs);
     void collectMidi (int numSamples, double blockStartSec);
     void renderChunk (int startSample, int numSamples);
-    void computeTrackGains() noexcept;
-    void processInputs (const float* const* inputs, int numInputs, int numSamples) noexcept;
+    void snapshotTracks() noexcept;
+    void recordInputs (const float* const* inputs, int numInputs, int numSamples) noexcept;
+    void mixTracks (const float* const* inputs, int numInputs, int numSamples) noexcept;
     void processMaster (float* const* outputs, int numOutputs, int numSamples) noexcept;
     void renderMetronome (int numSamples) noexcept;
     void beginRecording() noexcept;
@@ -235,22 +242,32 @@ private:
     std::atomic<int> outputPair { 0 };
     std::atomic<std::uint32_t> droppedMidi { 0 }, skippedBlocks { 0 };
 
-    // ---- mixer ----
-    struct TrackControl
+    // ---- canais de faixa ----
+    struct TrackChannel
     {
+        std::atomic<int> kind { (int) tl::SourceKind::none }, left { -1 }, right { -1 }, appSlot { -1 };
         std::atomic<float> gain { 1.0f };
         std::atomic<bool> mute { false }, solo { false }, monitor { false };
-        std::atomic<int> channel { 0 };       // entradas: índice entre os canais de entrada ativos
         std::atomic<float> peak { 0.0f };
         std::atomic<bool> clip { false };
     };
-    TrackControl tracks[numTracks];
+    struct TrackBlock   // fotografia do canal no começo do bloco (só a thread de áudio)
+    {
+        float gain = 0.0f;
+        bool live = false;              // "ouvir" ligado numa origem que dá para ouvir (entrada/programa)
+        tl::SourceKind kind = tl::SourceKind::none;
+        int left = -1, right = -1, appSlot = -1;
+    };
+    TrackChannel trackChannels[tl::maxTracks];
+    TrackBlock trackBlocks[tl::maxTracks];
+    std::atomic<float> drumBusGain { 1.0f }, drumBusPeak { 0.0f };
     std::atomic<float> masterGain { 1.0f };
     std::atomic<float> masterPeakL { 0.0f }, masterPeakR { 0.0f };
     std::atomic<bool> masterClip { false };
     std::atomic<int> numDeviceInputs { 0 };
-    float blockGains[numTracks] {};          // só a thread de áudio (calculado no começo do bloco)
-    juce::AudioBuffer<float> mixBus;         // soma de todas as faixas antes do master
+    juce::AudioBuffer<float> mixBus;         // soma de tudo antes do master
+    juce::AudioBuffer<float> slotBus;        // reprodução crua: slot i nos canais 2i, 2i+1
+    bool timelineRendered = false;           // slotBus válido neste bloco (só a thread de áudio)
 
     // ---- transporte ----
     enum Request { reqNone = 0, reqRecord, reqPlay, reqStop };
@@ -280,16 +297,17 @@ private:
     std::uint64_t transportStart = 0;     // sampleCounter no início da gravação/reprodução
     DiskWriter* activeWriter = nullptr;
     DiskWriter* activeChromeWriter = nullptr;
-    DiskWriter* activeInputWriters[numInputTracks] {};
+    DiskWriter* activeInputWriters[maxRecordInputs] {};
     int audioSkipRemaining = 0;
     int chromeSkipRemaining = 0;   // mesma compensação da bateria: as duas faixas alinhadas "como ouvido"
-    int inputSkipRemaining[numInputTracks] {};
+    int inputSkipRemaining[maxRecordInputs] {};
 
     // ---- Chrome ----
     std::atomic<LoopbackStream*> chromeStream { nullptr };
     std::atomic<bool> chromeInUse { false };
     DriftResampler chromeResampler;
-    juce::AudioBuffer<float> chromeBuffer;
+    juce::AudioBuffer<float> chromeBuffer;   // o bloco inteiro (os canais de faixa leem depois)
+    int chromeChunk = 0;                     // maior pedaço que o resampler processa de uma vez
 
     // ---- Timeline ----
     std::atomic<TimelinePlayer*> timelinePlayer { nullptr };
