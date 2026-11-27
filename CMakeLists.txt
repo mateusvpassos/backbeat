@@ -94,7 +94,8 @@ target_sources(Backbeat PRIVATE
     src/ui/TransportBar.cpp
     src/timeline/Project.cpp
     src/timeline/ProjectJson.cpp
-    src/timeline/ProjectEditor.cpp)
+    src/timeline/ProjectEditor.cpp
+    src/timeline/WaveformPeaks.cpp)
 
 target_include_directories(Backbeat PRIVATE src)
 
@@ -132,9 +133,11 @@ target_sources(BackbeatTests PRIVATE
     tests/DriftTests.cpp
     tests/MetronomeTests.cpp
     tests/TimelineModelTests.cpp
+    tests/WaveformPeaksTests.cpp
     src/timeline/Project.cpp
     src/timeline/ProjectJson.cpp
     src/timeline/ProjectEditor.cpp
+    src/timeline/WaveformPeaks.cpp
     src/engine/AudioEngine.cpp
     src/engine/DriftResampler.cpp
     src/engine/PluginFiles.cpp
