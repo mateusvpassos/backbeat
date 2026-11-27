@@ -62,6 +62,7 @@ target_sources(Backbeat PRIVATE
     src/Main.cpp
     src/engine/AudioEngine.cpp
     src/engine/DriftResampler.cpp
+    src/engine/TimelinePlayer.cpp
     src/engine/PluginHost.cpp
     src/engine/PluginFiles.cpp
     src/capture/ProcessLoopbackCapture.cpp
@@ -134,12 +135,14 @@ target_sources(BackbeatTests PRIVATE
     tests/MetronomeTests.cpp
     tests/TimelineModelTests.cpp
     tests/WaveformPeaksTests.cpp
+    tests/TimelinePlayerTests.cpp
     src/timeline/Project.cpp
     src/timeline/ProjectJson.cpp
     src/timeline/ProjectEditor.cpp
     src/timeline/WaveformPeaks.cpp
     src/engine/AudioEngine.cpp
     src/engine/DriftResampler.cpp
+    src/engine/TimelinePlayer.cpp
     src/engine/PluginFiles.cpp
     src/input/GlobalHotkeys.cpp
     src/ui/ShellModel.cpp
