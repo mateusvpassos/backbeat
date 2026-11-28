@@ -420,7 +420,7 @@ void MainComponent::openAudioDevice()
     if (xmlText.isNotEmpty())
         saved = juce::parseXML (xmlText);
 
-    // 2 entradas já reservadas para a F5 (mic/guitarra da Behringer); 2 saídas.
+    // 2 entradas (mic/guitarra) e 2 saídas.
     const auto error = deviceManager.initialise (2, 2, saved.get(), saved == nullptr);
 
     // Só procura um ASIO na primeira vez ou se o dispositivo salvo não abriu. Um dispositivo
@@ -656,7 +656,7 @@ void MainComponent::updateDeviceStatus()
     {
         deviceLabel.setText (L"Nenhum dispositivo de áudio aberto", juce::dontSendNotification);
         deviceLabel.setColour (juce::Label::textColourId, errorColour);
-        latencyLabel.setText (L"Nenhum dispositivo de áudio aberto.", juce::dontSendNotification);
+        latencyLabel.setText ({}, juce::dontSendNotification);
         perfLabel.setText (L"Escolha a interface na engrenagem (Configurações de áudio), no canto inferior esquerdo.",
                            juce::dontSendNotification);
         return;
@@ -2650,7 +2650,7 @@ void MainComponent::exportTimeline()
         {
             juce::String text = L"Mixagem exportada: " + r.file.getFileName() + " ("
                               + juce::String (r.tracksUsed) + (r.tracksUsed == 1 ? " faixa, " : " faixas, ")
-                              + juce::String (r.seconds, 1).replaceCharacter ('.', ',') + " s)";
+                              + juce::String (r.seconds, 1) + " s)";
             if (r.appliedGain < 1.0f)
                 text << L" · abaixada " << juce::String (juce::Decibels::gainToDecibels (r.appliedGain), 1)
                      << L" dB para não clipar";
