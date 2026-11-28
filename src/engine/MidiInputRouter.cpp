@@ -27,6 +27,22 @@ void MidiInputRouter::setWanted (const juce::StringArray& identifiers, bool retr
     if (next == slots && ! retryFailed)
         return;   // nada mudou: não reabre dispositivo que falhou a cada edição do projeto
 
+    if (retryFailed)
+    {
+        // Desconectado com a porta aberta: o MidiInput continua "aberto" mas mudo. Fecha para reabrir quando voltar.
+        const auto devices = availableDevices();
+        for (auto& port : ports)
+        {
+            if (! port->isOpen())
+                continue;
+            bool present = false;
+            for (const auto& d : devices)
+                present = present || d.identifier == port->identifier;
+            if (! present)
+                port->close();
+        }
+    }
+
     for (size_t k = 0; k < next.size(); ++k)
     {
         auto& port = *ports[k];

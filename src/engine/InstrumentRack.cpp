@@ -229,12 +229,6 @@ juce::String InstrumentRack::windowTitle (int slot) const
     return name.isNotEmpty() ? p->getName() + L" · " + name : p->getName();
 }
 
-void InstrumentRack::closeWindow (int slot)
-{
-    if (juce::isPositiveAndBelow (slot, tl::maxTracks))
-        windows.erase (slots[(size_t) slot].trackId);
-}
-
 void InstrumentRack::closeAllWindows()
 {
     windows.clear();

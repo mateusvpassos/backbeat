@@ -154,7 +154,11 @@ public:
         if (! uiMidiQueue.push (e))
             droppedMidi.fetch_add (1, std::memory_order_relaxed);
     }
-    void playNote (int note, int velocity, bool on) noexcept;
+    void playNote (int note, int velocity, bool on) noexcept;   // teclado do PC e pads: dispositivo 0
+    // Botão "testar" da janela de mapeamento: só o slot em audição recebe (qualquer entrada MIDI, sem mapeamento).
+    void auditionNote (int note, int velocity, bool on) noexcept;
+    // Slot que recebe as notas de auditionNote (a faixa editada na página Bateria; -1 = nenhum).
+    void setAuditionSlot (int slot) noexcept { auditionSlot.store (juce::isPositiveAndBelow (slot, tl::maxTracks) ? slot : -1); }
 
     // ---- Transporte (pedidos da thread de mensagens; a thread de áudio aplica no começo do próximo bloco) ----
     //
@@ -268,6 +272,7 @@ private:
         std::uint8_t data[3] {};
         std::uint8_t size = 0;
         std::uint8_t device = 0;
+        bool audition = false;
         int offset = 0;
     };
     static constexpr int maxBlockMidi = 1024 + 256;
@@ -278,6 +283,7 @@ private:
     SpscQueue<MidiEvent, 256> uiMidiQueue;
     juce::MidiBuffer midiBuffer, chunkMidi;   // MIDI do slot sendo processado (bloco inteiro / pedaço)
     std::atomic<bool> panicRequested { false };
+    std::atomic<int> auditionSlot { -1 };
 
     std::atomic<double> sampleRate { 0.0 };
     std::atomic<int> blockSize { 0 };

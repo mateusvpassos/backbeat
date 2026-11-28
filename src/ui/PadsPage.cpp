@@ -42,8 +42,8 @@ public:
             const int out = page.ctx.profiles.current().notes.getReference (row).output;
             if (out >= 0)
             {
-                page.ctx.engine.playNote (out, 100, true);
-                page.ctx.engine.playNote (out, 0, false);
+                page.ctx.engine.auditionNote (out, 100, true);   // só a faixa editada ouve
+                page.ctx.engine.auditionNote (out, 0, false);
             }
         };
 
@@ -368,7 +368,7 @@ void PadsPage::handleMidi (const MidiEvent& e)
         auto& profiles = ctx.profiles;
         int index = profiles.current().indexOfInput (input);
 
-        if (index < 0 && learnToggle.getToggleState())
+        if (index < 0 && learnToggle.getToggleState() && isEnabled())   // gravando: não aprende
         {
             profiles.edit().setRule (input, guessOutputFor (input));
             commit();

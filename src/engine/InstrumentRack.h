@@ -63,7 +63,6 @@ public:
     juce::String pluginName (int slot) const;   // nome do plugin carregado, ou do arquivo; "" sem plugin
 
     void openWindow (int slot);              // abre (ou traz para a frente) a janela do plugin do slot
-    void closeWindow (int slot);
     void closeAllWindows();
     std::function<void (int slot)> onWindowClosed;   // usuário fechou a janela (salvar o estado)
 

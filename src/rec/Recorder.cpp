@@ -326,9 +326,6 @@ void Recorder::finishRecording()
     root->setProperty ("bpm", currentMeta.bpm);
     root->setProperty ("compasso", juce::String (currentMeta.beatsPerBar) + "/4");
     root->setProperty ("contagemCompassos", currentMeta.countInBars);
-    root->setProperty ("perfil", currentMeta.profile);
-    root->setProperty ("kit", currentMeta.kit);
-    root->setProperty ("plugin", currentMeta.plugin);
     root->setProperty ("tempoDasNotas", currentMeta.midiTiming);
     root->setProperty ("notas", take->noteCount);
 
@@ -361,7 +358,9 @@ void Recorder::finishRecording()
                 t->setProperty ("latenciaPluginCompensadaAmostras", latency);
                 break;
             case tl::SourceKind::instrument:
-                t->setProperty ("plugin", currentMeta.plugin);
+                t->setProperty ("plugin", spec.plugin);
+                t->setProperty ("perfil", spec.profile);
+                t->setProperty ("kit", spec.kit);
                 t->setProperty ("arquivoMidi", spec.fileStem + ".mid");
                 t->setProperty ("latenciaPluginCompensadaAmostras", latency);
                 break;

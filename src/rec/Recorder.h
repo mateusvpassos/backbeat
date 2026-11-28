@@ -27,6 +27,7 @@ struct TrackRecordSpec
     juce::String trackId, fileStem;   // stem já sanitizado e único (o Recorder recusa repetidos)
     int slot = 0;                     // canal de faixa do motor (= índice da faixa na timeline)
     tl::Source source;
+    juce::String plugin, profile, kit;   // faixa de instrumento: nome do plugin, perfil e kit dela (sessao.json)
 };
 
 class Recorder
@@ -34,7 +35,7 @@ class Recorder
 public:
     struct Metadata
     {
-        juce::String profile, kit, plugin, midiTiming;
+        juce::String midiTiming;
         double bpm = 120.0;            // andamento do metrônomo (vai para o .mid e o sessao.json)
         int beatsPerBar = 4;
         int countInBars = 0;           // compassos de contagem antes de começar

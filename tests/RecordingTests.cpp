@@ -869,6 +869,35 @@ public:
             expect (edrum.receivedNotes.empty());
         }
 
+        beginTest (L"auditionNote vai só ao slot em audição, mesmo com entrada de dispositivo e mapeamento");
+        {
+            Harness h (0);
+            auto& pc = h.addInstrument (1, 0, 0);
+            auto& edrum = h.addInstrument (2, 0, 1);
+            h.engine.setTrackMapping (2, remap (45, 50));
+            h.engine.setTrackMonitor (1, true);
+            h.engine.setTrackMonitor (2, true);
+            h.engine.auditionNote (45, 100, true);   // nenhum slot em audição: ninguém recebe
+            h.runBlock();
+            expect (pc.receivedNotes.empty() && edrum.receivedNotes.empty());
+
+            h.engine.setAuditionSlot (2);
+            h.engine.auditionNote (45, 100, true);
+            h.runBlock();
+            expect (edrum.receivedNotes == std::vector<int> { 45 }, L"sem mapeamento: a nota já é a do instrumento");
+            expect (pc.receivedNotes.empty(), L"faixa do teclado do PC não ouve o testar");
+
+            h.engine.playNote (46, 100, true);   // teclado do PC continua indo só ao dispositivo 0
+            h.runBlock();
+            expect (pc.receivedNotes == std::vector<int> { 46 });
+            expect (edrum.receivedNotes == std::vector<int> { 45 });
+
+            h.engine.setAuditionSlot (1);   // faixa do PC em audição: recebe uma vez só
+            h.engine.auditionNote (47, 100, true);
+            h.runBlock();
+            expect (pc.receivedNotes == std::vector<int> { 46, 47 });
+        }
+
         beginTest (L"trocar o instrumento do slot 3 com o slot 1 tocando: slot 1 intacto, slot 3 em silêncio");
         {
             Harness h (0);
@@ -969,8 +998,8 @@ public:
 
             Recorder rec (h.engine);
             Recorder::Metadata meta;
-            meta.tracks.push_back ({ "a", "a", 0, tl::instrumentSource() });
-            meta.tracks.push_back ({ "b", "b", 2, tl::instrumentSource() });
+            meta.tracks.push_back ({ "a", "a", 0, tl::instrumentSource(), "PluginA", "PerfilA", "KitA" });
+            meta.tracks.push_back ({ "b", "b", 2, tl::instrumentSource(), "PluginB", "", "GM" });
             juce::String error;
             expect (rec.startRecording (dir, meta, 0, error), error);
             for (int block = 0; block < 12; ++block)
@@ -1017,6 +1046,20 @@ public:
                                 + " x impulso do WAV em " + juce::String (wavHits[i]));
             }
             expect (! dir.getChildFile ("bateria.mid").existsAsFile(), L"sem bateria.mid");
+
+            // sessao.json: plugin, perfil e kit de cada faixa de instrumento gravada.
+            const auto session = juce::JSON::parse (dir.getChildFile ("sessao.json"));
+            const auto* faixas = session["faixas"].getArray();
+            expect (faixas != nullptr && faixas->size() == 2);
+            if (faixas != nullptr && faixas->size() == 2)
+            {
+                expectEquals ((*faixas)[0]["plugin"].toString(), juce::String ("PluginA"));
+                expectEquals ((*faixas)[0]["perfil"].toString(), juce::String ("PerfilA"));
+                expectEquals ((*faixas)[0]["kit"].toString(), juce::String ("KitA"));
+                expectEquals ((*faixas)[1]["plugin"].toString(), juce::String ("PluginB"));
+                expectEquals ((*faixas)[1]["kit"].toString(), juce::String ("GM"));
+            }
+            expect (! session.hasProperty ("plugin"), L"sem plugin no topo (era o da faixa editada)");
             dir.deleteRecursively();
         }
 
@@ -1154,6 +1197,21 @@ public:
             slots = assignMidiSlots (slots, {});
             for (const auto& s : slots)
                 expect (s.isEmpty());
+        }
+
+        beginTest (L"resolveMidiInput: id existente fica; id sumido acha o único dispositivo de mesmo nome");
+        {
+            juce::Array<juce::MidiDeviceInfo> devices;
+            devices.add (juce::MidiDeviceInfo ("EDRUM", "id-novo"));
+            devices.add (juce::MidiDeviceInfo ("Teclado", "id-t1"));
+            devices.add (juce::MidiDeviceInfo ("Teclado", "id-t2"));
+            expectEquals (resolveMidiInput ("id-t1", "EDRUM", devices), juce::String ("id-t1"), L"id existe: não troca");
+            expectEquals (resolveMidiInput ("id-velho", "EDRUM", devices), juce::String ("id-novo"), L"pelo nome");
+            expectEquals (resolveMidiInput ("id-velho", "Teclado", devices), juce::String ("id-velho"), L"dois com o nome: não adivinha");
+            expectEquals (resolveMidiInput ("id-velho", "Outro", devices), juce::String ("id-velho"), L"desconectado");
+            expectEquals (resolveMidiInput ("id-velho", {}, devices), juce::String ("id-velho"), L"sem nome salvo");
+            expectEquals (resolveMidiInput ("pc", "EDRUM", devices), juce::String ("pc"));
+            expectEquals (resolveMidiInput ({}, "EDRUM", devices), juce::String());
         }
 
         beginTest (L"no máximo 8; quem continua não é expulso");

@@ -22,6 +22,9 @@ struct MidiEvent
 
     // Índice do dispositivo de origem: 0 = teclado do PC e pads; 1..maxMidiInputs = dispositivos abertos.
     std::uint8_t device = 0;
+
+    // Nota de teste da janela de mapeamento ("testar"): vai só ao slot em audição, sem mapeamento.
+    bool audition = false;
 };
 
 // Mensagem MIDI numa posição em amostras (gravação e reprodução de takes).

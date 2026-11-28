@@ -376,6 +376,47 @@ public:
             expectEquals (ed.project().tracks[0].instrument.profile, juce::String ("perfil3"));
         }
 
+        beginTest ("renomear perfil troca em todas as faixas que o usavam, sem desfazer; id MIDI sem desfazer");
+        {
+            Project p;
+            const auto a = addTrack (p, instrumentSource ("pc"), "A");
+            const auto b = addTrack (p, instrumentSource ("x"), "B");
+            const auto c = addTrack (p, instrumentSource ("y"), "C");
+            findTrack (p, a)->instrument.profile = "velho";
+            findTrack (p, b)->instrument.profile = "velho";
+            findTrack (p, c)->instrument.profile = "outro";
+            ProjectEditor ed;
+            ed.reset (p);
+            expect (ed.renameInstrumentProfile ("velho", "novo"));
+            expect (! ed.renameInstrumentProfile ("velho", "novo"), "nenhuma usa mais");
+            expect (! ed.renameInstrumentProfile ({}, "novo"), "vazio fica vazio");
+            expectEquals (findTrack (ed.project(), a)->instrument.profile, juce::String ("novo"));
+            expectEquals (findTrack (ed.project(), b)->instrument.profile, juce::String ("novo"));
+            expectEquals (findTrack (ed.project(), c)->instrument.profile, juce::String ("outro"));
+            expect (ed.setMidiInputId (b, "x2"));
+            expect (! ed.setMidiInputId (b, "x2"));
+            expectEquals (findTrack (ed.project(), b)->source.midiInput, juce::String ("x2"));
+            expect (! ed.canUndo());
+        }
+
+        beginTest ("ProfileManager: rename avisa o nome antigo e o novo antes do onChanged");
+        {
+            const auto dir = juce::File::createTempFile ("bb-perfis-rename");
+            dir.createDirectory();
+            ProfileManager profiles (dir);
+            profiles.loadOrCreate ({});
+            const auto before = profiles.current().name;
+            juce::String seenOld, seenNew;
+            bool renamedFirst = false;
+            profiles.onRenamed = [&] (const juce::String& o, const juce::String& n) { seenOld = o; seenNew = n; };
+            profiles.onChanged = [&] { renamedFirst = seenNew.isNotEmpty(); };
+            expect (profiles.rename ("Renomeado"));
+            expectEquals (seenOld, before);
+            expectEquals (seenNew, juce::String ("Renomeado"));
+            expect (renamedFirst);
+            dir.deleteRecursively();
+        }
+
         beginTest ("ProjectSession: beforeSave antes de salvar e ao trocar de projeto");
         {
             const auto dir = juce::File::createTempFile ("bb-rack-sessao");

@@ -127,7 +127,7 @@ void AudioEngine::panic()
     panicRequested.store (true);
 }
 
-void AudioEngine::playNote (int note, int velocity, bool on) noexcept
+static MidiEvent drumNote (int note, int velocity, bool on) noexcept
 {
     MidiEvent e;
     e.size = 3;
@@ -135,6 +135,18 @@ void AudioEngine::playNote (int note, int velocity, bool on) noexcept
     e.data[1] = (std::uint8_t) juce::jlimit (0, 127, note);
     e.data[2] = (std::uint8_t) (on ? juce::jlimit (1, 127, velocity) : 0);
     e.timeSec = juce::Time::getMillisecondCounterHiRes() * 0.001;
+    return e;
+}
+
+void AudioEngine::playNote (int note, int velocity, bool on) noexcept
+{
+    pushUiMidi (drumNote (note, velocity, on));
+}
+
+void AudioEngine::auditionNote (int note, int velocity, bool on) noexcept
+{
+    auto e = drumNote (note, velocity, on);
+    e.audition = true;
     pushUiMidi (e);
 }
 
@@ -271,6 +283,7 @@ void AudioEngine::collectMidi (int numSamples, double blockStartSec)
             auto& m = blockMidi[numBlockMidi++];
             m.size = e.size;
             m.device = e.device;
+            m.audition = e.audition;
             m.offset = offset;
             for (int i = 0; i < 3; ++i)
                 m.data[i] = e.data[i];
@@ -417,12 +430,18 @@ void AudioEngine::renderInstruments (int numSamples) noexcept
         slot.wasActive = true;
 
         const int device = slot.midiInput.load (std::memory_order_relaxed);
+        const bool audition = auditionSlot.load (std::memory_order_relaxed) == i;
+        // Notas de "testar" só vão ao slot em audição; o resto, ao slot que escuta o dispositivo.
+        const auto receives = [device, audition] (const BlockMidi& m)
+        {
+            return m.audition ? audition : (int) m.device == device;
+        };
         const juce::SpinLock::ScopedTryLockType lock (slot.lock);
         if (! lock.isLocked())
         {
             skippedBlocks.fetch_add (1, std::memory_order_relaxed);   // trocando o instrumento: silêncio
             for (int k = 0; k < numBlockMidi; ++k)
-                if (blockMidi[k].device == device)
+                if (receives (blockMidi[k]))
                 {
                     slot.panicPending = true;   // perdeu MIDI (talvez um note-off) do seu dispositivo
                     break;
@@ -444,19 +463,20 @@ void AudioEngine::renderInstruments (int numSamples) noexcept
             }
             slot.panicPending = false;
         }
-        if (device >= 0 && numBlockMidi > 0)
+        if ((device >= 0 || audition) && numBlockMidi > 0)
         {
             const auto mapping = slot.mapping.load();
             for (int k = 0; k < numBlockMidi; ++k)
             {
                 const auto& m = blockMidi[k];
-                if (m.device != device)
+                if (! receives (m))
                     continue;
                 MidiEvent e;
                 e.size = m.size;
                 for (int j = 0; j < 3; ++j)
                     e.data[j] = m.data[j];
-                if (device == 0 || mapping.apply (e))   // dispositivo 0 já vem com a nota do instrumento
+                // Dispositivo 0 ("testar" incluído) já vem com a nota do instrumento.
+                if (m.device == 0 || mapping.apply (e))
                     midiBuffer.addEvent (e.data, (int) e.size, m.offset);
             }
         }

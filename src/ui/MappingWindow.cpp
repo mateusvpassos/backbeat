@@ -49,6 +49,12 @@ void MappingWindow::handleMidi (const MidiEvent& e)
     content->pads.handleMidi (e);
 }
 
+void MappingWindow::setEditLocked (bool locked)
+{
+    content->pads.setEnabled (! locked);   // desabilitada também não aprende pads novos (PadsPage::handleMidi)
+    content->keys.setEnabled (! locked);
+}
+
 void MappingWindow::setHotkeyFailures (const juce::StringArray& failed)
 {
     content->keys.setHotkeyFailures (failed);

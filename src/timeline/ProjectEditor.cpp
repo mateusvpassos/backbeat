@@ -86,6 +86,31 @@ bool ProjectEditor::setInstrumentProfile (const juce::String& trackId, const juc
     return true;
 }
 
+bool ProjectEditor::renameInstrumentProfile (const juce::String& oldName, const juce::String& newName)
+{
+    if (oldName.isEmpty() || oldName == newName)
+        return false;
+    bool changed = false;
+    for (auto& t : current.tracks)
+        if (t.source.kind == SourceKind::instrument && t.instrument.profile == oldName)
+        {
+            t.instrument.profile = newName;
+            changed = true;
+        }
+    if (changed)
+        sendChangeMessage();
+    return changed;
+}
+
+bool ProjectEditor::setMidiInputId (const juce::String& trackId, const juce::String& identifier)
+{
+    auto* t = findTrack (current, trackId);
+    if (t == nullptr || t->source.kind != SourceKind::instrument || t->source.midiInput == identifier)
+        return false;
+    t->source.midiInput = identifier;
+    return true;
+}
+
 bool ProjectEditor::undo()
 {
     if (! history.undo())

@@ -53,6 +53,29 @@ inline std::array<juce::String, maxMidiInputs> assignMidiSlots (const std::array
     return slots;
 }
 
+// Identificador com que abrir a entrada MIDI de uma faixa (pura): o próprio `identifier` se o dispositivo existe;
+// senão, se exatamente um dispositivo tem o nome salvo (`name`), o identificador dele (o Windows muda o id quando
+// o dispositivo troca de porta USB). "" e "pc" passam direto.
+inline juce::String resolveMidiInput (const juce::String& identifier, const juce::String& name,
+                                      const juce::Array<juce::MidiDeviceInfo>& devices)
+{
+    if (identifier.isEmpty() || identifier == "pc")
+        return identifier;
+    juce::String byName;
+    int sameName = 0;
+    for (const auto& d : devices)
+    {
+        if (d.identifier == identifier)
+            return identifier;
+        if (name.isNotEmpty() && d.name == name)
+        {
+            byName = d.identifier;
+            ++sameName;
+        }
+    }
+    return sameName == 1 ? byName : identifier;
+}
+
 // Abre as entradas MIDI usadas pelas faixas de instrumento (até maxMidiInputs) e repassa as mensagens:
 //   - para a fila do AudioEngine, cruas e marcadas com o índice do dispositivo (o motor roteia por faixa);
 //   - para uma fila de monitoramento que a UI lê (mostrar a última nota).
@@ -71,7 +94,8 @@ public:
 
     // Abre os dispositivos de `identifiers` (até 8) e fecha os outros; quem continua mantém o índice.
     // "" e "pc" são ignorados. Dispositivo que não abre fica sem índice (indexFor = -1) e só é tentado de novo
-    // quando o conjunto muda ou com retryFailed (botão Atualizar).
+    // quando o conjunto muda ou com retryFailed (botão Atualizar), que também fecha as portas de dispositivos que
+    // sumiram (desconectados com a porta aberta) para reabrir quando voltarem.
     void setWanted (const juce::StringArray& identifiers, bool retryFailed = false);
 
     // Índice (1..maxMidiInputs) com que o dispositivo chega ao motor; "pc" = 0; -1 = não aberto / vazio.

@@ -122,6 +122,7 @@ bool ProfileManager::rename (const juce::String& newName)
         return false;
 
     const auto oldFile = fileFor (profile.name);
+    const auto oldName = profile.name;
     profile.name = trimmed;
     if (! save (profile))
         return false;
@@ -129,6 +130,8 @@ bool ProfileManager::rename (const juce::String& newName)
     if (oldFile != fileFor (trimmed))
         oldFile.deleteFile();
 
+    if (onRenamed)
+        onRenamed (oldName, trimmed);
     notify();
     return true;
 }

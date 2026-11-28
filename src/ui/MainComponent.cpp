@@ -250,6 +250,11 @@ MainComponent::MainComponent (bool previewOnly)
         const auto* track = editedTrack();
         if (profileCombo.getSelectedId() == missingProfileId)
             return;
+        if (tempoLocked())   // o perfil muda o MIDI gravado: travado enquanto grava
+        {
+            refreshProfileCombo();
+            return;
+        }
         const bool none = profileCombo.getSelectedId() == noProfileId;
         const auto name = none ? juce::String() : profileCombo.getText();
         if (track != nullptr)
@@ -357,6 +362,14 @@ MainComponent::MainComponent (bool previewOnly)
     };
 
     profiles.onChanged = [this] { onProfileChanged(); };
+    // Renomear um perfil renomeia em todas as faixas que o usavam (fora do desfazer, como o perfil).
+    profiles.onRenamed = [this] (const juce::String& oldName, const juce::String& newName)
+    {
+        projectEditor.renameInstrumentProfile (oldName, newName);
+        if (lastProfileName == oldName)
+            lastProfileName = newName;
+    };
+    // midi.perfil só é lido: perfil inicial e migração de projetos v1/v2 (o perfil mora em cada faixa).
     profiles.loadOrCreate (settings.get ("midi", "perfil").toString());
     step ("perfil carregado");
 
@@ -421,6 +434,7 @@ MainComponent::~MainComponent()
     if (metronomeSettingsDirty)
         saveMetronomeSettings();
     profiles.onChanged = nullptr;
+    profiles.onRenamed = nullptr;
     hotkeys.onHotkey = nullptr;
     hotkeys.onRegistrationResult = nullptr;
     mappingWindow.reset();
@@ -819,10 +833,14 @@ void MainComponent::updateMidiCombo()
 }
 
 // Entrada MIDI e plugin da faixa editada: só com faixa e com o transporte parado (como a origem no cabeçalho).
+// Perfil e mapeamento (mudam o MIDI gravado): travados enquanto grava.
 void MainComponent::applyBateriaLocks()
 {
     const bool idle = transportIdle();
     midiCombo.setEnabled (editedTrack() != nullptr && idle);
+    profileCombo.setEnabled (editedTrack() != nullptr && ! tempoLocked());
+    if (mappingWindow != nullptr)
+        mappingWindow->setEditLocked (tempoLocked());
     choosePluginButton.setEnabled (editedSlot() >= 0 && idle);
     choosePluginButton.setTooltip (idle ? juce::String (L"Escolher outro instrumento VST3 (os instalados aparecem na lista)")
                                         : juce::String (L"Pare a reprodução ou a gravação para trocar o plugin"));
@@ -1668,8 +1686,6 @@ void MainComponent::onProfileChanged()
         projectEditor.setInstrumentProfile (track->id, p.name);
     lastProfileName = p.name;
     applyInstrumentRouting();
-    settings.set ("midi", "perfil", p.name);
-    settings.save();
 
     refreshProfileCombo();
     updateGlobalHotkeys();
@@ -1703,7 +1719,7 @@ void MainComponent::refreshProfileCombo()
         else
             profileCombo.setText (track->instrument.profile, juce::dontSendNotification);
     }
-    profileCombo.setEnabled (track != nullptr);
+    profileCombo.setEnabled (track != nullptr && ! tempoLocked());
 
     // O mapeamento edita o perfil ativo, que só é o da faixa quando ela usa um perfil que existe: com "Nenhum"
     // (ou perfil ausente) não edita um perfil que a faixa não usa.
@@ -1783,6 +1799,7 @@ void MainComponent::toggleMappingWindow()
 
     mappingWindow = std::make_unique<MappingWindow> (mappingContext);
     mappingWindow->setHotkeyFailures (hotkeyFailures);
+    mappingWindow->setEditLocked (tempoLocked());
 
     juce::Component::SafePointer<MainComponent> safe (this);
     mappingWindow->onClose = [safe]
@@ -1822,9 +1839,17 @@ bool MainComponent::keyPressed (const juce::KeyPress& key)
             heldKeys[code] = b.note;
             engine.playNote (b.note, b.velocity, true);
             lastNoteLabel.setText (L"Tecla " + b.key, juce::dontSendNotification);
-            lastNoteDetail.setText (L"→ " + editedPluginName() + ": " + catalog.nameFor (b.note) + " (" + juce::String (b.note) + L")  ·  força "
-                                        + juce::String (b.velocity),
-                                    juce::dontSendNotification);
+            // "→ plugin: peça" só se alguma faixa ouve o teclado do PC; senão a tecla não soa em lugar nenhum.
+            juce::String target = L"Nenhuma faixa ouve o teclado do PC";
+            if (const int slot = pcListenerSlot(); slot >= 0)
+            {
+                const auto name = rack.pluginName (slot);
+                const auto pieces = slot == editedSlot() ? catalog
+                                                         : rack.catalogFor (projectEditor.project().tracks[(size_t) slot].instrument.pluginPath);
+                target = L"→ " + (name.isNotEmpty() ? name : juce::String ("sem plugin")) + ": "
+                       + pieces.nameFor (b.note) + " (" + juce::String (b.note) + L")";
+            }
+            lastNoteDetail.setText (target + L"  ·  força " + juce::String (b.velocity), juce::dontSendNotification);
             noteFlash = 1.0f;
         }
         return true;
@@ -1905,7 +1930,14 @@ void MainComponent::toggleRecord()
         if (! t.armed || t.source.kind == tl::SourceKind::none)
             continue;
         stems.add (uniqueFileStem (t.name, stems));   // take-N/<nome da faixa>.wav
-        meta.tracks.push_back ({ t.id, stems[stems.size() - 1], i, t.source });
+        TrackRecordSpec spec { t.id, stems[stems.size() - 1], i, t.source };
+        if (t.source.kind == tl::SourceKind::instrument)
+        {
+            spec.plugin = rack.pluginName (i);
+            spec.profile = t.instrument.profile;
+            spec.kit = rack.catalogFor (t.instrument.pluginPath).sourceDescription;
+        }
+        meta.tracks.push_back (std::move (spec));
         if (t.source.kind == tl::SourceKind::app && ! appCaptures.isCapturing (t.source.appExe))
             notCaptured.addIfNotAlreadyThere (t.source.appExe);
     }
@@ -1915,14 +1947,11 @@ void MainComponent::toggleRecord()
         return;
     }
 
-    meta.profile = profiles.current().name;
-    meta.kit = catalog.sourceDescription;
     meta.midiTiming = engine.getMidiTiming() == AudioEngine::MidiTiming::steady ? "estavel" : "rapido";
     meta.inputCompensationSamples = inputCompensationSamples();
     meta.bpm = engine.getTempo();
     meta.beatsPerBar = engine.getBeatsPerBar();
     meta.countInBars = countInBars;
-    meta.plugin = rack.pluginName (editedSlot());
 
     // O take vai para audio/take-N do projeto e começa no cursor.
     const auto folder = project.nextTakeDir();
@@ -2484,6 +2513,25 @@ const tl::Track* MainComponent::editedTrack() const
     return slot >= 0 ? &projectEditor.project().tracks[(size_t) slot] : nullptr;
 }
 
+int MainComponent::pcListenerSlot() const
+{
+    const auto& p = projectEditor.project();
+    const int edited = editedSlot();
+    int first = -1;
+    for (int i = 0; i < juce::jmin ((int) p.tracks.size(), tl::maxTracks); ++i)
+    {
+        const auto& t = p.tracks[(size_t) i];
+        if (t.source.kind == tl::SourceKind::instrument && t.source.midiInput == "pc" && t.monitor)
+        {
+            if (i == edited)
+                return i;   // a faixa editada tem preferência
+            if (first < 0)
+                first = i;
+        }
+    }
+    return first;
+}
+
 juce::String MainComponent::editedPluginName() const
 {
     const auto name = rack.pluginName (editedSlot());
@@ -2581,6 +2629,13 @@ void MainComponent::applyInstrumentRouting (bool retryMidi)
 
     if (! preview)
     {
+        // Dispositivo que voltou com outro identificador (outra porta USB): reencontra pelo nome, se for o único.
+        for (const auto& t : p.tracks)
+            if (t.source.kind == tl::SourceKind::instrument)
+                if (const auto id = resolveMidiInput (t.source.midiInput, t.source.midiInputName, midiDevices);
+                    id != t.source.midiInput)
+                    projectEditor.setMidiInputId (t.id, id);
+
         juce::StringArray wanted;
         for (const auto& t : p.tracks)
             if (t.source.kind == tl::SourceKind::instrument)
@@ -2604,7 +2659,10 @@ void MainComponent::applyInstrumentRouting (bool retryMidi)
     const int edited = editedSlot();
     midiRouter.setMapping (edited >= 0 ? rack.mappingFor (edited, p.tracks[(size_t) edited].instrument.profile)
                                        : MappingTable::identity());
+    engine.setAuditionSlot (edited);   // "testar" do mapeamento toca na faixa editada, qualquer que seja a entrada
     updateMidiCombo();
+    if (! preview && timeline != nullptr)
+        timeline->refreshTrackCaptions();   // entrada aberta agora: o cabeçalho deixa de mostrar em vermelho
 }
 
 void MainComponent::prepareTimelinePlayer()

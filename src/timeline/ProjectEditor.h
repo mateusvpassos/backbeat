@@ -21,6 +21,10 @@ public:
     bool setInstrumentState (const juce::String& trackId, const juce::String& stateBase64);
     // Perfil de mapeamento da faixa (sem desfazer, avisa).
     bool setInstrumentProfile (const juce::String& trackId, const juce::String& profile);
+    // Perfil renomeado: toda faixa que usava `oldName` passa a usar `newName` (sem desfazer, avisa).
+    bool renameInstrumentProfile (const juce::String& oldName, const juce::String& newName);
+    // Entrada MIDI reencontrada pelo nome com outro identificador (sem desfazer e sem aviso, como o estado).
+    bool setMidiInputId (const juce::String& trackId, const juce::String& identifier);
     bool undo();
     bool redo();
     bool canUndo() const { return history.canUndo(); }

@@ -15,6 +15,7 @@ public:
     void refresh();
     void handleMidi (const MidiEvent& e);
     void setHotkeyFailures (const juce::StringArray& failed);
+    void setEditLocked (bool locked);   // gravando: perfil e mapeamento não mudam (abas desabilitadas)
 
     std::function<void()> onClose;
     void closeButtonPressed() override { if (onClose) onClose(); }

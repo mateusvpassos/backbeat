@@ -36,6 +36,7 @@ public:
     juce::File getDirectory() const { return directory; }
 
     std::function<void()> onChanged; // perfil ativo trocou ou foi editado
+    std::function<void (const juce::String& oldName, const juce::String& newName)> onRenamed;   // antes do onChanged
 
 private:
     juce::File fileFor (const juce::String& name) const;
