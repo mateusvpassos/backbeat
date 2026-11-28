@@ -26,13 +26,17 @@ std::optional<Mode> modeForShortcut (int keyCode, bool ctrl, bool shift, bool al
 juce::String formatClock (double seconds);           // "mm:ss.d"
 juce::String formatBarBeat (double seconds, double bpm, int beatsPerBar);   // "compasso.tempo", 1-based
 
+// Entrada MIDI de uma faixa de instrumento: "Sem MIDI", "Teclado do PC" ou o nome do dispositivo.
+juce::String midiInputCaption (const tl::Source&);
+
 // Origem da faixa. inputNames = nomes dos canais de entrada do dispositivo pelo índice do canal ("" = inativo).
-// "Entrada 1+2 · In 1 / In 2", "Bateria · SSD5", "chrome.exe", "Sem origem"; canal inativo ou que não existe:
-// "Entrada 3 · indisponível".
+// "Entrada 1+2 · In 1 / In 2", "EDRUM · SSD5" (instrumento: entrada MIDI · plugin; "Sem MIDI", "Teclado do PC",
+// "sem instrumento"), "chrome.exe", "Sem origem"; canal inativo ou que não existe: "Entrada 3 · indisponível".
 juce::String sourceCaption (const tl::Source&, const juce::StringArray& inputNames, const juce::String& pluginName);
-// false = canal fora de inputNames/inativo, programa sem captura ativa ou Bateria sem plugin carregado
-// (botão de origem em vermelho).
-bool sourceAvailable (const tl::Source&, const juce::StringArray& inputNames, bool appCapturing, bool hasPlugin);
+// false = canal fora de inputNames/inativo, programa sem captura ativa ou instrumento sem plugin carregado ou com
+// o dispositivo MIDI fechado (midiOpen; "pc" e vazio não dependem dele) (botão de origem em vermelho).
+bool sourceAvailable (const tl::Source&, const juce::StringArray& inputNames, bool appCapturing, bool hasPlugin,
+                      bool midiOpen = true);
 
 
 // Nome do arquivo (sem extensão) de uma faixa gravada: troca \ / : * ? " < > | e controles por espaço, junta

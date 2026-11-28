@@ -19,9 +19,8 @@ public:
     explicit ProjectSession (ProjectEditor&);
     ~ProjectSession() override;                 // salva o que estiver pendente
 
-    // Cria pasta, audio/, projeto.json e 1 faixa "Bateria" (origem bateria, armada; plugin = pluginPath). Recusa
-    // pasta que já tenha projeto.json.
-    bool create (const juce::File& folder, int sampleRate, juce::String& error, const juce::String& pluginPath = {});
+    // Cria pasta, audio/ e projeto.json (sem faixas). Recusa pasta que já tenha projeto.json.
+    bool create (const juce::File& folder, int sampleRate, juce::String& error);
     // legacy: ajustes antigos que viram o instrumento da faixa Bateria de projetos v1/v2.
     bool open (const juce::File& folder, juce::String& error, const LegacyDrumSettings& legacy = {});
 

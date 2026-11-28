@@ -278,6 +278,31 @@ public:
             expectEquals (c.lastStateSet, juce::String ("B mexido"));
         }
 
+        beginTest ("forgetLiveStates: trocar de projeto esquece o estado ao vivo guardado");
+        {
+            AudioEngine engine;
+            ProfileManager profiles (data);
+            Counters c;
+            InstrumentRack rack (engine, profiles, fakeFactory (c));
+            juce::String id;
+            ProjectEditor ed;
+            auto p = withInstrument (pluginPath ("A.vst3"), &id);
+            findTrack (p, id)->instrument.stateBase64 = base64Of ("do projeto");
+            ed.reset (p);
+            rack.sync (ed.project());
+            rack.loadAllPending();
+            if (auto* f = dynamic_cast<FakeInstrument*> (engine.getTrackInstrument (0)))
+                f->state = "A mexido";
+
+            expect (ed.apply ("apagar", [&] (Project& pr) { return removeTrack (pr, id); }));
+            rack.sync (ed.project());   // guarda "A mexido" no cache
+            rack.forgetLiveStates();
+            ed.reset (p);               // outro projeto com a mesma faixa (mesmo id e caminho)
+            rack.sync (ed.project());
+            rack.loadAllPending();
+            expectEquals (c.lastStateSet, juce::String ("do projeto"));
+        }
+
         beginTest ("mappingFor: perfil vazio ou inexistente = identidade; perfil pelo nome");
         {
             AudioEngine engine;
@@ -351,7 +376,7 @@ public:
             expectEquals (ed.project().tracks[0].instrument.profile, juce::String ("perfil3"));
         }
 
-        beginTest ("ProjectSession: plugin da faixa Bateria no create; beforeSave antes de salvar e ao trocar de projeto");
+        beginTest ("ProjectSession: beforeSave antes de salvar e ao trocar de projeto");
         {
             const auto dir = juce::File::createTempFile ("bb-rack-sessao");
             const auto dir2 = juce::File::createTempFile ("bb-rack-sessao2");
@@ -359,9 +384,10 @@ public:
             juce::String error;
             {
                 ProjectSession session (ed);
-                expect (session.create (dir, 48000, error, "C:/x/Kit.vst3"), error);
-                expectEquals (ed.project().tracks[0].instrument.pluginPath, juce::String ("C:/x/Kit.vst3"));
-                const auto id = ed.project().tracks[0].id;
+                expect (session.create (dir, 48000, error), error);
+                expect (ed.project().tracks.empty(), "projeto novo sem faixas");
+                juce::String id;
+                ed.apply ("faixa", [&id] (Project& pr) { id = addTrack (pr, instrumentSource(), "Bateria"); return true; });
                 int calls = 0;
                 session.beforeSave = [&] { ++calls; ed.setInstrumentState (id, "salvo"); };
                 expect (session.saveNow (error), error);

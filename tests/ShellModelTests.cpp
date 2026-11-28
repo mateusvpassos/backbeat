@@ -37,7 +37,10 @@ public:
         beginTest (L"texto da origem da faixa");
         {
             const juce::StringArray names { "In 1", "In 2", "", "In 4" };   // canal 3 inativo
-            expectEquals (sourceCaption (tl::instrumentSource(), names, "SSD5"), juce::String (L"Bateria · SSD5"));
+            expectEquals (sourceCaption (tl::instrumentSource ("usb-1", "EDRUM"), names, "SSD5"), juce::String (L"EDRUM · SSD5"));
+            expectEquals (sourceCaption (tl::instrumentSource(), names, "SSD5"), juce::String (L"Sem MIDI · SSD5"));
+            expectEquals (sourceCaption (tl::instrumentSource ("usb-1", "EDRUM"), names, {}), juce::String (L"EDRUM · sem instrumento"));
+            expectEquals (sourceCaption (tl::instrumentSource ("pc"), names, "SSD5"), juce::String (L"Teclado do PC · SSD5"));
             expectEquals (sourceCaption (tl::inputSource (0, 1), names, {}), juce::String (L"Entrada 1+2 · In 1 / In 2"));
             expectEquals (sourceCaption (tl::inputSource (3), names, {}), juce::String (L"Entrada 4 · In 4"));
             expectEquals (sourceCaption (tl::appSource ("chrome.exe"), names, {}), juce::String ("chrome.exe"));
@@ -52,7 +55,11 @@ public:
             expect (sourceAvailable (tl::appSource ("chrome.exe"), names, true, true));
             expect (! sourceAvailable (tl::appSource ("chrome.exe"), names, false, true));
             expect (sourceAvailable (tl::instrumentSource(), {}, false, true));
-            expect (! sourceAvailable (tl::instrumentSource(), {}, false, false), L"Bateria sem plugin: indisponível");
+            expect (! sourceAvailable (tl::instrumentSource(), {}, false, false), L"instrumento sem plugin: indisponível");
+            expect (sourceAvailable (tl::instrumentSource ("usb-1", "EDRUM"), {}, false, true, true));
+            expect (! sourceAvailable (tl::instrumentSource ("usb-1", "EDRUM"), {}, false, true, false), L"dispositivo fechado");
+            expect (! sourceAvailable (tl::instrumentSource ("usb-1", "EDRUM"), {}, false, false, true), L"plugin não carregado");
+            expect (sourceAvailable (tl::instrumentSource ("pc"), {}, false, true, false), L"teclado do PC não depende de dispositivo");
             expect (sourceAvailable (tl::Source{}, {}, false, true));
         }
 

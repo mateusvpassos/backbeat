@@ -72,12 +72,21 @@ namespace
     }
 }
 
+juce::String midiInputCaption (const tl::Source& s)
+{
+    if (s.midiInput.isEmpty())
+        return L"Sem MIDI";
+    if (s.midiInput == "pc")
+        return L"Teclado do PC";
+    return s.midiInputName.isNotEmpty() ? s.midiInputName : s.midiInput;
+}
+
 juce::String sourceCaption (const tl::Source& s, const juce::StringArray& inputNames, const juce::String& pluginName)
 {
     switch (s.kind)
     {
         case tl::SourceKind::instrument:
-            return pluginName.isNotEmpty() ? L"Bateria · " + pluginName : juce::String (L"Bateria");
+            return midiInputCaption (s) + L" · " + (pluginName.isNotEmpty() ? pluginName : juce::String (L"sem instrumento"));
         case tl::SourceKind::app:
             return s.appExe;
         case tl::SourceKind::input:
@@ -95,7 +104,8 @@ juce::String sourceCaption (const tl::Source& s, const juce::StringArray& inputN
     return L"Sem origem";
 }
 
-bool sourceAvailable (const tl::Source& s, const juce::StringArray& inputNames, bool appCapturing, bool hasPlugin)
+bool sourceAvailable (const tl::Source& s, const juce::StringArray& inputNames, bool appCapturing, bool hasPlugin,
+                      bool midiOpen)
 {
     switch (s.kind)
     {
@@ -105,7 +115,7 @@ bool sourceAvailable (const tl::Source& s, const juce::StringArray& inputNames, 
         case tl::SourceKind::app:
             return appCapturing;
         case tl::SourceKind::instrument:
-            return hasPlugin;
+            return hasPlugin && (s.midiInput.isEmpty() || s.midiInput == "pc" || midiOpen);
         case tl::SourceKind::none: break;
 
     }

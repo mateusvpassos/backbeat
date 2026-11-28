@@ -22,6 +22,19 @@ namespace
                 return &t;
         return nullptr;
     }
+
+    // Projeto novo começa sem faixas: os testes que gravam na bateria criam a faixa antes.
+    juce::String addDrums (ProjectEditor& editor)
+    {
+        juce::String id;
+        editor.apply ("bateria", [&id] (Project& p)
+        {
+            id = addTrack (p, instrumentSource(), "Bateria");
+            findTrack (p, id)->armed = true;
+            return true;
+        });
+        return id;
+    }
 }
 
 class ProjectSessionTests final : public juce::UnitTest
@@ -34,7 +47,7 @@ public:
         const auto root = juce::File::createTempFile ("bb-sessao");
         root.createDirectory();
 
-        beginTest ("create: projeto.json, audio/ e uma faixa Bateria armada");
+        beginTest ("create: projeto.json, audio/ e nenhuma faixa");
         {
             ProjectEditor editor;
             ProjectSession session (editor);
@@ -47,14 +60,8 @@ public:
             expect (session.name() == "Ensaio");
             const auto& p = editor.project();
             expectEquals (p.sampleRate, sr);
-            expectEquals ((int) p.tracks.size(), 1);
-            if (p.tracks.size() == 1)
-            {
-                expect (p.tracks[0].source == instrumentSource());
-                expect (p.tracks[0].armed);
-                expect (p.tracks[0].name == "Instrumento");
-                expect (! p.tracks[0].monitor);
-            }
+            expectEquals ((int) p.tracks.size(), 0);
+            expect (! editor.canUndo());
 
             juce::String error2;
             expect (! session.create (folder, sr, error2), "pasta com projeto.json: recusa");
@@ -138,7 +145,7 @@ public:
             ProjectSession session (editor);
             juce::String error;
             session.create (root.getChildFile ("Apagada"), sr, error);
-            const auto drumsId = editor.project().tracks[0].id;
+            const auto drumsId = addDrums (editor);
             const int before = (int) editor.project().tracks.size();
 
             const auto dir = session.nextTakeDir();
@@ -330,6 +337,7 @@ public:
             ProjectSession session (editor);
             juce::String error;
             session.create (root.getChildFile ("ImportarMidi"), sr, error);
+            addDrums (editor);
             editor.apply ("midi", [] (Project& p) { p.tracks[0].source = instrumentSource ("edrum-id", "EDRUM"); return true; });
             expect (session.importOldTakeFolder (old, error), error);
             const auto& p = editor.project();
@@ -347,13 +355,14 @@ public:
                 ProjectSession session (editor);
                 juce::String error;
                 session.create (folder, sr, error);
+                addDrums (editor);
                 const auto dir = session.nextTakeDir();
                 dir.createDirectory();
                 testing::writeConstantWav (dir.getChildFile ("bateria.wav"), 2, 500, 0.1f, 0.1f, sr);
                 Recorder::Take take;
                 take.folder = dir;
                 take.timelineStart = 100;
-                take.files.emplace_back (editor.project().tracks[0].id, dir.getChildFile ("bateria.wav"));   // Bateria criada com o projeto
+                take.files.emplace_back (editor.project().tracks[0].id, dir.getChildFile ("bateria.wav"));   // Bateria criada acima
                 session.addRecordedTake (take);
                 saved = editor.project();
                 expect (session.saveNow (error), error);

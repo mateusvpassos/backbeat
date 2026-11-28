@@ -75,6 +75,8 @@ public:
     void profilesChanged() { tableCache.clear(); }
 
     void unloadAll();
+    // Esquece os estados ao vivo guardados (trocar de projeto: ids de faixa de outro projeto não valem mais).
+    void forgetLiveStates() { liveStates.clear(); }
 
     std::function<void()> onChanged;          // carregou, descarregou ou falhou
 

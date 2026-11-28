@@ -78,7 +78,7 @@ juce::File ProjectSession::audioDir() const
     return isOpen() ? projectFolder.getChildFile ("audio") : juce::File();
 }
 
-bool ProjectSession::create (const juce::File& folder, int sampleRate, juce::String& error, const juce::String& pluginPath)
+bool ProjectSession::create (const juce::File& folder, int sampleRate, juce::String& error)
 {
     if (folder.getChildFile (projectFileName).exists())
     {
@@ -92,10 +92,7 @@ bool ProjectSession::create (const juce::File& folder, int sampleRate, juce::Str
     }
 
     Project p;
-    p.sampleRate = sampleRate;
-    const auto drums = addTrack (p, instrumentSource(), sourceDefaultName (instrumentSource()));
-    findTrack (p, drums)->armed = true;
-    findTrack (p, drums)->instrument.pluginPath = pluginPath;
+    p.sampleRate = sampleRate;   // sem faixas: o usuário cria as que quiser
 
     if (! saveProject (p, folder.getChildFile (projectFileName), error))
         return false;

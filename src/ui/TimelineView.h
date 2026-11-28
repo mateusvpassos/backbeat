@@ -42,7 +42,8 @@ public:
     struct SourceInfo { juce::String caption, tooltip; bool available = true; };
     std::function<SourceInfo (int trackIndex, const tl::Source&)> describeSource;
     // Abre o menu de origem junto do botão; a escolha chega em onChosen (que passa por ProjectEditor::apply).
-    std::function<void (juce::Component& target, const tl::Source& current,
+    // Faixa de instrumento: o menu edita a entrada MIDI e o plugin da faixa direto (por trackId).
+    std::function<void (juce::Component& target, const juce::String& trackId, const tl::Source& current,
                         std::function<void (const tl::Source&)> onChosen)> chooseSource;
     // Volume arrastado no cabeçalho: só o motor (o projeto muda ao soltar, com desfazer).
     std::function<void (int trackIndex, double gainDb)> onGainPreview;

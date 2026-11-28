@@ -123,7 +123,9 @@ public:
         source.setEnabled (! locked);
         source.setTooltip (locked ? juce::String (L"Pare a reprodução ou a gravação para trocar a origem")
                                   : (info.tooltip.isNotEmpty() ? info.tooltip + "\n" : juce::String())
-                                        + L"Clique para trocar a origem");
+                                        + (t.source.kind == tl::SourceKind::instrument
+                                               ? juce::String (L"Clique para escolher a entrada MIDI e o instrumento")
+                                               : juce::String (L"Clique para trocar a origem")));
         editLocked = locked;
 
         if (! volume.isMouseButtonDown())
@@ -217,7 +219,7 @@ private:
             return;
         juce::Component::SafePointer<TimelineView> view (&owner);
         const auto id = trackId;
-        owner.chooseSource (source, trackSource, [view, id] (const tl::Source& chosen)
+        owner.chooseSource (source, id, trackSource, [view, id] (const tl::Source& chosen)
         {
             if (view != nullptr)
                 view->changeTrackSource (id, chosen);
@@ -728,8 +730,8 @@ void TimelineView::paintLanes (juce::Graphics& g)
         g.setColour (theme::muted);
         g.setFont (theme::font (13.0f));
         g.drawFittedText (audioDir == juce::File()
-                              ? juce::String (L"Nenhum projeto aberto. Grave (●), importe áudio ou use Projeto › Novo.")
-                              : juce::String (L"Projeto sem faixas: use + Faixa ou importe áudio."),
+                              ? juce::String (L"Nenhum projeto aberto. Crie uma faixa (Faixa › Áudio ou Instrumento), importe áudio ou use Projeto › Novo.")
+                              : juce::String (L"Projeto sem faixas: crie uma em Faixa (Áudio ou Instrumento) ou importe áudio."),
                           lane.reduced (24), juce::Justification::centred, 2);
         return;
     }

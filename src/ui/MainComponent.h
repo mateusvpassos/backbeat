@@ -92,10 +92,16 @@ private:
     void updateInputCaptions();
     void syncEngineTracks();                // faixas da timeline -> canais de faixa do motor (slot i = faixa i)
     void applyInstrumentRouting (bool retryMidi = false);        // entrada MIDI e mapeamento das faixas de instrumento
-    int firstInstrumentSlot() const;        // faixa de instrumento que a página Bateria edita (por enquanto, a 1ª)
-    const tl::Track* editedTrack() const;   // essa faixa (nullptr sem faixa de instrumento)
+    // Faixa de instrumento que a página Bateria edita: a do seletor "Faixa" (bateria.faixa, por id); se ela não
+    // existe mais, a primeira faixa de instrumento. -1 / nullptr sem faixa de instrumento.
+    int editedSlot() const;
+    const tl::Track* editedTrack() const;
     juce::String editedPluginName() const;  // nome do plugin dela ("sem plugin")
-    void syncEditedTrack();                 // perfil, botões e catálogo da página Bateria seguem a faixa
+    void syncEditedTrack();                 // seletor, perfil, botões, volume e catálogo da página Bateria seguem a faixa
+    void refreshTrackSelector();            // itens do seletor "Faixa" (ou o aviso sem faixa de instrumento)
+    void selectEditedTrack (const juce::String& trackId);   // escolha no seletor (salva em bateria.faixa)
+    void createInstrumentTrack();           // "Faixa › Instrumento" e o botão da página Bateria
+    void refreshProfileNames();             // relê os perfis do disco (Atualizar e ao mostrar a página Bateria)
     void updateCompensationInfo();
     int inputCompensationSamples() const;
     juce::File recordingsDirectory() const;
@@ -113,9 +119,14 @@ private:
     bool transportIdle() const;             // nem tocando nem gravando
     void seekTo (tl::SamplePos);            // clique na régua/timeline (tocando: para e volta a tocar dali)
     TimelineView::SourceInfo describeSource (int trackIndex, const tl::Source&) const;
-    // Menu de origem (cabeçalho da faixa e "Faixa"): Nenhuma / Bateria / Entrada ▸ / Programa ▸.
+    // Menu de origem. Sem current ("Faixa"): Áudio ▸ (Entrada ▸ / Programa ▸ / Nenhuma) e Instrumento. Faixa de
+    // áudio: Nenhuma / Instrumento / Entrada ▸ / Programa ▸. Faixa de instrumento: showInstrumentMenu.
     void showSourceMenu (juce::Component& target, const std::optional<tl::Source>& current,
                          std::function<void (const tl::Source&)> onChosen);
+    // Cabeçalho da faixa de instrumento: Entrada MIDI ▸ / Instrumento ▸ / Abrir instrumento.
+    void showInstrumentMenu (juce::Component& target, const juce::String& trackId);
+    // Entrada MIDI da faixa ("" = nenhuma, "pc" = teclado do PC e pads), com desfazer; não mexe em "ouvir".
+    void setTrackMidiInput (const juce::String& trackId, const juce::String& identifier, const juce::String& name);
     void askOtherApp (std::function<void (const tl::Source&)> onChosen);
 
     // Página Gravar: barra de ferramentas (Projeto, + Faixa, Importar áudio, Exportar mix)
@@ -146,10 +157,8 @@ private:
     // Inicialização
     void openAudioDevice();
     void applyPreferredAsioSetup();
-    void openMidiInput (const juce::String& identifier);
     void updateMidiCombo();
-    void changeInstrument (const juce::File& file);   // plugin da faixa editada ("Trocar instrumento", com desfazer)
-    juce::String defaultInstrumentPath() const;       // plugin da faixa Bateria de projeto novo
+    void changeInstrument (const juce::String& trackId, const juce::File& file);   // "Trocar instrumento", com desfazer
 
     // Persistência
     void saveDeviceState();
@@ -159,7 +168,7 @@ private:
 
     // Interface
     void showAudioSettings();
-    void choosePluginFile();
+    void choosePluginFile (const juce::String& trackId);
     void showPluginMenu();                        // VST3 instalados + "Outro arquivo..." + pastas extras
     void addPluginFolder();
     juce::StringArray extraPluginFolders() const; // settings "plugin.pastas"
@@ -174,6 +183,9 @@ private:
     static constexpr int missingProfileId = 10001;// perfil da faixa que não existe mais (identidade)
     juce::StringArray profileNames;               // cache de profiles.names() (atualizado quando um perfil muda)
     juce::String lastProfileName;                 // perfil ativo antes da última mudança no mapeamento
+    juce::String editedTrackId;                   // escolha do seletor "Faixa" (bateria.faixa)
+    juce::StringArray trackSelectorIds;           // id da faixa de cada item do seletor (id do item = índice + 1)
+    static constexpr int midiPcId = 1000, midiNoneId = 1001, midiMissingId = 1002;   // itens fixos do combo de entrada
     void refreshMidiDevices();
     void refreshOutputPairs();
     void updateDeviceStatus();
@@ -226,11 +238,14 @@ private:
     juce::Label deviceHeader, deviceLabel, latencyLabel, perfLabel, pluginHeader;
     juce::Label midiHeader, midiInputLabel, timingLabel, lastNoteLabel, lastNoteDetail, lastOtherLabel;
     juce::ComboBox midiCombo, timingCombo;
+    juce::Label trackLabel, noTrackLabel;         // seletor "Faixa" da página Bateria (ou o aviso sem faixa)
+    juce::ComboBox trackCombo;
+    juce::TextButton createTrackButton { "Criar faixa de instrumento" };
     juce::Label profileLabel;
     juce::ComboBox profileCombo;
     juce::TextButton mappingButton { "Mapeamento..." };
 
-    // Volume da bateria ao vivo (barramento do plugin), no painel Plugin da página Bateria.
+    // Volume da faixa editada (o mesmo do cabeçalho na timeline), no painel Plugin da página Bateria.
     juce::Label drumVolumeLabel;
     juce::Slider drumVolumeSlider;
     LevelMeter drumMeter;
