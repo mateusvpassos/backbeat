@@ -5,11 +5,15 @@
 namespace bb
 {
 
-MidiInputRouter::MidiInputRouter (AudioEngine& e) : engine (e) {}
+MidiInputRouter::MidiInputRouter (AudioEngine& e) : engine (e)
+{
+    for (int k = 0; k < maxMidiInputs; ++k)
+        ports[(size_t) k] = std::make_unique<Port> (*this, k + 1);
+}
 
 MidiInputRouter::~MidiInputRouter()
 {
-    close();
+    closeAll();
 }
 
 juce::Array<juce::MidiDeviceInfo> MidiInputRouter::availableDevices()
@@ -17,49 +21,70 @@ juce::Array<juce::MidiDeviceInfo> MidiInputRouter::availableDevices()
     return juce::MidiInput::getAvailableDevices();
 }
 
-juce::String MidiInputRouter::findPreferredDevice (const juce::String& savedIdentifier)
+void MidiInputRouter::setWanted (const juce::StringArray& identifiers)
 {
-    const auto devices = availableDevices();
+    const auto next = assignMidiSlots (slots, identifiers);
 
-    for (const auto& d : devices)
-        if (savedIdentifier.isNotEmpty() && d.identifier == savedIdentifier)
-            return d.identifier;
-
-    for (const auto& d : devices)
-        if (d.name.containsIgnoreCase ("EDRUM"))
-            return d.identifier;
-
-    return devices.isEmpty() ? juce::String() : devices.getFirst().identifier;
+    for (size_t k = 0; k < next.size(); ++k)
+    {
+        auto& port = *ports[k];
+        if (next[k] != slots[k])
+            port.close();   // mudou de dono (ou liberou): para antes de reabrir
+        slots[k] = next[k];
+        if (slots[k].isNotEmpty() && ! port.isOpen())
+            port.open (slots[k]);   // se falhar (outro programa usando) tenta de novo na próxima chamada
+    }
 }
 
-bool MidiInputRouter::open (const juce::String& identifier)
+int MidiInputRouter::indexFor (const juce::String& identifier) const
+{
+    if (identifier == "pc")
+        return 0;
+    if (identifier.isEmpty())
+        return -1;
+    for (size_t k = 0; k < ports.size(); ++k)
+        if (ports[k]->isOpen() && slots[k] == identifier)
+            return (int) k + 1;
+    return -1;
+}
+
+void MidiInputRouter::closeAll()
+{
+    for (size_t k = 0; k < ports.size(); ++k)
+    {
+        ports[k]->close();
+        slots[k] = {};
+    }
+}
+
+bool MidiInputRouter::Port::open (const juce::String& id)
 {
     close();
-
-    if (identifier.isEmpty())
-        return false;
-
-    input = juce::MidiInput::openDevice (identifier, this);
+    input = juce::MidiInput::openDevice (id, this);
     if (input == nullptr)
         return false;
 
-    openInfo = input->getDeviceInfo();
+    identifier = id;
     input->start();
     return true;
 }
 
-void MidiInputRouter::close()
+void MidiInputRouter::Port::close()
 {
     if (input != nullptr)
     {
         input->stop();
         input.reset();
     }
-
-    openInfo = {};
+    identifier = {};
 }
 
-void MidiInputRouter::handleIncomingMidiMessage (juce::MidiInput*, const juce::MidiMessage& m)
+void MidiInputRouter::Port::handleIncomingMidiMessage (juce::MidiInput*, const juce::MidiMessage& m)
+{
+    router.handle (index, m);
+}
+
+void MidiInputRouter::handle (int device, const juce::MidiMessage& m)
 {
     const auto size = m.getRawDataSize();
     const auto* raw = m.getRawData();
@@ -78,13 +103,15 @@ void MidiInputRouter::handleIncomingMidiMessage (juce::MidiInput*, const juce::M
     e.timeSec = m.getTimeStamp() > 0.0 ? m.getTimeStamp() : juce::Time::getMillisecondCounterHiRes() * 0.001;
 
     // O motor aplica o mapeamento de cada faixa que escuta este dispositivo: vai cru, marcado.
-    e.device = (std::uint8_t) deviceIndex;
-    engine.pushMidi (e);
+    e.device = (std::uint8_t) device;
 
     // Monitor recebe a mensagem crua (para aprender a nota do pad) e o resultado do mapeamento exibido
     // (o perfil que a página Bateria edita; só para mostrar).
     MidiEvent out = e;
     const bool keep = mapping.load().apply (out);
+
+    const juce::SpinLock::ScopedLockType lock (producerLock);   // as filas têm um produtor só
+    engine.pushMidi (e);
     e.mapped = keep ? (std::int16_t) (size >= 3 ? ((raw[0] & 0xF0) == 0xB0 ? out.data[2] : out.data[1]) : 0)
                     : (std::int16_t) -1;
     monitorQueue.push (e); // se a UI estiver atrasada e a fila encher, só perde a exibição

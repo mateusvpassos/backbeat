@@ -20,7 +20,7 @@ namespace bb
 // Cada gravação vai direto para a pasta do take indicada por quem chamou, com:
 //   <stem>.wav    um por faixa armada (origem ao vivo antes do fader), 24 bits; mono só para entrada mono.
 //                 Todos do mesmo tamanho; o de instrumento alinhado amostra a amostra com o MIDI do slot
-//   bateria.mid   notas que o instrumento da 1ª faixa de instrumento gravando recebeu (depois do mapeamento)
+//   <stem>.mid    uma por faixa de instrumento: as notas que o instrumento daquela faixa recebeu (depois do mapeamento)
 //   sessao.json   metadados (taxa, duração, perfil, kit, faixas gravadas, perdas)
 struct TrackRecordSpec
 {
@@ -93,7 +93,6 @@ private:
     std::vector<std::unique_ptr<DiskWriter>> writers;
     std::vector<int> endPadding;   // silêncio que completa o fim de writers[k] (descartou mais do começo)
     std::vector<int> latencies;    // latência compensada de currentMeta.tracks[k] (sessao.json)
-    int midiSlot = -1;             // slot cujo MIDI vai para o bateria.mid (-1 = nenhum instrumento)
     void finishAllWriters();
     juce::File currentFolder;
     tl::SamplePos currentTimelineStart = 0;

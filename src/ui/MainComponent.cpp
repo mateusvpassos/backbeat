@@ -393,7 +393,7 @@ MainComponent::~MainComponent()
     recorder.stop();                           // 0. fechar com gravação em andamento: salva o take
 
     closePluginWindow();                       // 1. editor antes do plugin
-    midiRouter.close();                        // 2. para de receber MIDI
+    midiRouter.closeAll();                     // 2. para de receber MIDI
     deviceManager.removeAudioCallback (&engine);
     deviceManager.closeAudioDevice();          // 3. para o ASIO
     recorder.poll();                           //    (áudio parado: finaliza WAV, .mid e sessao.json)
@@ -713,37 +713,58 @@ void MainComponent::refreshMidiDevices()
     {
         midiCombo.setTextWhenNoChoicesAvailable (L"Nenhuma entrada MIDI (a bateria está ligada?)");
         midiCombo.setTextWhenNothingSelected (L"Nenhuma entrada MIDI: ligue a bateria e clique em Atualizar");
-        midiRouter.close();
-        applyInstrumentRouting();
+    }
+
+    applyInstrumentRouting();   // abre/fecha as entradas das faixas e atualiza a seleção do combo
+}
+
+// A entrada da página Bateria é a da faixa de instrumento que ela edita (por enquanto, a primeira).
+void MainComponent::openMidiInput (const juce::String& identifier)
+{
+    const int slot = firstInstrumentSlot();
+    if (slot < 0)
+    {
+        setStatus (L"Crie uma faixa de instrumento para escolher a entrada MIDI.", true);
+        updateMidiCombo();
         return;
     }
 
-    const auto current = midiRouter.isOpen() ? midiRouter.getOpenIdentifier()
-                                             : settings.get ("midi", "entrada").toString();
-    const auto preferred = MidiInputRouter::findPreferredDevice (current);
+    juce::String name;
+    for (const auto& d : midiDevices)
+        if (d.identifier == identifier)
+            name = d.name;
 
-    for (int i = 0; i < midiDevices.size(); ++i)
-        if (midiDevices[i].identifier == preferred)
-            midiCombo.setSelectedItemIndex (i, juce::dontSendNotification);
+    projectEditor.apply (L"Entrada MIDI", [slot, identifier, name] (tl::Project& p)
+    {
+        auto& s = p.tracks[(size_t) slot].source;
+        if (s.midiInput == identifier)
+            return false;
+        s.midiInput = identifier;
+        s.midiInputName = name;
+        return true;
+    });
 
-    if (! midiRouter.isOpen() || midiRouter.getOpenIdentifier() != preferred)
-        openMidiInput (preferred);
+    if (midiRouter.isOpen (identifier))
+        setStatus ("MIDI: " + name + " aberto.");
+    else
+        setStatus (L"Não foi possível abrir a entrada MIDI (outro programa usando?)", true);
 }
 
-void MainComponent::openMidiInput (const juce::String& identifier)
+void MainComponent::updateMidiCombo()
 {
-    if (midiRouter.open (identifier))
-    {
-        settings.set ("midi", "entrada", identifier);
-        settings.set ("midi", "entradaNome", midiRouter.getOpenName());
-        settings.save();
-        setStatus ("MIDI: " + midiRouter.getOpenName() + " aberto.");
-    }
+    const auto& p = projectEditor.project();
+    const int slot = firstInstrumentSlot();
+    const auto wanted = slot >= 0 ? p.tracks[(size_t) slot].source.midiInput : juce::String();
+
+    int selected = -1;
+    for (int i = 0; i < midiDevices.size(); ++i)
+        if (wanted.isNotEmpty() && midiDevices[i].identifier == wanted)
+            selected = i;
+
+    if (selected >= 0)
+        midiCombo.setSelectedItemIndex (selected, juce::dontSendNotification);
     else
-    {
-        setStatus (L"Não foi possível abrir a entrada MIDI (outro programa usando?)", true);
-    }
-    applyInstrumentRouting();
+        midiCombo.setSelectedId (0, juce::dontSendNotification);
 }
 
 void MainComponent::drainMidiMonitor()
@@ -2226,27 +2247,33 @@ void MainComponent::setDrumPlugin (std::unique_ptr<juce::AudioPluginInstance> p)
     }
 }
 
-// Faixas de instrumento escutam a entrada MIDI aberta (ou "pc" = teclado do PC e pads) com o perfil atual.
-// Provisório: origem MIDI vazia também escuta a entrada aberta (ainda não há como escolher na faixa).
+// Faixas de instrumento escutam o dispositivo da própria entrada ("pc" = teclado do PC e pads; vazio ou
+// dispositivo que não abriu = nenhuma) com o perfil atual. As entradas abertas acompanham as faixas.
 void MainComponent::applyInstrumentRouting()
 {
     const auto& p = projectEditor.project();
+
+    if (! preview)
+    {
+        juce::StringArray wanted;
+        for (const auto& t : p.tracks)
+            if (t.source.kind == tl::SourceKind::instrument)
+                wanted.add (t.source.midiInput);
+        midiRouter.setWanted (wanted);
+    }
+
     const auto table = profiles.current().compile();
     for (int i = 0; i < tl::maxTracks; ++i)
     {
         int device = -1;
         if (i < (int) p.tracks.size() && p.tracks[(size_t) i].source.kind == tl::SourceKind::instrument)
         {
-            const auto& in = p.tracks[(size_t) i].source.midiInput;
-            if (in == "pc")
-                device = 0;
-            else if (midiRouter.isOpen()
-                     && (in.isEmpty() || in == midiRouter.getOpenIdentifier() || midiDevices.size() <= 1))
-                device = MidiInputRouter::deviceIndex;
+            device = midiRouter.indexFor (p.tracks[(size_t) i].source.midiInput);
             engine.setTrackMapping (i, table);
         }
         engine.setTrackMidiInput (i, device);
     }
+    updateMidiCombo();
 }
 
 void MainComponent::prepareTimelinePlayer()

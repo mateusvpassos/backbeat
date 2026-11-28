@@ -7,7 +7,7 @@
 #include "util/SeqLock.h"
 #include "util/SpscQueue.h"
 
-#include <functional>
+#include <array>
 #include <memory>
 
 namespace bb
@@ -15,26 +15,67 @@ namespace bb
 
 class AudioEngine;
 
-// Abre a entrada MIDI (a EDRUM) e repassa as mensagens:
+// Slots dos dispositivos MIDI abertos (pura): `current` tem maxMidiInputs posições ("" = livre; o índice do
+// dispositivo é posição + 1). Quem continua em `wanted` mantém o slot; os novos ocupam os livres na ordem de
+// `wanted`; o que passar de maxMidiInputs fica sem slot. Ignora "" e "pc" (teclado do PC = índice 0).
+inline std::array<juce::String, maxMidiInputs> assignMidiSlots (const std::array<juce::String, maxMidiInputs>& current,
+                                                                const juce::StringArray& wanted)
+{
+    juce::StringArray want;
+    for (const auto& w : wanted)
+        if (w.isNotEmpty() && w != "pc")
+            want.addIfNotAlreadyThere (w);
+
+    const auto placed = [] (const std::array<juce::String, maxMidiInputs>& s, const juce::String& id)
+    {
+        for (const auto& x : s)
+            if (x == id)
+                return true;
+        return false;
+    };
+
+    std::array<juce::String, maxMidiInputs> slots;
+    for (size_t k = 0; k < slots.size(); ++k)
+        if (current[k].isNotEmpty() && want.contains (current[k]) && ! placed (slots, current[k]))
+            slots[k] = current[k];
+
+    for (const auto& id : want)
+    {
+        if (placed (slots, id))
+            continue;
+        for (auto& s : slots)
+            if (s.isEmpty())
+            {
+                s = id;
+                break;
+            }
+    }
+    return slots;
+}
+
+// Abre as entradas MIDI usadas pelas faixas de instrumento (até maxMidiInputs) e repassa as mensagens:
 //   - para a fila do AudioEngine, cruas e marcadas com o índice do dispositivo (o motor roteia por faixa);
 //   - para uma fila de monitoramento que a UI lê (mostrar a última nota).
-// O callback roda na thread MIDI do JUCE; aqui também não há alocação nem lock.
-class MidiInputRouter final : private juce::MidiInputCallback
+// Os callbacks rodam em threads MIDI do JUCE (possivelmente várias ao mesmo tempo); um SpinLock curto
+// serializa os produtores das filas SPSC. Sem alocação nem I/O.
+class MidiInputRouter final
 {
 public:
     explicit MidiInputRouter (AudioEngine& engine);
-    ~MidiInputRouter() override;
+    ~MidiInputRouter();
 
     // Lista e abertura: thread de mensagens.
     static juce::Array<juce::MidiDeviceInfo> availableDevices();
-    static juce::String findPreferredDevice (const juce::String& savedIdentifier); // salvo → "EDRUM" → primeiro
 
-    bool open (const juce::String& identifier);
-    void close();
+    // Abre os dispositivos de `identifiers` (até 8) e fecha os outros; quem continua mantém o índice.
+    // "" e "pc" são ignorados. Dispositivo que não abre fica sem índice (indexFor = -1).
+    void setWanted (const juce::StringArray& identifiers);
 
-    juce::String getOpenIdentifier() const { return openInfo.identifier; }
-    juce::String getOpenName() const       { return openInfo.name; }
-    bool isOpen() const noexcept           { return input != nullptr; }
+    // Índice (1..maxMidiInputs) com que o dispositivo chega ao motor; "pc" = 0; -1 = não aberto / vazio.
+    int indexFor (const juce::String& identifier) const;
+    bool isOpen (const juce::String& identifier) const { return indexFor (identifier) > 0; }
+
+    void closeAll();
 
     // Fila de monitoramento (consumida pela UI): mensagem crua + resultado do mapeamento em `mapped`.
     bool popMonitorEvent (MidiEvent& e) noexcept { return monitorQueue.pop (e); }
@@ -42,16 +83,31 @@ public:
     // Mapeamento só para a exibição do monitor (o motor aplica o de cada faixa). Thread de mensagens.
     void setMapping (const MappingTable& table) noexcept { mapping.store (table); }
 
-    // Índice com que as mensagens deste dispositivo vão para o motor (1..maxMidiInputs).
-    static constexpr int deviceIndex = 1;
-
 private:
-    void handleIncomingMidiMessage (juce::MidiInput*, const juce::MidiMessage&) override;
+    struct Port final : private juce::MidiInputCallback
+    {
+        Port (MidiInputRouter& r, int i) : router (r), index (i) {}
+        ~Port() override { close(); }
+        bool open (const juce::String& identifier);
+        void close();
+        bool isOpen() const noexcept { return input != nullptr; }
+
+        MidiInputRouter& router;
+        const int index;
+        std::unique_ptr<juce::MidiInput> input;
+        juce::String identifier;
+
+    private:
+        void handleIncomingMidiMessage (juce::MidiInput*, const juce::MidiMessage&) override;
+    };
+
+    void handle (int device, const juce::MidiMessage&);
 
     AudioEngine& engine;
     SeqLock<MappingTable> mapping { MappingTable::identity() };
-    std::unique_ptr<juce::MidiInput> input;
-    juce::MidiDeviceInfo openInfo;
+    std::array<std::unique_ptr<Port>, maxMidiInputs> ports;
+    std::array<juce::String, maxMidiInputs> slots;   // slot atribuído (aberto ou não)
+    juce::SpinLock producerLock;
     SpscQueue<MidiEvent, 256> monitorQueue;
 };
 

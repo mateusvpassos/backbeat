@@ -146,6 +146,7 @@ private:
     void openAudioDevice();
     void applyPreferredAsioSetup();
     void openMidiInput (const juce::String& identifier);
+    void updateMidiCombo();
     void loadDrumPlugin (const juce::File& file);
 
     // Persistência

@@ -176,7 +176,6 @@ bool Recorder::startRecording (const juce::File& takeDir, const Metadata& meta, 
 
     RecordTargets targets;
     tl::SourceKind kinds[tl::maxTracks] {};
-    midiSlot = -1;
     for (size_t k = 0; k < meta.tracks.size(); ++k)
     {
         const auto& spec = meta.tracks[k];
@@ -185,8 +184,6 @@ bool Recorder::startRecording (const juce::File& takeDir, const Metadata& meta, 
         if (spec.source.kind == tl::SourceKind::instrument)
         {
             targets.pluginLatency[spec.slot] = engine.getTrackLatency (spec.slot);
-            if (midiSlot < 0)
-                midiSlot = spec.slot;
         }
     }
     targets.inputCompensation = meta.inputCompensationSamples;
@@ -228,7 +225,10 @@ void Recorder::deleteTakeFiles()
     // Só o que esta gravação cria (a pasta começou vazia); a pasta só se foi criada aqui e ficou vazia.
     for (const auto& spec : currentMeta.tracks)
         currentFolder.getChildFile (spec.fileStem + ".wav").deleteFile();
-    for (const auto* name : { "bateria.mid", "sessao.json" })
+    for (const auto& spec : currentMeta.tracks)
+        if (spec.source.kind == tl::SourceKind::instrument)
+            currentFolder.getChildFile (spec.fileStem + ".mid").deleteFile();
+    for (const auto* name : { "sessao.json" })
         currentFolder.getChildFile (name).deleteFile();
     if (createdTakeDir && currentFolder.isDirectory()
         && currentFolder.getNumberOfChildFiles (juce::File::findFilesAndDirectories) == 0)
@@ -280,7 +280,6 @@ void Recorder::finishRecording()
         return;
     }
 
-    bool hasDrums = false;
     auto take = std::make_unique<Take>();
     take->folder = currentFolder;
     take->noteCount = liveNoteCount;
@@ -288,25 +287,33 @@ void Recorder::finishRecording()
     for (const auto& spec : currentMeta.tracks)
     {
         take->files.emplace_back (spec.trackId, currentFolder.getChildFile (spec.fileStem + ".wav"));
-        hasDrums = hasDrums || spec.source.kind == tl::SourceKind::instrument;
     }
 
-    for (const auto& r : recorded)
+    // Uma .mid por faixa de instrumento, só com as notas do slot dela (canal original).
+    bool midiOk = true;
+    for (const auto& spec : currentMeta.tracks)
     {
-        if ((int) r.slot != midiSlot)
-            continue;   // por enquanto só a 1ª faixa de instrumento vira .mid
-        TakeEvent e;
-        e.timeSec = (double) r.samplePos / recordSampleRate;
-        e.size = r.size;
-        for (int i = 0; i < 3; ++i)
-            e.data[i] = r.data[i];
-        take->events.push_back (e);
+        if (spec.source.kind != tl::SourceKind::instrument)
+            continue;
+        std::vector<TakeEvent> events;
+        for (const auto& r : recorded)
+        {
+            if ((int) r.slot != spec.slot)
+                continue;
+            TakeEvent e;
+            e.timeSec = (double) r.samplePos / recordSampleRate;
+            e.size = r.size;
+            for (int i = 0; i < 3; ++i)
+                e.data[i] = r.data[i];
+            events.push_back (e);
+        }
+        midiOk = takefiles::writeMidiFile (currentFolder.getChildFile (spec.fileStem + ".mid"), events,
+                                           currentMeta.bpm, spec.fileStem, currentMeta.beatsPerBar) && midiOk;
+        take->events.insert (take->events.end(), events.begin(), events.end());
     }
+    std::stable_sort (take->events.begin(), take->events.end(),
+                      [] (const TakeEvent& a, const TakeEvent& b) { return a.timeSec < b.timeSec; });
     take->durationSec = juce::jmax (duration, take->events.empty() ? 0.0 : take->events.back().timeSec);
-
-    const bool midiOk = ! hasDrums
-                     || takefiles::writeMidiFile (currentFolder.getChildFile ("bateria.mid"), take->events,
-                                                  currentMeta.bpm, "Bateria", currentMeta.beatsPerBar);
 
     const auto droppedMidi = engine.getRecordedMidiDropped() - midiDroppedAtStart;
 
@@ -326,14 +333,6 @@ void Recorder::finishRecording()
     root->setProperty ("notas", take->noteCount);
 
     juce::Array<juce::var> tracks;
-    if (hasDrums)
-    {
-        auto* t = new juce::DynamicObject();
-        t->setProperty ("tipo", "midi");
-        t->setProperty ("nome", "Bateria");
-        t->setProperty ("arquivo", "bateria.mid");
-        tracks.add (juce::var (t));
-    }
     for (size_t k = 0; k < currentMeta.tracks.size(); ++k)
     {
         const auto& spec = currentMeta.tracks[k];
@@ -363,6 +362,7 @@ void Recorder::finishRecording()
                 break;
             case tl::SourceKind::instrument:
                 t->setProperty ("plugin", currentMeta.plugin);
+                t->setProperty ("arquivoMidi", spec.fileStem + ".mid");
                 t->setProperty ("latenciaPluginCompensadaAmostras", latency);
                 break;
             case tl::SourceKind::none:
@@ -386,7 +386,7 @@ void Recorder::finishRecording()
         message (L"Gravação salva, mas com perdas (áudio: " + juce::String ((juce::int64) droppedAudio)
                      + " amostras, MIDI: " + juce::String ((int) droppedMidi) + L" eventos). O disco está lento?", true);
     else if (! midiOk)
-        message (L"Áudio salvo, mas não foi possível gravar o bateria.mid.", true);
+        message (L"Áudio salvo, mas não foi possível gravar o .mid de uma faixa.", true);
     else
         message (L"Gravação salva: " + currentFolder.getFileName() + " (" + juce::String (lastTake->noteCount)
                  + L" notas, " + juce::String (lastTake->durationSec, 1).replaceCharacter ('.', ',') + " s)");

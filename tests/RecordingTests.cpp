@@ -10,9 +10,11 @@
 #include "rec/TakeFiles.h"
 #include "capture/AppCaptures.h"
 #include "capture/LoopbackStream.h"
+#include "engine/MidiInputRouter.h"
 #include "TestHelpers.h"
 
 #include <algorithm>
+#include <array>
 #include <thread>
 #include <vector>
 
@@ -994,11 +996,17 @@ public:
             const auto hitsB = impulsesInWav (dir.getChildFile ("b.wav"), total);
             expect (hitsB == std::vector<int> { 2 * testBlock, 7 * testBlock }, L"slot 2 alinhado ao próprio MIDI");
 
-            std::vector<int> notes;
-            for (const auto& e : takefiles::readMidiFile (dir.getChildFile ("bateria.mid")))
-                if ((e.data[0] & 0xF0) == 0x90 && e.data[2] > 0)
-                    notes.push_back (e.data[1]);
-            expect (notes == std::vector<int> { 38, 38 }, L"bateria.mid só com a 1ª faixa de instrumento");
+            for (const auto* stem : { "a", "b" })
+            {
+                std::vector<int> notes;
+                for (const auto& e : takefiles::readMidiFile (dir.getChildFile (juce::String (stem) + ".mid")))
+                    if ((e.data[0] & 0xF0) == 0x90 && e.data[2] > 0)
+                        notes.push_back (e.data[1]);
+                // a: slot 0 sem mapeamento (38); b: slot 2 remapeado (38 -> 42)
+                const std::vector<int> expected { *stem == 'a' ? 38 : 42, *stem == 'a' ? 38 : 42 };
+                expect (notes == expected, juce::String (stem) + L".mid só com as notas do próprio slot");
+            }
+            expect (! dir.getChildFile ("bateria.mid").existsAsFile(), L"sem bateria.mid");
             dir.deleteRecursively();
         }
 
@@ -1062,6 +1070,61 @@ public:
 
 static RecordingSyncTest recordingSyncTest;
 static AppSlotsTest appSlotsTest;
+
+class MidiSlotsTest final : public juce::UnitTest
+{
+public:
+    MidiSlotsTest() : juce::UnitTest (L"Slots das entradas MIDI", "midi") {}
+
+    void runTest() override
+    {
+        using Slots = std::array<juce::String, maxMidiInputs>;
+        const auto join = [] (const Slots& s)
+        {
+            juce::StringArray a;
+            for (const auto& x : s)
+                a.add (x);
+            return a.joinIntoString ("|");
+        };
+
+        beginTest (L"estáveis, sem repetidos, ignora pc e vazio");
+        {
+            auto slots = assignMidiSlots (Slots {}, { "x", "pc", "", "y", "x" });
+            expect (slots[0] == "x" && slots[1] == "y" && slots[2].isEmpty(), join (slots));
+
+            // x sai, z entra: y mantém o índice; z ocupa o primeiro livre.
+            slots = assignMidiSlots (slots, { "y", "z" });
+            expect (slots[0] == "z" && slots[1] == "y" && slots[2].isEmpty(), join (slots));
+
+            // x volta: y e z não mudam de lugar.
+            slots = assignMidiSlots (slots, { "x", "y", "z" });
+            expect (slots[0] == "z" && slots[1] == "y" && slots[2] == "x", join (slots));
+
+            slots = assignMidiSlots (slots, {});
+            for (const auto& s : slots)
+                expect (s.isEmpty());
+        }
+
+        beginTest (L"no máximo 8; quem continua não é expulso");
+        {
+            juce::StringArray ten;
+            for (int i = 0; i < 10; ++i)
+                ten.add ("d" + juce::String (i));
+            auto slots = assignMidiSlots (Slots {}, ten);
+            int used = 0;
+            for (const auto& s : slots)
+                used += s.isNotEmpty() ? 1 : 0;
+            expectEquals (used, 8);
+            expect (slots[7] == "d7" && ! juce::StringArray (join (slots)).contains ("d8"), join (slots));
+
+            juce::StringArray swapped { "d9", "d3" };
+            slots = assignMidiSlots (slots, swapped);
+            expect (slots[3] == "d3" && slots[0] == "d9", join (slots));
+        }
+    }
+};
+
+static MidiSlotsTest midiSlotsTest;
 static TakeFilesTest takeFilesTest;
 static MixerTest mixerTest;
 static InstrumentTracksTest instrumentTracksTest;

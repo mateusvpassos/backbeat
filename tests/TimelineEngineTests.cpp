@@ -476,7 +476,8 @@ public:
                     expect (take->files[1].second.existsAsFile());
                 }
                 expect (take->folder == dir);
-                expect (dir.getChildFile ("bateria.mid").existsAsFile(), L"faixa de bateria armada: bateria.mid");
+                expect (dir.getChildFile ("t1.mid").existsAsFile(), L"faixa de instrumento armada: t1.mid");
+                expect (! dir.getChildFile ("Guitarra.mid").existsAsFile(), L"entrada não gera .mid");
                 expect (dir.getChildFile ("sessao.json").existsAsFile());
             }
         }
