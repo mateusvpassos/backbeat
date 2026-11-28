@@ -66,6 +66,9 @@ public:
     // Abre um projeto (Projeto › Abrir; no --shot, --projeto=<pasta>, só leitura).
     bool openProject (const juce::File& folder);
 
+    // Conteúdo do diálogo Configurações de áudio (engrenagem); também usado pelo --shot --configuracoes.
+    std::unique_ptr<juce::Component> createAudioSettingsPanel();
+
 private:
     // Mapeamento (F2)
     void loadCatalog (const juce::File& kitFile);

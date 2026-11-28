@@ -1,6 +1,7 @@
 #include "ui/TransportBar.h"
 
 #include "ui/BeatIndicator.h"
+#include "ui/Icons.h"
 #include "ui/LevelMeter.h"
 #include "ui/ShellModel.h"
 #include "ui/Theme.h"
@@ -96,7 +97,7 @@ TransportBar::TransportBar (TransportControl& c)
     masterSlider.setTextValueSuffix (" dB");
     masterSlider.textFromValueFunction = [] (double v)
     {
-        return v <= -59.95 ? juce::String (L"-∞") : juce::String (v, 1).replaceCharacter ('.', ',');
+        return v <= -59.95 ? juce::String (L"-∞") : juce::String (v, 1);
     };
     masterSlider.setTooltip (L"Volume master: tudo o que sai pela interface (duplo clique: 0 dB). Não muda a gravação.");
     masterSlider.setWantsKeyboardFocus (false);
@@ -165,6 +166,7 @@ void TransportBar::paint (juce::Graphics& g)
     g.setColour (theme::border);
     g.fillRect (0, 0, getWidth(), 1);
     g.fillRect (separatorX, 20, 1, getHeight() - 40);
+    icons::draw (g, "volume", masterIcon, theme::muted);
 }
 
 void TransportBar::resized()
@@ -181,12 +183,14 @@ void TransportBar::resized()
 
     // Janela estreita (barra < 1200px): medidores e volume mais curtos e sem o rótulo "Contagem".
     const bool narrow = getWidth() < 1200;
-    const int meterW = narrow ? 80 : meterWidth, masterW = narrow ? 80 : masterWidth;
+    const int meterW = narrow ? 70 : meterWidth, masterW = narrow ? 70 : masterWidth;
     auto meters = r.removeFromRight (meterW);
     meterL->setBounds (meters.getX(), cy - 11, meterW, 8);
     meterR->setBounds (meters.getX(), cy + 3, meterW, 8);
     r.removeFromRight (10);
     masterSlider.setBounds (r.removeFromRight (masterW).withSizeKeepingCentre (masterW, 20));
+    r.removeFromRight (6);
+    masterIcon = r.removeFromRight (16).withSizeKeepingCentre (16, 16).toFloat();   // alto-falante: volume master
     r.removeFromRight (pad);
 
     place (rewindButton, btnSize, btnSize, 6);

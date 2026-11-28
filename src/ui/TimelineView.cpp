@@ -74,7 +74,7 @@ public:
         volume.setTextValueSuffix (" dB");
         volume.textFromValueFunction = [] (double v)
         {
-            return v <= minDb + 0.05 ? juce::String (L"-∞") : juce::String (v, 1).replaceCharacter ('.', ',');
+            return v <= minDb + 0.05 ? juce::String (L"-∞") : juce::String (v, 1);
         };
         volume.setTooltip (L"Volume da faixa (duplo clique: 0 dB). Só muda o que você ouve.");
         volume.setWantsKeyboardFocus (false);
@@ -279,8 +279,9 @@ void TimelineView::setTrackLevel (int trackIndex, float linearPeak, bool clipped
         headers[(size_t) trackIndex]->setLevel (linearPeak, clipped);
 }
 
-void TimelineView::setEditLocked (bool locked)
+void TimelineView::setEditLocked (bool locked, bool recording)
 {
+    recordingLocked = recording;
     if (locked == editLocked)
         return;
     editLocked = locked;
@@ -519,11 +520,11 @@ bool TimelineView::handleShortcut (const juce::KeyPress& key)
     if (mods.isCommandDown() && ! mods.isAltDown() && ! fKey)
     {
         const auto c = juce::CharacterFunctions::toLowerCase ((juce::juce_wchar) code);
-        if (editLocked && (c == 'z' || c == 'y'))
+        if (recordingLocked && (c == 'z' || c == 'y'))
         {
-            // Desfazer pode recriar/apagar faixas ou trocar origens: só parado.
+            // Desfazer pode recriar/apagar faixas ou trocar origens: gravando, não (tocando pode).
             if (onStatus)
-                onStatus (L"Pare a reprodução ou a gravação para desfazer ou refazer.");
+                onStatus (L"Pare a gravação para desfazer ou refazer.");
             return true;
         }
         if (c == 'z' && ! mods.isShiftDown())

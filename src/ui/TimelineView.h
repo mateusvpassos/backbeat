@@ -51,9 +51,9 @@ public:
     void setTrackLevel (int trackIndex, float linearPeak, bool clipped);
     void zoomToFit();
     void refreshTrackCaptions() { syncHeaders(); }   // dispositivo, plugin ou captura mudou
-    // Tocando ou gravando: origem, apagar faixa e desfazer/refazer ficam travados (o slot de um programa não
-    // pode mudar no meio de um take).
-    void setEditLocked (bool);
+    // Tocando ou gravando: origem e apagar faixa ficam travados (o slot de um programa não pode mudar no meio
+    // de um take). Gravando: também desfazer/refazer.
+    void setEditLocked (bool locked, bool recording);
     void tick();
     void markDirty() noexcept { dirty = true; }
 
@@ -149,7 +149,7 @@ private:
 
     tl::SamplePos lastPlayhead = -1;
     bool dirty = true;
-    bool editLocked = false;
+    bool editLocked = false, recordingLocked = false;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (TimelineView)
 };

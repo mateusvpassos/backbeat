@@ -418,40 +418,6 @@ void BackbeatLookAndFeel::drawLinearSlider (juce::Graphics& g, int x, int y, int
         return;
     }
 
-    if (style == juce::Slider::LinearVertical)
-    {
-        // Fader do mixer: trilho fino com o preenchimento na cor da faixa e capa retangular.
-        const auto trackColour = s.findColour (juce::Slider::trackColourId);
-        const float cx = (float) x + (float) w * 0.5f;
-        const juce::Rectangle<float> track (cx - 2.5f, (float) y, 5.0f, (float) h);
-        g.setColour (field.withMultipliedAlpha (alpha));
-        g.fillRoundedRectangle (track, 2.5f);
-        g.setColour (border.withMultipliedAlpha (alpha));
-        g.drawRoundedRectangle (track, 2.5f, 1.0f);
-
-        g.setColour (trackColour.withMultipliedAlpha (alpha * 0.85f));
-        g.fillRoundedRectangle (track.withTop (pos), 2.5f);
-
-        // marca do 0 dB, se o slider disser onde fica
-        if (s.getProperties().contains ("unityPos"))
-        {
-            const float unity = (float) s.getPositionOfValue ((double) s.getProperties()["unityPos"]);
-            g.setColour (dim);
-            g.fillRect (cx - 9.0f, unity, 18.0f, 1.0f);
-        }
-
-        const juce::Rectangle<float> cap (cx - 13.0f, pos - 7.0f, 26.0f, 14.0f);
-        g.setColour (juce::Colours::black.withAlpha (0.45f));
-        g.fillRoundedRectangle (cap.translated (0.0f, 1.5f), 4.0f);
-        g.setColour (surfaceHover.withMultipliedAlpha (alpha));
-        g.fillRoundedRectangle (cap, 4.0f);
-        g.setColour (border2.withMultipliedAlpha (alpha));
-        g.drawRoundedRectangle (cap, 4.0f, 1.0f);
-        g.setColour (text.withMultipliedAlpha (alpha * 0.8f));
-        g.fillRect (cap.getX() + 6.0f, pos - 0.5f, cap.getWidth() - 12.0f, 1.0f);
-        return;
-    }
-
     LookAndFeel_V4::drawLinearSlider (g, x, y, w, h, pos, minPos, maxPos, style, s);
 }
 

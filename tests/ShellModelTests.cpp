@@ -72,6 +72,20 @@ public:
             expectEquals (uniqueFileStem ("Com3", {}), juce::String ("Com3-faixa"));
             expectEquals (uniqueFileStem ("lpt9", {}), juce::String ("lpt9-faixa"));
             expectEquals (uniqueFileStem ("COM10", {}), juce::String ("COM10"));
+            expectEquals (uniqueFileStem ("nul.mix", {}), juce::String ("nul-faixa.mix"));
+            expectEquals (uniqueFileStem ("Aux.final.v2", {}), juce::String ("Aux-faixa.final.v2"));
+            expectEquals (uniqueFileStem ("con .x", {}), juce::String ("con-faixa.x"));
+            expectEquals (uniqueFileStem ("conserto.mix", {}), juce::String ("conserto.mix"));
+            {
+                const auto longName = juce::String::repeatedString ("a", 100);
+                expectEquals (uniqueFileStem (longName, {}).length(), 80);
+                const auto first = uniqueFileStem (longName, {});
+                const auto second = uniqueFileStem (longName, { first });
+                expectEquals (second.length(), 80);
+                expect (second.endsWith ("-2"), second);
+                expectEquals (uniqueFileStem (juce::String::repeatedString ("b", 79) + " c", {}),
+                              juce::String::repeatedString ("b", 79));   // corte em espaço é aparado
+            }
             expectEquals (uniqueFileStem ("console", {}), juce::String ("console"));
             expectEquals (uniqueFileStem (L"Ação", {}), juce::String (L"Ação"));
         }

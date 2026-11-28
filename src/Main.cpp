@@ -148,7 +148,7 @@ public:
     }
 
 private:
-    // Print sem janela: --shot=<png> [--modo=<id>] [--tamanho=<L>x<A>] [--projeto=<pasta>]. Monta a tela fora do desktop
+    // Print sem janela: --shot=<png> [--modo=<id>] [--tamanho=<L>x<A>] [--projeto=<pasta>] [--configuracoes]. Monta a tela fora do desktop
     // (sem dispositivos), deixa o timer rodar um pouco, salva o PNG e sai. Para conferir o layout.
     void renderShot (const juce::File& png)
     {
@@ -173,7 +173,17 @@ private:
 
         juce::Timer::callAfterDelay (projeto.isNotEmpty() ? 1500 : 400, [this, png]
         {
-            const auto image = shotComponent->createComponentSnapshot (shotComponent->getLocalBounds(), true, 1.0f);
+            // --configuracoes: o conteúdo do diálogo da engrenagem em vez da janela principal.
+            juce::Image image;
+            if (juce::JUCEApplicationBase::getCommandLineParameterArray().contains ("--configuracoes"))
+            {
+                auto settingsPanel = shotComponent->createAudioSettingsPanel();
+                image = settingsPanel->createComponentSnapshot (settingsPanel->getLocalBounds(), true, 1.0f);
+            }
+            else
+            {
+                image = shotComponent->createComponentSnapshot (shotComponent->getLocalBounds(), true, 1.0f);
+            }
             png.deleteFile();
             png.getParentDirectory().createDirectory();
             bool ok = false;

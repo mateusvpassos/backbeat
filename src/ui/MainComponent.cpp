@@ -125,7 +125,7 @@ MainComponent::MainComponent (bool previewOnly)
     styleBody (lastNoteDetail);
     styleCaption (lastOtherLabel, {});
 
-    styleCaption (outputPairLabel, L"Saída");
+    styleCaption (outputPairLabel, L"Canais de saída do Backbeat");
     styleCaption (compensationLabel, L"Ajuste fino das entradas");
     styleCaption (compensationInfo, {});
     compensationInfo.setFont (theme::mono (11.5f));
@@ -371,6 +371,8 @@ MainComponent::MainComponent (bool previewOnly)
 MainComponent::~MainComponent()
 {
     stopTimer();
+    if (settingsDialog != nullptr)   // usa widgets e o deviceManager daqui: fecha antes
+        delete settingsDialog.getComponent();
     job.reset(); // cancela uma importação/exportação em andamento
     deviceManager.removeChangeListener (this);
     projectEditor.removeChangeListener (this);
@@ -510,11 +512,28 @@ void MainComponent::showAudioSettings()
         return;
     }
 
-    // Dispositivo do JUCE em cima; embaixo, em duas colunas, saída + ajuste fino das entradas e o status das
-    // capturas de programa. Esses widgets são do MainComponent: o painel só os empresta (o destrutor do
-    // Component os solta sem apagar).
-    struct Panel final : public juce::Component
+    juce::DialogWindow::LaunchOptions options;
+    options.content.setOwned (createAudioSettingsPanel().release());
+    options.dialogTitle = L"Configurações de áudio";
+    options.dialogBackgroundColour = panel;
+    options.useNativeTitleBar = true;
+    options.resizable = false;
+    if (auto* dialog = options.launchAsync())
     {
+        darkTitleBar (*dialog);
+        settingsDialog = dialog;
+    }
+}
+
+std::unique_ptr<juce::Component> MainComponent::createAudioSettingsPanel()
+{
+    // Dispositivo do JUCE em cima; embaixo, em duas colunas, saída + ajuste fino das entradas e o status das
+    // capturas de programa (até 4 linhas). Esses widgets são do MainComponent: o painel só os empresta (o
+    // destrutor do Component os solta sem apagar).
+    struct Panel final : public juce::Component, private juce::ComponentListener
+    {
+        const int width = 680, bottomHeight = 224;   // seção de baixo: 24 + colunas + 16
+
         Panel (juce::AudioDeviceManager& dm, MainComponent& o)
             : owner (o), selector (dm, 0, 8, 2, 8, false, false, false, false)
         {
@@ -523,20 +542,31 @@ void MainComponent::showAudioSettings()
                      &o.outputPairLabel, &o.outputCombo, &o.compensationLabel, &o.compensationSlider, &o.compensationInfo,
                      &o.captureHeader, &o.captureStatusLabel, &o.captureTipLabel })
                 addAndMakeVisible (c);
-            setSize (680, 630);
+            // O seletor do JUCE ajusta a própria altura ao conteúdo (driver, canais): o painel acompanha.
+            selector.setSize (width, 360);
+            selector.addComponentListener (this);
+            setSize (width, selector.getHeight() + bottomHeight);
+        }
+
+        ~Panel() override { selector.removeComponentListener (this); }
+
+        void componentMovedOrResized (juce::Component&, bool, bool wasResized) override
+        {
+            if (wasResized)
+                setSize (width, selector.getHeight() + bottomHeight);
         }
 
         void paint (juce::Graphics& g) override
         {
+            g.fillAll (theme::panel);
             g.setColour (theme::border);
             g.fillRect (16, selector.getBottom() + 8, getWidth() - 32, 1);
         }
 
         void resized() override
         {
-            auto r = getLocalBounds();
-            selector.setBounds (r.removeFromTop (420));
-            r = r.withTrimmedTop (24).reduced (24, 0).withTrimmedBottom (16);
+            selector.setBounds (0, 0, getWidth(), selector.getHeight());
+            auto r = getLocalBounds().withTop (selector.getBottom()).withTrimmedTop (24).reduced (24, 0).withTrimmedBottom (16);
             const int colW = (r.getWidth() - 32) / 2;
             auto left = r.removeFromLeft (colW);
             r.removeFromLeft (32);
@@ -551,7 +581,7 @@ void MainComponent::showAudioSettings()
             owner.compensationInfo.setBounds (left.removeFromTop (54));
 
             owner.captureHeader.setBounds (right.removeFromTop (20));
-            owner.captureStatusLabel.setBounds (right.removeFromTop (44));
+            owner.captureStatusLabel.setBounds (right.removeFromTop (4 * 18 + 6));   // até 4 programas
             right.removeFromTop (6);
             owner.captureTipLabel.setBounds (right);
         }
@@ -562,18 +592,7 @@ void MainComponent::showAudioSettings()
 
     updateCaptureStatus();
     updateCompensationInfo();
-
-    juce::DialogWindow::LaunchOptions options;
-    options.content.setOwned (new Panel (deviceManager, *this));
-    options.dialogTitle = L"Configurações de áudio";
-    options.dialogBackgroundColour = panel;
-    options.useNativeTitleBar = true;
-    options.resizable = false;
-    if (auto* dialog = options.launchAsync())
-    {
-        darkTitleBar (*dialog);
-        settingsDialog = dialog;
-    }
+    return std::make_unique<Panel> (deviceManager, *this);
 }
 
 void MainComponent::changeListenerCallback (juce::ChangeBroadcaster* source)
@@ -637,8 +656,9 @@ void MainComponent::updateDeviceStatus()
     {
         deviceLabel.setText (L"Nenhum dispositivo de áudio aberto", juce::dontSendNotification);
         deviceLabel.setColour (juce::Label::textColourId, errorColour);
-        latencyLabel.setText ({}, juce::dontSendNotification);
-        perfLabel.setText ({}, juce::dontSendNotification);
+        latencyLabel.setText (L"Nenhum dispositivo de áudio aberto.", juce::dontSendNotification);
+        perfLabel.setText (L"Escolha a interface na engrenagem (Configurações de áudio), no canto inferior esquerdo.",
+                           juce::dontSendNotification);
         return;
     }
 
@@ -1853,7 +1873,7 @@ void MainComponent::updateTransportUi()
     // Tocando ou gravando: nada de criar/apagar faixas nem trocar origem (o slot de um programa ou a ordem
     // das faixas não pode mudar no meio de um take).
     addTrackButton.setEnabled (transportIdle());
-    timeline->setEditLocked (! transportIdle());
+    timeline->setEditLocked (! transportIdle(), ! idle);
 
     if (recorder.getState() == Recorder::State::recording && ! recorder.isCountingIn() && timerTicks % 30 == 0)
     {
@@ -2632,7 +2652,7 @@ void MainComponent::exportTimeline()
                               + juce::String (r.tracksUsed) + (r.tracksUsed == 1 ? " faixa, " : " faixas, ")
                               + juce::String (r.seconds, 1).replaceCharacter ('.', ',') + " s)";
             if (r.appliedGain < 1.0f)
-                text << L" · abaixada " << juce::String (juce::Decibels::gainToDecibels (r.appliedGain), 1).replaceCharacter ('.', ',')
+                text << L" · abaixada " << juce::String (juce::Decibels::gainToDecibels (r.appliedGain), 1)
                      << L" dB para não clipar";
             setStatus (text);
             juce::Logger::writeToLog ("mixagem exportada: " + r.file.getFullPathName());

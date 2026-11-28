@@ -124,23 +124,34 @@ juce::String uniqueFileStem (const juce::String& trackName, const juce::StringAr
         clean += juce::String::charToString (c);
         lastWasSpace = c == ' ';
     }
-    while (clean.endsWithChar (' ') || clean.endsWithChar ('.'))
-        clean = clean.dropLastCharacters (1);
+    constexpr int maxLength = 80;
+    const auto trimEnd = [] (juce::String s)
+    {
+        while (s.endsWithChar (' ') || s.endsWithChar ('.'))
+            s = s.dropLastCharacters (1);
+        return s;
+    };
+    clean = trimEnd (clean.substring (0, maxLength));
     if (clean.isEmpty())
         clean = "faixa";
 
+    // O Windows reserva o nome antes do primeiro ponto ("nul.mix" também é o dispositivo NUL).
     static const juce::StringArray reserved { "CON", "PRN", "AUX", "NUL",
                                               "COM1", "COM2", "COM3", "COM4", "COM5", "COM6", "COM7", "COM8", "COM9",
                                               "LPT1", "LPT2", "LPT3", "LPT4", "LPT5", "LPT6", "LPT7", "LPT8", "LPT9" };
-    if (reserved.contains (clean, true))
-        clean << "-faixa";
+    const auto base = clean.upToFirstOccurrenceOf (".", false, false);
+    if (reserved.contains (base.trimEnd(), true))
+        clean = trimEnd ((base.trimEnd() + "-faixa" + clean.substring (base.length())).substring (0, maxLength));
 
     const auto isTaken = [&taken] (const juce::String& name) { return taken.contains (name, true); };
     if (! isTaken (clean))
         return clean;
     for (int n = 2;; ++n)
-        if (const auto candidate = clean + "-" + juce::String (n); ! isTaken (candidate))
+    {
+        const auto suffix = "-" + juce::String (n);
+        if (const auto candidate = trimEnd (clean.substring (0, maxLength - suffix.length())) + suffix; ! isTaken (candidate))
             return candidate;
+    }
 }
 
 } // namespace bb

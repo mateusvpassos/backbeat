@@ -80,6 +80,7 @@ private:
     std::unique_ptr<BeatIndicator> beatIndicator;
     std::unique_ptr<LevelMeter> meterL, meterR;
     int separatorX = 0;
+    juce::Rectangle<float> masterIcon;
 };
 
 } // namespace bb
