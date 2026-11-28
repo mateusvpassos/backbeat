@@ -2302,6 +2302,7 @@ void MainComponent::showInstrumentMenu (juce::Component& target, const juce::Str
 
     // Entrada MIDI: dispositivos conectados (o da faixa, desligado, aparece marcado e desabilitado).
     const auto devices = MidiInputRouter::availableDevices();
+    midiDevices = devices;   // lista nova: o fallback por nome não desfaz a escolha de um dispositivo que mudou de id
     juce::PopupMenu inputs;
     bool found = false;
     for (int i = 0; i < juce::jmin (devices.size(), idPlugin - idDevice); ++i)
