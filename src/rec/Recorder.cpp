@@ -125,7 +125,7 @@ bool Recorder::startRecording (const juce::File& takeDir, const Metadata& meta, 
         slotUsed[spec.slot] = true;
 
         const auto stem = spec.fileStem.trim().toLowerCase();
-        const bool badName = stem.isEmpty() || spec.fileStem.containsAnyOf ("/\\:") || spec.fileStem.contains ("..")
+        const bool badName = stem.isEmpty() || spec.fileStem.containsAnyOf ("/\\:") || stem == ".."
                           || spec.fileStem.endsWithChar ('.') || spec.fileStem.endsWithChar (' ');
         if (badName || stems.contains (stem))
         {

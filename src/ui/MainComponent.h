@@ -15,7 +15,6 @@
 #include "timeline/ProjectEditor.h"
 #include "timeline/ProjectSession.h"
 #include "timeline/WaveformPeaks.h"
-#include "ui/ChannelStrip.h"
 #include "ui/LevelMeter.h"
 #include "ui/MappingWindow.h"
 #include "ui/ModeRail.h"
@@ -62,6 +61,7 @@ public:
     void setMetronomeOn (bool) override;
     void setCountInBars (int) override;
     void setLoopOn (bool) override;
+    void setMasterGainDb (double db, bool commit) override;
 
     // Abre um projeto (Projeto › Abrir; no --shot, --projeto=<pasta>, só leitura).
     bool openProject (const juce::File& folder);
@@ -79,12 +79,12 @@ private:
 
     // Gravação (F3)
     void updateTransportUi();
-    void applyChromeSettings();
     void updateCaptureStatus();             // status das capturas dos programas usados pelas faixas
 
-    // Mixer e entradas (F5)
+    // Volumes (master na barra, bateria na página Bateria) e entradas
     void setupMixer();
     void loadMixerSettings();
+    juce::StringArray inputChannelNames() const;   // pelo índice do canal do dispositivo; "" = inativo
     void updateInputCaptions();
     void syncEngineTracks();                // faixas da timeline -> canais de faixa do motor (slot i = faixa i)
     void updateCompensationInfo();
@@ -103,9 +103,13 @@ private:
     void updateProjectLabels();
     bool transportIdle() const;             // nem tocando nem gravando
     void seekTo (tl::SamplePos);            // clique na régua/timeline (tocando: para e volta a tocar dali)
-    juce::String sourceCaption (const tl::Source&) const;
+    TimelineView::SourceInfo describeSource (const tl::Source&) const;
+    // Menu de origem (cabeçalho da faixa e "Faixa"): Nenhuma / Bateria / Entrada ▸ / Programa ▸.
+    void showSourceMenu (juce::Component& target, const std::optional<tl::Source>& current,
+                         std::function<void (const tl::Source&)> onChosen);
+    void askOtherApp (std::function<void (const tl::Source&)> onChosen);
 
-    // Página Gravar: barra de ferramentas (Projeto, + Faixa, Importar áudio, Mixer, Exportar mix)
+    // Página Gravar: barra de ferramentas (Projeto, + Faixa, Importar áudio, Exportar mix)
     void showProjectMenu();
     void showAddTrackMenu();
     void newProject();
@@ -115,7 +119,6 @@ private:
     void chooseAudioToImport();
     void importAudio (const juce::StringArray& files);
     void exportTimeline();
-    void setMixerVisible (bool);
 
     // Metrônomo, contagem e exportação (F6)
     void setupMetronome();
@@ -140,6 +143,7 @@ private:
     // Persistência
     void saveDeviceState();
     bool audioFallback = false; // ASIO ocupado na abertura: WASAPI provisório, não salvo
+    juce::Component::SafePointer<juce::DialogWindow> settingsDialog;
     void savePluginState();
 
     // Interface
@@ -212,10 +216,11 @@ private:
     juce::ComboBox profileCombo;
     juce::TextButton mappingButton { "Mapeamento..." };
 
-    juce::Label chromeHeader, chromeStatusLabel, chromeTipLabel, chromeProcessLabel;
-    juce::ToggleButton chromeToggle { L"Capturar o áudio do Chrome" };
-    juce::TextEditor chromeProcessEditor;
-    juce::Rectangle<int> leftColumn, rightColumn, mixerArea, topArea, toolbarArea;
+    // Volume da bateria ao vivo (barramento do plugin), no painel Plugin da página Bateria.
+    juce::Label drumVolumeLabel;
+    juce::Slider drumVolumeSlider;
+    LevelMeter drumMeter;
+    juce::Rectangle<int> leftColumn, rightColumn, topArea, toolbarArea;
 
     juce::Label metronomeHeader, signatureLabel, metronomeVolumeLabel;
     juce::Slider metronomeVolumeSlider;
@@ -228,24 +233,24 @@ private:
     int countInBars = 1;
     bool metronomeSettingsDirty = false;   // BPM arrastado na barra: salvo pelo timer, não a cada passo
     float masterPeakL = 0.0f, masterPeakR = 0.0f;
+    bool masterClipped = false;
+    double masterDb = 0.0;                 // volume master (barra de transporte; mixer.masterDb)
 
     ModeRail rail;
     std::unique_ptr<TransportBar> transportBar;
     Mode mode = Mode::bateria;
 
-    // Página Gravar: timeline (o PeakCache vive mais que ela) e mixer das fontes ao vivo recolhível (F5).
+    // Página Gravar: timeline (o PeakCache vive mais que ela).
     tl::PeakCache peakCache { [this] { if (timeline != nullptr) timeline->markDirty(); } };
     std::unique_ptr<TimelineView> timeline;
     juce::Label pageTitle, pageInfo;
-    juce::TextButton projectButton { "Projeto" }, addTrackButton { "Faixa" }, importButton { L"Importar áudio" },
-                     mixerButton { "Mixer" };
-    bool mixerVisible = false;
+    juce::TextButton projectButton { "Projeto" }, addTrackButton { "Faixa" }, importButton { L"Importar áudio" };
 
-    juce::Label mixerHeader, outputPairLabel, compensationLabel, compensationInfo, mixerHint;
+    // Seção extra das Configurações de áudio (engrenagem): saída, ajuste fino das entradas e capturas.
+    // Os widgets moram aqui e são emprestados ao diálogo enquanto ele está aberto.
+    juce::Label outputPairLabel, compensationLabel, compensationInfo, captureHeader, captureStatusLabel, captureTipLabel;
     juce::ComboBox outputCombo;
     juce::Slider compensationSlider;
-    std::unique_ptr<ChannelStrip> drumStrip;   // volume do barramento da bateria ao vivo
-    std::unique_ptr<ChannelStrip> masterStrip;
     std::unique_ptr<juce::Drawable> logo;
 
     // Layout da família: barra do topo de 40px; título do painel, linha do .panel-head e conteúdo.

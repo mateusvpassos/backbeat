@@ -35,7 +35,7 @@ juce::String clipDisplayName (const tl::Clip& c)
 }
 
 // ---------------------------------------------------------------------------
-// Cabeçalho de faixa (260 x 92): ponto + nome + ● M S ⋯, origem, medidor
+// Cabeçalho de faixa (260 x 92): ponto + nome + ● M S ⋯, origem + ouvir, volume + medidor
 // ---------------------------------------------------------------------------
 
 class TimelineView::TrackHeader final : public juce::Component
@@ -54,25 +54,52 @@ public:
         styleSmallButton (arm, L"Armar: grava esta faixa no próximo ● (a origem decide o que entra)", theme::danger);
         styleSmallButton (mute, L"Mudo", theme::warn);
         styleSmallButton (solo, L"Solo", theme::accent);
+        monitor.getProperties().set ("icon", "headphones");
+        styleSmallButton (monitor, L"Ouvir a origem ao vivo (só o que você escuta; a gravação não muda)", theme::ok);
         more.getProperties().set ("icon", "more");
         more.getProperties().set ("variant", "ghost");
         more.setTooltip (L"Mais opções da faixa");
         more.setWantsKeyboardFocus (false);
 
-        arm.onClick  = [this] { owner.toggleArm (trackId); };
-        mute.onClick = [this] { owner.toggleMute (trackId); };
-        solo.onClick = [this] { owner.toggleSolo (trackId); };
-        more.onClick = [this] { showMenu(); };
+        source.getProperties().set ("align", "left");
+        source.setWantsKeyboardFocus (false);
 
-        caption.setFont (theme::font (11.5f));
-        caption.setColour (juce::Label::textColourId, theme::muted);
-        caption.setInterceptsMouseClicks (false, false);
+        volume.setSliderStyle (juce::Slider::LinearHorizontal);
+        volume.setTextBoxStyle (juce::Slider::NoTextBox, false, 0, 0);
+        volume.setRange (minDb, maxDb, 0.1);
+        volume.setSkewFactorFromMidPoint (-12.0);
+        volume.setDoubleClickReturnValue (true, 0.0);
+        volume.setScrollWheelEnabled (false);    // a roda rola a timeline
+        volume.setPopupDisplayEnabled (true, false, nullptr);
+        volume.setTextValueSuffix (" dB");
+        volume.textFromValueFunction = [] (double v)
+        {
+            return v <= minDb + 0.05 ? juce::String (L"-∞") : juce::String (v, 1).replaceCharacter ('.', ',');
+        };
+        volume.setTooltip (L"Volume da faixa (duplo clique: 0 dB). Só muda o que você ouve.");
+        volume.setWantsKeyboardFocus (false);
+        volume.onValueChange = [this]
+        {
+            if (owner.onGainPreview)
+                owner.onGainPreview (owner.trackIndexOf (trackId), volume.getValue());
+            if (! volume.isMouseButtonDown())   // duplo clique
+                owner.setTrackGain (trackId, volume.getValue());
+        };
+        volume.onDragEnd = [this] { owner.setTrackGain (trackId, volume.getValue()); };
 
-        for (auto* c : std::initializer_list<juce::Component*> { &name, &arm, &mute, &solo, &more, &caption, &meter })
+        arm.onClick     = [this] { owner.toggleArm (trackId); };
+        mute.onClick    = [this] { owner.toggleMute (trackId); };
+        solo.onClick    = [this] { owner.toggleSolo (trackId); };
+        monitor.onClick = [this] { owner.toggleMonitor (trackId); };
+        more.onClick    = [this] { showMenu(); };
+        source.onClick  = [this] { showSourceMenu(); };
+
+        for (auto* c : std::initializer_list<juce::Component*> { &name, &arm, &mute, &solo, &monitor, &more, &source,
+                                                                 &volume, &meter })
             addAndMakeVisible (c);
     }
 
-    void update (const tl::Track& t, bool isSelected, const juce::String& source)
+    void update (const tl::Track& t, bool isSelected, const SourceInfo& info, bool locked)
     {
         trackId = t.id;
         trackSource = t.source;
@@ -81,19 +108,35 @@ public:
             name.setText (t.name, juce::dontSendNotification);
         arm.setToggleState (t.armed, juce::dontSendNotification);
         arm.setEnabled (t.source.canRecord());
-        arm.setTooltip (! t.source.canRecord() ? juce::String (L"Faixa importada: não grava")
+        arm.setTooltip (! t.source.canRecord() ? juce::String (L"Sem origem: escolha uma para gravar")
                                                : juce::String (L"Armar: grava esta faixa no próximo ●"));
         mute.setToggleState (t.mute, juce::dontSendNotification);
         solo.setToggleState (t.solo, juce::dontSendNotification);
-        caption.setText (source, juce::dontSendNotification);
+        monitor.setToggleState (t.monitor, juce::dontSendNotification);
+        monitor.setVisible (t.source.canMonitor());
+
+        source.setButtonText (info.caption);
+        if (info.available)
+            source.getProperties().remove ("textColour");
+        else
+            source.getProperties().set ("textColour", (juce::int64) theme::danger.getARGB());
+        source.setEnabled (! locked);
+        source.setTooltip (locked ? juce::String (L"Pare a reprodução ou a gravação para trocar a origem")
+                                  : (info.tooltip.isNotEmpty() ? info.tooltip + "\n" : juce::String())
+                                        + L"Clique para trocar a origem");
+        editLocked = locked;
+
+        if (! volume.isMouseButtonDown())
+            volume.setValue (t.gainDb, juce::dontSendNotification);
         meter.setBarColour (colourOf (t.source));
+        resized();
         repaint();
     }
 
-    void setLevel (float peak)
+    void setLevel (float peak, bool clipped)
     {
         meter.setPeak (peak);
-        meter.setClipped (peak >= 1.0f);
+        meter.setClipped (clipped || peak >= 1.0f);
     }
 
     void paint (juce::Graphics& g) override
@@ -125,10 +168,21 @@ public:
         arm.setBounds (top.removeFromRight (24));
         top.removeFromRight (6);
         name.setBounds (top.withTrimmedLeft (-4));   // o Label tem 4px de borda interna
+
         r.removeFromTop (6);
-        caption.setBounds (r.removeFromTop (16).withTrimmedLeft (-4));
-        r.removeFromTop (8);
-        meter.setBounds (r.removeFromTop (6));
+        auto row = r.removeFromTop (22);
+        if (monitor.isVisible())
+        {
+            monitor.setBounds (row.removeFromRight (24));
+            row.removeFromRight (4);
+        }
+        source.setBounds (row);
+
+        r.removeFromTop (6);
+        row = r.removeFromTop (16);
+        volume.setBounds (row.removeFromLeft (124));
+        row.removeFromLeft (12);
+        meter.setBounds (row.withSizeKeepingCentre (row.getWidth(), 6));
     }
 
     void mouseDown (const juce::MouseEvent&) override { owner.selectTrack (trackId); }
@@ -136,11 +190,14 @@ public:
     juce::String trackId;
 
 private:
+    static constexpr double minDb = -60.0, maxDb = 6.0;
+
     void showMenu()
     {
         juce::PopupMenu menu;
         menu.addItem (1, L"Renomear");
-        menu.addItem (2, L"Apagar faixa");
+        menu.addItem (2, editLocked ? juce::String (L"Apagar faixa (pare antes)") : juce::String (L"Apagar faixa"),
+                      ! editLocked);
         juce::Component::SafePointer<TrackHeader> safe (this);
         menu.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (&more), [safe] (int id)
         {
@@ -153,11 +210,26 @@ private:
         });
     }
 
+    void showSourceMenu()
+    {
+        owner.selectTrack (trackId);
+        if (editLocked || ! owner.chooseSource)
+            return;
+        juce::Component::SafePointer<TimelineView> view (&owner);
+        const auto id = trackId;
+        owner.chooseSource (source, trackSource, [view, id] (const tl::Source& chosen)
+        {
+            if (view != nullptr)
+                view->changeTrackSource (id, chosen);
+        });
+    }
+
     TimelineView& owner;
     tl::Source trackSource;
-    bool selected = false;
-    juce::Label name, caption;
-    juce::TextButton arm, mute { "M" }, solo { "S" }, more;
+    bool selected = false, editLocked = false;
+    juce::Label name;
+    juce::TextButton arm, mute { "M" }, solo { "S" }, monitor, more, source;
+    juce::Slider volume;
     LevelMeter meter;
 };
 
@@ -201,10 +273,18 @@ void TimelineView::setAudioDir (const juce::File& dir)
     dirty = true;
 }
 
-void TimelineView::setTrackLevel (int trackIndex, float linearPeak)
+void TimelineView::setTrackLevel (int trackIndex, float linearPeak, bool clipped)
 {
     if (juce::isPositiveAndBelow (trackIndex, (int) headers.size()))
-        headers[(size_t) trackIndex]->setLevel (linearPeak);
+        headers[(size_t) trackIndex]->setLevel (linearPeak, clipped);
+}
+
+void TimelineView::setEditLocked (bool locked)
+{
+    if (locked == editLocked)
+        return;
+    editLocked = locked;
+    syncHeaders();
 }
 
 void TimelineView::changeListenerCallback (juce::ChangeBroadcaster*)
@@ -236,8 +316,8 @@ void TimelineView::syncHeaders()
     for (size_t i = 0; i < n; ++i)
     {
         const auto& t = p.tracks[i];
-        headers[i]->update (t, t.id == selectedTrackId,
-                            sourceCaption ? sourceCaption (t.source) : tl::sourceDefaultName (t.source));
+        const auto info = describeSource ? describeSource (t.source) : SourceInfo { tl::sourceDefaultName (t.source) };
+        headers[i]->update (t, t.id == selectedTrackId, info, editLocked);
     }
     layoutHeaders();
 }
@@ -374,7 +454,51 @@ void TimelineView::renameTrack (const juce::String& trackId, const juce::String&
 
 void TimelineView::deleteTrack (const juce::String& trackId)
 {
+    if (editLocked)   // apagar desloca os slots das faixas seguintes
+        return;
     editor.apply (L"Apagar faixa", [&] (tl::Project& p) { return tl::removeTrack (p, trackId); });
+}
+
+void TimelineView::toggleMonitor (const juce::String& trackId)
+{
+    editor.apply (L"Ouvir", [&] (tl::Project& p)
+    {
+        auto* t = tl::findTrack (p, trackId);
+        return t != nullptr && t->source.canMonitor() && (t->monitor = ! t->monitor, true);
+    });
+}
+
+void TimelineView::setTrackGain (const juce::String& trackId, double gainDb)
+{
+    const auto db = (float) gainDb;
+    editor.apply (L"Volume da faixa", [&] (tl::Project& p)
+    {
+        auto* t = tl::findTrack (p, trackId);
+        if (t == nullptr || std::abs (t->gainDb - db) < 0.01f)
+            return false;
+        t->gainDb = db;
+        return true;
+    });
+}
+
+void TimelineView::changeTrackSource (const juce::String& trackId, const tl::Source& source)
+{
+    if (editLocked)
+        return;
+    editor.apply (L"Trocar origem", [&] (tl::Project& p)
+    {
+        const auto* t = tl::findTrack (p, trackId);
+        return t != nullptr && ! (t->source == source) && tl::setTrackSource (p, trackId, source);
+    });
+}
+
+int TimelineView::trackIndexOf (const juce::String& trackId) const
+{
+    const auto& tracks = editor.project().tracks;
+    for (size_t i = 0; i < tracks.size(); ++i)
+        if (tracks[i].id == trackId)
+            return (int) i;
+    return -1;
 }
 
 // ---------------------------------------------------------------------------
@@ -395,6 +519,13 @@ bool TimelineView::handleShortcut (const juce::KeyPress& key)
     if (mods.isCommandDown() && ! mods.isAltDown() && ! fKey)
     {
         const auto c = juce::CharacterFunctions::toLowerCase ((juce::juce_wchar) code);
+        if (editLocked && (c == 'z' || c == 'y'))
+        {
+            // Desfazer pode recriar/apagar faixas ou trocar origens: só parado.
+            if (onStatus)
+                onStatus (L"Pare a reprodução ou a gravação para desfazer ou refazer.");
+            return true;
+        }
         if (c == 'z' && ! mods.isShiftDown())
         {
             if (! editor.undo() && onStatus)

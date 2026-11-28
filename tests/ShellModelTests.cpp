@@ -1,5 +1,7 @@
 #include "ui/ShellModel.h"
 
+#include "timeline/Project.h"
+
 namespace bb
 {
 
@@ -32,6 +34,47 @@ public:
         expectEquals (formatBarBeat (0.0, 120.0, 4), juce::String ("1.1"));
         expectEquals (formatBarBeat (2.5, 120.0, 4), juce::String ("2.2"));
         expectEquals (formatBarBeat (1.99, 120.0, 3), juce::String ("2.1"));
+        beginTest (L"texto da origem da faixa");
+        {
+            const juce::StringArray names { "In 1", "In 2", "", "In 4" };   // canal 3 inativo
+            expectEquals (sourceCaption (tl::drumsSource(), names, "SSD5"), juce::String (L"Bateria · SSD5"));
+            expectEquals (sourceCaption (tl::inputSource (0, 1), names, {}), juce::String (L"Entrada 1+2 · In 1 / In 2"));
+            expectEquals (sourceCaption (tl::inputSource (3), names, {}), juce::String (L"Entrada 4 · In 4"));
+            expectEquals (sourceCaption (tl::appSource ("chrome.exe"), names, {}), juce::String ("chrome.exe"));
+            expectEquals (sourceCaption (tl::Source{}, names, {}), juce::String (L"Sem origem"));
+            expect (sourceCaption (tl::inputSource (2), names, {}).contains (juce::String (L"indisponível")));
+            expect (sourceCaption (tl::inputSource (7), names, {}).contains (juce::String (L"indisponível")));
+            expect (sourceCaption (tl::inputSource (1, 2), names, {}).contains (juce::String (L"indisponível")));
+
+            expect (sourceAvailable (tl::inputSource (0, 1), names, false));
+            expect (! sourceAvailable (tl::inputSource (2), names, true));
+            expect (! sourceAvailable (tl::inputSource (9), names, true));
+            expect (sourceAvailable (tl::appSource ("chrome.exe"), names, true));
+            expect (! sourceAvailable (tl::appSource ("chrome.exe"), names, false));
+            expect (sourceAvailable (tl::drumsSource(), {}, false));
+            expect (sourceAvailable (tl::Source{}, {}, false));
+        }
+
+        beginTest (L"nome de arquivo da faixa");
+        {
+            expectEquals (uniqueFileStem (L"Voz: 1", {}), juce::String ("Voz 1"));
+            expectEquals (uniqueFileStem ("Voz", { "Voz" }), juce::String ("Voz-2"));
+            expectEquals (uniqueFileStem ("Voz", { "voz", "Voz-2" }), juce::String ("Voz-3"));
+            expectEquals (uniqueFileStem ("", {}), juce::String ("faixa"));
+            expectEquals (uniqueFileStem ("  ?*  ", {}), juce::String ("faixa"));
+            expectEquals (uniqueFileStem ("", { "faixa" }), juce::String ("faixa-2"));
+            expectEquals (uniqueFileStem (R"(a\b/c:d*e?f"g<h>i|j)", {}), juce::String ("a b c d e f g h i j"));
+            expectEquals (uniqueFileStem ("tab\there\x01x", {}), juce::String ("tab here x"));
+            expectEquals (uniqueFileStem ("  Guitarra   solo.. ", {}), juce::String ("Guitarra solo"));
+            expectEquals (uniqueFileStem ("..", {}), juce::String ("faixa"));
+            expectEquals (uniqueFileStem ("CON", {}), juce::String ("CON-faixa"));
+            expectEquals (uniqueFileStem ("nul", {}), juce::String ("nul-faixa"));
+            expectEquals (uniqueFileStem ("Com3", {}), juce::String ("Com3-faixa"));
+            expectEquals (uniqueFileStem ("lpt9", {}), juce::String ("lpt9-faixa"));
+            expectEquals (uniqueFileStem ("COM10", {}), juce::String ("COM10"));
+            expectEquals (uniqueFileStem ("console", {}), juce::String ("console"));
+            expectEquals (uniqueFileStem (L"Ação", {}), juce::String (L"Ação"));
+        }
     }
 };
 

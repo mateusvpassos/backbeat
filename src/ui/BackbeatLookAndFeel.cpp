@@ -211,6 +211,8 @@ void BackbeatLookAndFeel::drawButtonText (juce::Graphics& g, juce::TextButton& b
         c = b.getProperties().contains ("onColour") ? onColourOf (b, accent).brighter (0.35f) : accentText;
     else if (variant == "primary")
         c = juce::Colour (0xff071a3d);
+    else if (b.getProperties().contains ("textColour"))   // ex.: origem indisponível em vermelho
+        c = juce::Colour ((juce::uint32) (juce::int64) b.getProperties()["textColour"]);
     else if (variant == "ghost")
         c = muted;
 
@@ -243,7 +245,9 @@ void BackbeatLookAndFeel::drawButtonText (juce::Graphics& g, juce::TextButton& b
 
     g.setColour (c);
     g.setFont (font);
-    g.drawFittedText (b.getButtonText(), r, juce::Justification::centred, 1, 0.9f);
+    const bool alignLeft = b.getProperties()["align"].toString() == "left";
+    g.drawFittedText (b.getButtonText(), alignLeft ? r.withTrimmedLeft (2) : r,
+                      alignLeft ? juce::Justification::centredLeft : juce::Justification::centred, 1, 0.9f);
 }
 
 // .switch: trilho de 30x17 com bolinha de 13px.

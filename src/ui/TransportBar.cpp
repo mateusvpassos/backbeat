@@ -13,7 +13,8 @@ namespace
 {
     constexpr int pad = 16;
     constexpr int btnSize = 40;
-    constexpr int meterWidth = 180;
+    constexpr int meterWidth = 140;
+    constexpr int masterWidth = 100;
 }
 
 TransportBar::TransportBar (TransportControl& c)
@@ -84,9 +85,30 @@ TransportBar::TransportBar (TransportControl& c)
     meterL->setBarColour (theme::ok);
     meterR->setBarColour (theme::ok);
 
+    masterSlider.setSliderStyle (juce::Slider::LinearHorizontal);
+    masterSlider.setTextBoxStyle (juce::Slider::NoTextBox, false, 0, 0);
+    masterSlider.setRange (-60.0, 6.0, 0.1);
+    masterSlider.setSkewFactorFromMidPoint (-12.0);
+    masterSlider.setValue (0.0, juce::dontSendNotification);
+    masterSlider.setDoubleClickReturnValue (true, 0.0);
+    masterSlider.setScrollWheelEnabled (false);
+    masterSlider.setPopupDisplayEnabled (true, false, nullptr);
+    masterSlider.setTextValueSuffix (" dB");
+    masterSlider.textFromValueFunction = [] (double v)
+    {
+        return v <= -59.95 ? juce::String (L"-∞") : juce::String (v, 1).replaceCharacter ('.', ',');
+    };
+    masterSlider.setTooltip (L"Volume master: tudo o que sai pela interface (duplo clique: 0 dB). Não muda a gravação.");
+    masterSlider.setWantsKeyboardFocus (false);
+    masterSlider.onValueChange = [this]
+    {
+        control.setMasterGainDb (masterSlider.getValue(), ! masterSlider.isMouseButtonDown());   // duplo clique salva
+    };
+    masterSlider.onDragEnd = [this] { control.setMasterGainDb (masterSlider.getValue(), true); };
+
     for (juce::Component* comp : std::initializer_list<juce::Component*> {
              &rewindButton, &playButton, &recordButton, &loopButton, &clockLabel, &barLabel, &bpmLabel, &bpmField,
-             &signatureLabel, &metronomeButton, &countInLabel, &countInCombo,
+             &signatureLabel, &metronomeButton, &countInLabel, &countInCombo, &masterSlider,
              beatIndicator.get(), meterL.get(), meterR.get() })
         addAndMakeVisible (*comp);
 
@@ -94,6 +116,11 @@ TransportBar::TransportBar (TransportControl& c)
 }
 
 TransportBar::~TransportBar() = default;
+
+void TransportBar::setMasterDb (double db)
+{
+    masterSlider.setValue (db, juce::dontSendNotification);
+}
 
 void TransportBar::refresh()
 {
@@ -127,9 +154,9 @@ void TransportBar::refresh()
     beatIndicator->setState (bpb, inBar, s.countingIn, s.metronomeOn || s.countingIn);
 
     meterL->setPeak (s.peakL);
-    meterL->setClipped (s.peakL >= 1.0f);
+    meterL->setClipped (s.clipped || s.peakL >= 1.0f);
     meterR->setPeak (s.peakR);
-    meterR->setClipped (s.peakR >= 1.0f);
+    meterR->setClipped (s.clipped || s.peakR >= 1.0f);
 }
 
 void TransportBar::paint (juce::Graphics& g)
@@ -152,9 +179,14 @@ void TransportBar::resized()
         r.removeFromLeft (w + gapAfter);
     };
 
-    auto meters = r.removeFromRight (meterWidth);
-    meterL->setBounds (meters.getX(), cy - 11, meterWidth, 8);
-    meterR->setBounds (meters.getX(), cy + 3, meterWidth, 8);
+    // Janela estreita (barra < 1200px): medidores e volume mais curtos e sem o rótulo "Contagem".
+    const bool narrow = getWidth() < 1200;
+    const int meterW = narrow ? 80 : meterWidth, masterW = narrow ? 80 : masterWidth;
+    auto meters = r.removeFromRight (meterW);
+    meterL->setBounds (meters.getX(), cy - 11, meterW, 8);
+    meterR->setBounds (meters.getX(), cy + 3, meterW, 8);
+    r.removeFromRight (10);
+    masterSlider.setBounds (r.removeFromRight (masterW).withSizeKeepingCentre (masterW, 20));
     r.removeFromRight (pad);
 
     place (rewindButton, btnSize, btnSize, 6);
@@ -169,7 +201,9 @@ void TransportBar::resized()
     place (bpmField, 56, 30, 6);
     place (signatureLabel, 34, 20, 14);
     place (metronomeButton, 116, 32, 12);
-    place (countInLabel, 62, 20, 4);
+    countInLabel.setVisible (! narrow);
+    if (! narrow)
+        place (countInLabel, 62, 20, 4);
     place (countInCombo, juce::jmax (0, juce::jmin (132, r.getWidth())), 30, 14);   // janela estreita: encolhe
     // Janela estreita (mínimo 1100px): sem espaço, o indicador de tempo some em vez de encolher ou sobrepor.
     beatIndicator->setVisible (r.getWidth() >= 80);

@@ -22,6 +22,7 @@ struct TransportSnapshot
     bool metronomeOn = false;
     int countInBars = 0;
     float peakL = 0.0f, peakR = 0.0f;   // já consumidos (take*Peak)
+    bool clipped = false;               // takeMasterClip
     std::int64_t beat = 0;              // AudioEngine::getMetronomeBeat
 };
 
@@ -38,6 +39,7 @@ public:
     virtual void setMetronomeOn (bool) = 0;
     virtual void setCountInBars (int) = 0;
     virtual void setLoopOn (bool) = 0;
+    virtual void setMasterGainDb (double db, bool commit) = 0;   // commit = soltou o slider (salvar)
 };
 
 // Barra de transporte fixa (64px) no rodapé do Studio.
@@ -61,6 +63,7 @@ public:
     ~TransportBar() override;
 
     void refresh();   // chamado pelo timer do MainComponent
+    void setMasterDb (double db);   // valor inicial do volume master (sem avisar)
 
     void paint (juce::Graphics&) override;
     void resized() override;
@@ -71,6 +74,7 @@ private:
     juce::TextButton rewindButton, playButton, recordButton, loopButton, metronomeButton;
     juce::Label clockLabel, barLabel, bpmLabel, signatureLabel, countInLabel;
     FocusWheelSlider bpmField;
+    juce::Slider masterSlider;      // volume master, ao lado do medidor de saída
     bool lastPlaying = false;
     juce::ComboBox countInCombo;
     std::unique_ptr<BeatIndicator> beatIndicator;

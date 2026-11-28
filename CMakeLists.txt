@@ -85,7 +85,6 @@ target_sources(Backbeat PRIVATE
     src/ui/BackbeatLookAndFeel.cpp
     src/ui/Icons.cpp
     src/ui/WindowChrome.cpp
-    src/ui/ChannelStrip.cpp
     src/ui/AboutWindow.cpp
     src/ui/BeatIndicator.cpp
     src/ui/MappingWindow.cpp

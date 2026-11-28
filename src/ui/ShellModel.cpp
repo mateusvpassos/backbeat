@@ -64,4 +64,83 @@ juce::String formatBarBeat (double seconds, double bpm, int beatsPerBar)
     return juce::String (beats / perBar + 1) + "." + juce::String (beats % perBar + 1);
 }
 
+namespace
+{
+    juce::String channelName (const juce::StringArray& names, int channel)
+    {
+        return juce::isPositiveAndBelow (channel, names.size()) ? names[channel].trim() : juce::String();
+    }
+}
+
+juce::String sourceCaption (const tl::Source& s, const juce::StringArray& inputNames, const juce::String& pluginName)
+{
+    switch (s.kind)
+    {
+        case tl::SourceKind::drums:
+            return pluginName.isNotEmpty() ? L"Bateria · " + pluginName : juce::String (L"Bateria");
+        case tl::SourceKind::app:
+            return s.appExe;
+        case tl::SourceKind::input:
+        {
+            const auto label = tl::sourceDefaultName (s);
+            if (! sourceAvailable (s, inputNames, false))
+                return label + L" · indisponível";
+            auto text = label + L" · " + channelName (inputNames, s.inputLeft);
+            if (s.inputRight >= 0)
+                text << " / " << channelName (inputNames, s.inputRight);
+            return text;
+        }
+        case tl::SourceKind::none: break;
+    }
+    return L"Sem origem";
+}
+
+bool sourceAvailable (const tl::Source& s, const juce::StringArray& inputNames, bool appCapturing)
+{
+    switch (s.kind)
+    {
+        case tl::SourceKind::input:
+            return channelName (inputNames, s.inputLeft).isNotEmpty()
+                && (s.inputRight < 0 || channelName (inputNames, s.inputRight).isNotEmpty());
+        case tl::SourceKind::app:
+            return appCapturing;
+        case tl::SourceKind::drums:
+        case tl::SourceKind::none: break;
+    }
+    return true;
+}
+
+juce::String uniqueFileStem (const juce::String& trackName, const juce::StringArray& taken)
+{
+    juce::String clean;
+    bool lastWasSpace = true;   // também apara o começo
+    for (auto p = trackName.getCharPointer(); ! p.isEmpty(); ++p)
+    {
+        auto c = *p;
+        if (c < 32 || c == 127 || juce::String (R"(\/:*?"<>|)").containsChar (c) || juce::CharacterFunctions::isWhitespace (c))
+            c = ' ';
+        if (c == ' ' && lastWasSpace)
+            continue;
+        clean += juce::String::charToString (c);
+        lastWasSpace = c == ' ';
+    }
+    while (clean.endsWithChar (' ') || clean.endsWithChar ('.'))
+        clean = clean.dropLastCharacters (1);
+    if (clean.isEmpty())
+        clean = "faixa";
+
+    static const juce::StringArray reserved { "CON", "PRN", "AUX", "NUL",
+                                              "COM1", "COM2", "COM3", "COM4", "COM5", "COM6", "COM7", "COM8", "COM9",
+                                              "LPT1", "LPT2", "LPT3", "LPT4", "LPT5", "LPT6", "LPT7", "LPT8", "LPT9" };
+    if (reserved.contains (clean, true))
+        clean << "-faixa";
+
+    const auto isTaken = [&taken] (const juce::String& name) { return taken.contains (name, true); };
+    if (! isTaken (clean))
+        return clean;
+    for (int n = 2;; ++n)
+        if (const auto candidate = clean + "-" + juce::String (n); ! isTaken (candidate))
+            return candidate;
+}
+
 } // namespace bb

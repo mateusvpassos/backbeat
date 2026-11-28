@@ -419,7 +419,7 @@ public:
             Recorder rec (engine);
             juce::String error;
             auto dup = meta;
-            dup.tracks.push_back ({ "t3", " guitarra ", 4, tl::inputSource (1) });
+            dup.tracks.push_back ({ "t3", "guitarra", 4, tl::inputSource (1) });   // "Guitarra" com outra caixa
             expect (! rec.startRecording (dir, dup, 0, error));
             expect (error.isNotEmpty());
             expect (! rec.startRecording (dir, {}, 0, error));
@@ -436,7 +436,7 @@ public:
             expect (! rec.startRecording (dir, outOfRange, 0, error));
             expect (error.contains ("limite"), error);
 
-            for (const auto* bad : { "a/b", "a\\b", "c:x", "..", "x..y", "fim.", "fim " })
+            for (const auto* bad : { "a/b", "a\\b", "c:x", "..", " .. ", "fim.", "fim " })
             {
                 auto m = meta;
                 m.tracks[1].fileStem = bad;

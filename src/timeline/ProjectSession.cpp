@@ -195,7 +195,9 @@ int ProjectSession::addRecordedTake (const Recorder::Take& take)
             if (findTrack (p, trackId) == nullptr)
             {
                 // A faixa foi apagada durante a gravação: faixa nova sem origem, com o nome do arquivo.
-                trackId = addTrack (p, Source{}, juce::File (nc.clip.file).getFileNameWithoutExtension());
+                // (caminho relativo "take-N/x.wav": o nome sai do texto, juce::File exige caminho absoluto)
+                const auto fileName = nc.clip.file.fromLastOccurrenceOf ("/", false, false);
+                trackId = addTrack (p, Source{}, fileName.upToLastOccurrenceOf (".", false, false));
                 if (trackId.isEmpty())
                 {
                     ++dropped;    // 16 faixas: sem lugar para este arquivo

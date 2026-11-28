@@ -2,6 +2,8 @@
 
 #include <juce_core/juce_core.h>
 
+#include "timeline/Project.h"
+
 #include <array>
 #include <optional>
 
@@ -23,5 +25,17 @@ std::optional<Mode> modeForShortcut (int keyCode, bool ctrl, bool shift, bool al
 
 juce::String formatClock (double seconds);           // "mm:ss.d"
 juce::String formatBarBeat (double seconds, double bpm, int beatsPerBar);   // "compasso.tempo", 1-based
+
+// Origem da faixa. inputNames = nomes dos canais de entrada do dispositivo pelo índice do canal ("" = inativo).
+// "Entrada 1+2 · In 1 / In 2", "Bateria · SSD5", "chrome.exe", "Sem origem"; canal inativo ou que não existe:
+// "Entrada 3 · indisponível".
+juce::String sourceCaption (const tl::Source&, const juce::StringArray& inputNames, const juce::String& pluginName);
+// false = canal fora de inputNames/inativo ou programa sem captura ativa (botão de origem em vermelho).
+bool sourceAvailable (const tl::Source&, const juce::StringArray& inputNames, bool appCapturing);
+
+// Nome do arquivo (sem extensão) de uma faixa gravada: troca \ / : * ? " < > | e controles por espaço, junta
+// espaços, apara (também pontos no fim), nome reservado do Windows ganha "-faixa", vazio vira "faixa" e
+// repetido (sem diferenciar maiúsculas) vira "nome-2", "nome-3"...
+juce::String uniqueFileStem (const juce::String& trackName, const juce::StringArray& taken);
 
 } // namespace bb

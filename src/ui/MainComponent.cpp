@@ -117,15 +117,6 @@ MainComponent::MainComponent (bool previewOnly)
     styleCaption (profileLabel, "Perfil");
 
 
-    styleHeader (chromeHeader, L"Navegador (Chrome)");
-    styleBody (chromeStatusLabel);
-    styleCaption (chromeProcessLabel, "Processo");
-    styleCaption (chromeTipLabel, L"Para não ouvir o Chrome em dobro: Configurações › Sistema › Som › Mixer de volume › "
-                                  L"Chrome › Dispositivo de saída = uma saída que você não usa (ex.: alto-falantes da placa-mãe). "
-                                  L"A captura pega o áudio do Chrome em qualquer saída e o Backbeat toca pela sua interface de áudio.");
-    chromeTipLabel.setJustificationType (juce::Justification::topLeft);
-    chromeTipLabel.setMinimumHorizontalScale (1.0f);
-    chromeProcessEditor.setTooltip (L"Nome do executável (ex.: chrome.exe, msedge.exe, spotify.exe)");
     mappingButton.setTooltip (L"Escolher qual peça do plugin cada pad e cada tecla toca");
     choosePluginButton.setTooltip (L"Escolher outro instrumento VST3 (os instalados aparecem na lista)");
     lastNoteLabel.setFont (theme::font (26.0f, theme::Weight::semibold));
@@ -134,14 +125,22 @@ MainComponent::MainComponent (bool previewOnly)
     styleBody (lastNoteDetail);
     styleCaption (lastOtherLabel, {});
 
-    styleHeader (mixerHeader, "Mixer");
     styleCaption (outputPairLabel, L"Saída");
     styleCaption (compensationLabel, L"Ajuste fino das entradas");
     styleCaption (compensationInfo, {});
     compensationInfo.setFont (theme::mono (11.5f));
-    styleCaption (mixerHint, L"A gravação é sempre antes do fader: volume, mudo e solo só mudam o que você ouve.");
-    mixerHint.setFont (theme::font (11.5f));
-    mixerHint.setColour (juce::Label::textColourId, theme::dim);
+    compensationInfo.setJustificationType (juce::Justification::topLeft);
+    styleCaption (captureHeader, L"Programas capturados");
+    styleBody (captureStatusLabel);
+    captureStatusLabel.setJustificationType (juce::Justification::topLeft);
+    styleCaption (captureTipLabel, L"Para não ouvir um programa em dobro: Configurações do Windows › Sistema › Som › "
+                                   L"Mixer de volume › o programa › Dispositivo de saída = uma saída que você não usa. "
+                                   L"A captura pega o áudio dele em qualquer saída e o Backbeat toca pela interface.");
+    captureTipLabel.setFont (theme::font (11.5f));
+    captureTipLabel.setColour (juce::Label::textColourId, theme::dim);
+    captureTipLabel.setJustificationType (juce::Justification::topLeft);
+    captureTipLabel.setMinimumHorizontalScale (1.0f);
+    styleCaption (drumVolumeLabel, L"Volume");
 
     styleCaption (statusLabel, {});
 
@@ -160,21 +159,19 @@ MainComponent::MainComponent (bool previewOnly)
              &saveStateButton, &panicButton, &deviceHeader, &deviceLabel, &latencyLabel, &perfLabel, &pluginHeader,
              &midiHeader, &midiInputLabel, &midiCombo, &refreshMidiButton, &timingLabel, &timingCombo,
              &profileLabel, &profileCombo, &mappingButton,
-             &chromeHeader, &chromeToggle, &chromeProcessLabel, &chromeProcessEditor, &chromeStatusLabel,
-             &chromeTipLabel, &lastNoteLabel, &lastNoteDetail, &lastOtherLabel,
-             &mixerHeader, &outputPairLabel, &outputCombo, &compensationLabel, &compensationSlider,
-             &compensationInfo, &mixerHint, &statusLabel,
+             &lastNoteLabel, &lastNoteDetail, &lastOtherLabel, &drumVolumeLabel, &drumVolumeSlider, &drumMeter,
+             &statusLabel,
              &metronomeHeader, &tapButton,
              &signatureLabel, &signatureCombo, &metronomeVolumeLabel,
              &metronomeVolumeSlider, &exportButton, &aboutButton,
-             &pageTitle, &pageInfo, &projectButton, &addTrackButton, &importButton, &mixerButton })
+             &pageTitle, &pageInfo, &projectButton, &addTrackButton, &importButton })
         addAndMakeVisible (c);
 
     openPluginButton.getProperties().set ("variant", "primary");
     for (auto [button, icon] : { std::pair<juce::Button*, const char*> { &openPluginButton, "plug" },
                                  { &choosePluginButton, "layers" }, { &saveStateButton, "save" }, { &panicButton, "zap" },
                                  { &aboutButton, "info" }, { &exportButton, "download" }, { &projectButton, "folder" },
-                                 { &addTrackButton, "plus" }, { &importButton, "upload" }, { &mixerButton, "sliders" } })
+                                 { &addTrackButton, "plus" }, { &importButton, "upload" } })
         button->getProperties().set ("icon", icon);
     setupMixer();
     setupMetronome();
@@ -187,19 +184,26 @@ MainComponent::MainComponent (bool previewOnly)
     projectButton.setTooltip (L"Novo, abrir, abrir take antigo, abrir a pasta do projeto");
     addTrackButton.setTooltip (L"Nova faixa: escolha a origem (o que ela grava)");
     importButton.setTooltip (L"Importar arquivos de áudio no cursor (ou solte os arquivos na timeline)");
-    mixerButton.setTooltip (L"Mostrar ou esconder o mixer das fontes ao vivo (F5)");
-    mixerButton.getProperties().set ("onColour", (juce::int64) theme::accent.getARGB());
     projectButton.onClick  = [this] { showProjectMenu(); };
     addTrackButton.onClick = [this] { showAddTrackMenu(); };
     importButton.onClick   = [this] { chooseAudioToImport(); };
-    mixerButton.onClick    = [this] { setMixerVisible (! mixerVisible); };
 
     timeline = std::make_unique<TimelineView> (projectEditor, peakCache);
     addAndMakeVisible (*timeline);
     timeline->getPlayhead     = [this] { return engine.getPlayhead(); };
     timeline->onSeek          = [this] (tl::SamplePos pos) { seekTo (pos); };
     timeline->onFilesDropped  = [this] (const juce::StringArray& files) { importAudio (files); };
-    timeline->sourceCaption   = [this] (const tl::Source& s) { return sourceCaption (s); };
+    timeline->describeSource  = [this] (const tl::Source& s) { return describeSource (s); };
+    timeline->chooseSource    = [this] (juce::Component& target, const tl::Source& current,
+                                        std::function<void (const tl::Source&)> onChosen)
+    {
+        showSourceMenu (target, current, std::move (onChosen));
+    };
+    timeline->onGainPreview   = [this] (int index, double db)
+    {
+        if (juce::isPositiveAndBelow (index, tl::maxTracks))
+            engine.setTrackGain (index, dbToGain (db));
+    };
     timeline->onStatus        = [this] (const juce::String& text) { setStatus (text); };
     timeline->onArmChanged    = [this] (int)
     {
@@ -273,8 +277,6 @@ MainComponent::MainComponent (bool previewOnly)
     engine.setOutputPair ((int) settings.get ("saida", "par", 0));
     loadMixerSettings();
     loadMetronomeSettings();
-    mixerVisible = (bool) settings.get ("ui", "mixer", false);
-    mixerButton.setToggleState (mixerVisible, juce::dontSendNotification);
     applyModeVisibility();
 
     if (! preview)
@@ -331,15 +333,7 @@ MainComponent::MainComponent (bool previewOnly)
     openLastProject();
     step ("projeto aberto");
 
-    // Chrome (F4)
-    chromeProcessEditor.setText (settings.get ("chrome", "processo", "chrome.exe").toString(), false);
-    chromeToggle.setToggleState ((bool) settings.get ("chrome", "ativo", false), juce::dontSendNotification);
-
-    chromeToggle.onClick = [this] { applyChromeSettings(); };
-    chromeProcessEditor.onReturnKey = [this] { applyChromeSettings(); };
-    chromeProcessEditor.onFocusLost = [this] { applyChromeSettings(); };
-    applyChromeSettings();
-    step ("captura do Chrome configurada");
+    updateCaptureStatus();
     updateTransportUi();
     step ("ultimo take lido");
 
@@ -395,7 +389,6 @@ MainComponent::~MainComponent()
 
     recorder.onMessage = nullptr;
     recorder.onStateChanged = nullptr;
-    chromeProcessEditor.onFocusLost = nullptr;
     recorder.stop();                           // 0. fechar com gravação em andamento: salva o take
 
     closePluginWindow();                       // 1. editor antes do plugin
@@ -511,20 +504,76 @@ void MainComponent::saveDeviceState()
 void MainComponent::showAudioSettings()
 {
     audioFallback = false; // a partir daqui, o dispositivo é escolha do usuário e é salvo
-    auto* selector = new juce::AudioDeviceSelectorComponent (deviceManager,
-                                                             0, 8,   // entradas (min, max)
-                                                             2, 8,   // saídas
-                                                             false, false, false, false);
-    selector->setSize (560, 420);
+    if (settingsDialog != nullptr)   // um só: os widgets emprestados não podem estar em dois diálogos
+    {
+        settingsDialog->toFront (true);
+        return;
+    }
+
+    // Dispositivo do JUCE em cima; embaixo, em duas colunas, saída + ajuste fino das entradas e o status das
+    // capturas de programa. Esses widgets são do MainComponent: o painel só os empresta (o destrutor do
+    // Component os solta sem apagar).
+    struct Panel final : public juce::Component
+    {
+        Panel (juce::AudioDeviceManager& dm, MainComponent& o)
+            : owner (o), selector (dm, 0, 8, 2, 8, false, false, false, false)
+        {
+            addAndMakeVisible (selector);
+            for (auto* c : std::initializer_list<juce::Component*> {
+                     &o.outputPairLabel, &o.outputCombo, &o.compensationLabel, &o.compensationSlider, &o.compensationInfo,
+                     &o.captureHeader, &o.captureStatusLabel, &o.captureTipLabel })
+                addAndMakeVisible (c);
+            setSize (680, 630);
+        }
+
+        void paint (juce::Graphics& g) override
+        {
+            g.setColour (theme::border);
+            g.fillRect (16, selector.getBottom() + 8, getWidth() - 32, 1);
+        }
+
+        void resized() override
+        {
+            auto r = getLocalBounds();
+            selector.setBounds (r.removeFromTop (420));
+            r = r.withTrimmedTop (24).reduced (24, 0).withTrimmedBottom (16);
+            const int colW = (r.getWidth() - 32) / 2;
+            auto left = r.removeFromLeft (colW);
+            r.removeFromLeft (32);
+            auto right = r;
+
+            owner.outputPairLabel.setBounds (left.removeFromTop (20));
+            owner.outputCombo.setBounds (left.removeFromTop (28));
+            left.removeFromTop (12);
+            owner.compensationLabel.setBounds (left.removeFromTop (20));
+            owner.compensationSlider.setBounds (left.removeFromTop (28));
+            left.removeFromTop (4);
+            owner.compensationInfo.setBounds (left.removeFromTop (54));
+
+            owner.captureHeader.setBounds (right.removeFromTop (20));
+            owner.captureStatusLabel.setBounds (right.removeFromTop (44));
+            right.removeFromTop (6);
+            owner.captureTipLabel.setBounds (right);
+        }
+
+        MainComponent& owner;
+        juce::AudioDeviceSelectorComponent selector;
+    };
+
+    updateCaptureStatus();
+    updateCompensationInfo();
 
     juce::DialogWindow::LaunchOptions options;
-    options.content.setOwned (selector);
+    options.content.setOwned (new Panel (deviceManager, *this));
     options.dialogTitle = L"Configurações de áudio";
     options.dialogBackgroundColour = panel;
     options.useNativeTitleBar = true;
     options.resizable = false;
     if (auto* dialog = options.launchAsync())
+    {
         darkTitleBar (*dialog);
+        settingsDialog = dialog;
+    }
 }
 
 void MainComponent::changeListenerCallback (juce::ChangeBroadcaster* source)
@@ -816,7 +865,6 @@ void MainComponent::storeStateFor (const juce::File& file, const juce::String& b
 
 void MainComponent::updatePluginLabels()
 {
-    drumStrip->setCaption (pluginName);
     timeline->refreshTrackCaptions();
 }
 
@@ -1003,13 +1051,11 @@ void MainComponent::choosePluginFile()
 void MainComponent::timerCallback()
 {
     drainMidiMonitor();
-    {
-        const float drumPeak = engine.takeDrumBusPeak();
-        drumStrip->setLevels (drumPeak, drumPeak, engine.takeDrumBusClip());
-    }
-    masterPeakL = engine.takeMasterPeakLeft();   // lido uma vez: vai para o Master e para a barra
+    drumMeter.setPeak (engine.takeDrumBusPeak());
+    drumMeter.setClipped (engine.takeDrumBusClip());
+    masterPeakL = engine.takeMasterPeakLeft();   // lido uma vez: vai para a barra de transporte
     masterPeakR = engine.takeMasterPeakRight();
-    masterStrip->setLevels (masterPeakL, masterPeakR, engine.takeMasterClip());
+    masterClipped = engine.takeMasterClip();
 
     if (timerTicks % 15 == 7) // 2x por segundo, defasado do status do dispositivo
     {
@@ -1044,8 +1090,8 @@ void MainComponent::timerCallback()
         const auto& p = projectEditor.project();
         for (int i = 0; i < (int) p.tracks.size(); ++i)
         {
-            engine.takeTrackClip (i);
-            timeline->setTrackLevel (i, engine.takeTrackPeak (i));
+            const bool clipped = engine.takeTrackClip (i);
+            timeline->setTrackLevel (i, engine.takeTrackPeak (i), clipped);
         }
     }
     timeline->tick();
@@ -1116,22 +1162,15 @@ void MainComponent::paint (juce::Graphics& g)
     {
         drawPanel (deviceHeader, perfLabel, leftColumn, "speaker");
         drawLastPanel (midiHeader, leftColumn, "drum");
-        drawPanel (pluginHeader, saveStateButton, rightColumn, "plug");
-        drawLastPanel (chromeHeader, rightColumn, "waves");
+        drawPanel (pluginHeader, drumVolumeSlider, rightColumn, "plug");
+        drawLastPanel (metronomeHeader, rightColumn, "metronome");
     }
     else if (mode == Mode::gravar)
     {
-        // Barra da página (52px), timeline e, embaixo, o mixer das fontes ao vivo; bordas de lado a lado.
+        // Barra da página (52px) e timeline; bordas de lado a lado.
         g.setColour (theme::border);
         g.fillRect (toolbarArea.getX(), toolbarArea.getBottom() - 1, toolbarArea.getWidth(), 1);
         g.fillRect (toolbarArea.getX(), timeline->getBottom(), toolbarArea.getWidth(), 1);
-        if (mixerVisible)
-        {
-            g.setColour (theme::panel);
-            g.fillRect (mixerArea);
-            const auto h = mixerHeader.getBounds().toFloat();
-            icons::draw (g, "sliders", { h.getX() - 24.0f, h.getCentreY() - 8.0f, 16.0f, 16.0f }, theme::muted);
-        }
     }
 
     // linha da barra de título
@@ -1223,7 +1262,7 @@ void MainComponent::layoutBateriaPage (juce::Rectangle<int> page)
     lastNoteDetail.setBounds (col.removeFromTop (20));
     lastOtherLabel.setBounds (col.removeFromTop (18));
 
-    // ================= coluna direita: plugin + Chrome =================
+    // ================= coluna direita: plugin (com o volume da bateria) + metrônomo =================
     col = rightColumn;
 
     pluginHeader.setBounds (col.removeFromTop (18));
@@ -1237,24 +1276,35 @@ void MainComponent::layoutBateriaPage (juce::Rectangle<int> page)
         second->setBounds (row.removeFromLeft (juce::jmin (row.getWidth(), buttonWidth (*second))));
         col.removeFromTop (6);
     }
-    col.removeFromTop (28);
+    col.removeFromTop (4);
+    {
+        auto row = col.removeFromTop (28);
+        drumVolumeLabel.setBounds (row.removeFromLeft (110));
+        const auto meterArea = row.removeFromRight (juce::jmin (120, row.getWidth() / 3));
+        drumMeter.setBounds (meterArea.withSizeKeepingCentre (meterArea.getWidth(), 6));
+        row.removeFromRight (12);
+        drumVolumeSlider.setBounds (row);
+    }
+    col.removeFromTop (34);
 
-    chromeHeader.setBounds (col.removeFromTop (18));
+    metronomeHeader.setBounds (col.removeFromTop (18));
     col.removeFromTop (headGap);
-    chromeToggle.setBounds (col.removeFromTop (26).removeFromLeft (260));
+    {
+        auto row = col.removeFromTop (28);
+        signatureLabel.setBounds (row.removeFromLeft (110));
+        signatureCombo.setBounds (row.removeFromLeft (80));
+        row.removeFromLeft (8);
+        tapButton.setBounds (row.removeFromLeft (juce::jmin (64, row.getWidth())));
+    }
     col.removeFromTop (6);
     {
         auto row = col.removeFromTop (28);
-        chromeProcessLabel.setBounds (row.removeFromLeft (70));
-        chromeProcessEditor.setBounds (row.removeFromLeft (160));
+        metronomeVolumeLabel.setBounds (row.removeFromLeft (110));
+        metronomeVolumeSlider.setBounds (row);
     }
-    col.removeFromTop (6);
-    chromeStatusLabel.setBounds (col.removeFromTop (22));
-    col.removeFromTop (8);
-    chromeTipLabel.setBounds (col.removeFromTop (juce::jmin (col.getHeight(), 120)));
 
     // o ícone do .panel-head ocupa 16px + 8px à esquerda do título
-    for (auto* h : { &deviceHeader, &midiHeader, &pluginHeader, &chromeHeader })
+    for (auto* h : { &deviceHeader, &midiHeader, &pluginHeader, &metronomeHeader })
         h->setBounds (h->getBounds().withTrimmedLeft (24));
 }
 
@@ -1264,7 +1314,7 @@ void MainComponent::layoutGravarPage (juce::Rectangle<int> page)
     toolbarArea = page.removeFromTop (52);
     {
         auto bar = toolbarArea.reduced (16, 11);
-        for (auto* b : { &exportButton, &mixerButton, &importButton, &addTrackButton, &projectButton })
+        for (auto* b : { &exportButton, &importButton, &addTrackButton, &projectButton })
         {
             b->setBounds (bar.removeFromRight (buttonWidth (*b)));
             bar.removeFromRight (8);
@@ -1272,53 +1322,6 @@ void MainComponent::layoutGravarPage (juce::Rectangle<int> page)
         const int titleW = juce::roundToInt (juce::GlyphArrangement::getStringWidth (pageTitle.getFont(), pageTitle.getText())) + 10;
         pageTitle.setBounds (bar.removeFromLeft (titleW).withTrimmedLeft (-4));
         pageInfo.setBounds (bar);
-    }
-
-    // ---- mixer das fontes ao vivo embaixo (F5), quando visível ----
-    mixerArea = {};
-    if (mixerVisible)
-    {
-        mixerArea = page.removeFromBottom (juce::jlimit (230, 290, page.getHeight() / 2));
-        page.removeFromBottom (1);   // linha entre a timeline e o mixer
-
-        auto m = mixerArea.reduced (16, 12);
-        auto head = m.removeFromTop (18);
-        mixerHeader.setBounds (head.removeFromLeft (104).withTrimmedLeft (24));   // ícone desenhado no paint
-        mixerHint.setBounds (head);
-        m.removeFromTop (12);
-
-        // Faixas ao vivo + Master à esquerda; saída/ajuste e metrônomo em duas colunas à direita.
-        constexpr int stripGap = 10, sideMin = 364;
-        const int stripW = juce::jlimit (100, 150, (m.getWidth() - sideMin - 24 - 5 * stripGap) / 5);
-        drumStrip->setBounds (m.removeFromLeft (stripW));
-        m.removeFromLeft (stripGap);
-        masterStrip->setBounds (m.removeFromLeft (stripW));
-        m.removeFromLeft (24);
-
-        const int colW = juce::jmin (260, (m.getWidth() - 24) / 2);
-        auto side = m.removeFromLeft (colW);
-        outputPairLabel.setBounds (side.removeFromTop (20));
-        outputCombo.setBounds (side.removeFromTop (28));
-        side.removeFromTop (12);
-        compensationLabel.setBounds (side.removeFromTop (20));
-        compensationSlider.setBounds (side.removeFromTop (28));
-        side.removeFromTop (4);
-        compensationInfo.setBounds (side.removeFromTop (juce::jmin (54, side.getHeight())));
-
-        m.removeFromLeft (24);
-        auto metro = m.removeFromLeft (colW);
-        metronomeHeader.setBounds (metro.removeFromTop (20));
-        metro.removeFromTop (8);
-        {
-            auto r = metro.removeFromTop (28);
-            signatureLabel.setBounds (r.removeFromLeft (64));
-            signatureCombo.setBounds (r.removeFromLeft (72));
-            r.removeFromLeft (8);
-            tapButton.setBounds (r.removeFromLeft (juce::jmin (64, r.getWidth())));
-        }
-        metro.removeFromTop (8);
-        metronomeVolumeLabel.setBounds (metro.removeFromTop (20));
-        metronomeVolumeSlider.setBounds (metro.removeFromTop (28));
     }
 
     timeline->setBounds (page);
@@ -1335,12 +1338,12 @@ std::vector<juce::Component*> MainComponent::pageComponents (Mode m)
                  &midiHeader, &midiInputLabel, &midiCombo, &refreshMidiButton, &timingLabel, &timingCombo,
                  &profileLabel, &profileCombo, &mappingButton, &lastNoteLabel, &lastNoteDetail, &lastOtherLabel,
                  &pluginHeader, &openPluginButton, &choosePluginButton, &saveStateButton, &panicButton,
-                 &chromeHeader, &chromeToggle, &chromeProcessLabel, &chromeProcessEditor, &chromeStatusLabel,
-                 &chromeTipLabel, &aboutButton };
+                 &drumVolumeLabel, &drumVolumeSlider, &drumMeter,
+                 &metronomeHeader, &signatureLabel, &signatureCombo, &tapButton, &metronomeVolumeLabel,
+                 &metronomeVolumeSlider, &aboutButton };
 
     if (m == Mode::gravar)
-        return { &pageTitle, &pageInfo, &projectButton, &addTrackButton, &importButton, &mixerButton, &exportButton,
-                 timeline.get() };
+        return { &pageTitle, &pageInfo, &projectButton, &addTrackButton, &importButton, &exportButton, timeline.get() };
 
     return {};
 }
@@ -1350,26 +1353,6 @@ void MainComponent::applyModeVisibility()
     for (auto m : { Mode::bateria, Mode::gravar })
         for (auto* c : pageComponents (m))
             c->setVisible (m == mode);
-
-    // Mixer das fontes ao vivo: painel recolhível da página Gravar.
-    std::vector<juce::Component*> mixer { &mixerHeader, &mixerHint, &outputPairLabel, &outputCombo, &compensationLabel,
-                                          &compensationSlider, &compensationInfo, &metronomeHeader, &signatureLabel,
-                                          &signatureCombo, &tapButton, &metronomeVolumeLabel, &metronomeVolumeSlider,
-                                          masterStrip.get() };
-    mixer.push_back (drumStrip.get());
-    for (auto* c : mixer)
-        c->setVisible (mode == Mode::gravar && mixerVisible);
-}
-
-void MainComponent::setMixerVisible (bool on)
-{
-    mixerVisible = on;
-    mixerButton.setToggleState (on, juce::dontSendNotification);
-    settings.set ("ui", "mixer", on);
-    settings.save();
-    applyModeVisibility();
-    resized();
-    repaint();
 }
 
 // Só interface: visibilidade, layout e a configuração ui.modo. Nunca toca no motor, no gravador ou no dispositivo.
@@ -1388,32 +1371,35 @@ void MainComponent::setMode (Mode m)
 }
 
 // ---------------------------------------------------------------------------
-// Mixer e entradas (F5)
+// Volumes e entradas
 // ---------------------------------------------------------------------------
 
 void MainComponent::setupMixer()
 {
-    // Só o volume do barramento da bateria ao vivo: volume, mudo, solo e "ouvir" das outras fontes moram
-    // nas faixas da timeline.
-    drumStrip = std::make_unique<ChannelStrip> (ChannelStrip::Config { "Bateria", theme::trackDrums, true, false, false });
-    addAndMakeVisible (*drumStrip);
-    drumStrip->onGain = [this] (double db) { engine.setDrumBusGain (dbToGain (db)); };
-    drumStrip->onGainCommitted = [this]
+    // Volume, mudo, solo e "ouvir" das fontes moram nas faixas da timeline; aqui só o barramento da bateria
+    // ao vivo (página Bateria), o master (barra de transporte) e o ajuste fino das entradas (Configurações).
+    drumVolumeSlider.setSliderStyle (juce::Slider::LinearHorizontal);
+    drumVolumeSlider.setRange (-60.0, 6.0, 0.1);
+    drumVolumeSlider.setSkewFactorFromMidPoint (-12.0);
+    drumVolumeSlider.setTextBoxStyle (juce::Slider::TextBoxRight, false, 70, 22);
+    drumVolumeSlider.setTextValueSuffix (" dB");
+    drumVolumeSlider.setDoubleClickReturnValue (true, 0.0);
+    drumVolumeSlider.setTooltip (L"Volume da bateria ao vivo (o que você ouve; a gravação é antes do volume)");
+    drumVolumeSlider.onValueChange = [this]
     {
-        settings.set ("mixer", "bateriaDb", drumStrip->getGainDb());
+        engine.setDrumBusGain (dbToGain (drumVolumeSlider.getValue()));
+        if (! drumVolumeSlider.isMouseButtonDown())   // digitado ou duplo clique
+        {
+            settings.set ("bateria", "volumeDb", drumVolumeSlider.getValue());
+            settings.save();
+        }
+    };
+    drumVolumeSlider.onDragEnd = [this]
+    {
+        settings.set ("bateria", "volumeDb", drumVolumeSlider.getValue());
         settings.save();
     };
-    drumStrip->setCaption (pluginName);
-
-    masterStrip = std::make_unique<ChannelStrip> (ChannelStrip::Config { "Master", theme::accent, true, false, false });
-    masterStrip->setCaption (L"Saída");
-    addAndMakeVisible (*masterStrip);
-    masterStrip->onGain = [this] (double db) { engine.setMasterGain (dbToGain (db)); };
-    masterStrip->onGainCommitted = [this]
-    {
-        settings.set ("mixer", "masterDb", masterStrip->getGainDb());
-        settings.save();
-    };
+    drumMeter.setBarColour (theme::trackDrums);
 
     compensationSlider.setSliderStyle (juce::Slider::LinearHorizontal);
     compensationSlider.setRange (-50.0, 50.0, 0.5);
@@ -1431,32 +1417,46 @@ void MainComponent::setupMixer()
 
 void MainComponent::loadMixerSettings()
 {
-    // Valor das versões anteriores (F1–F4) vira o padrão.
-    const double drumDb = (double) settings.get ("mixer", "bateriaDb", settings.get ("saida", "volumeBateriaDb", 0.0));
-    drumStrip->setGainDb (drumDb);
+    // Valores das versões anteriores (mixer.bateriaDb, F1–F4: saida.volumeBateriaDb) viram o padrão.
+    const auto oldDrumDb = settings.get ("mixer", "bateriaDb", settings.get ("saida", "volumeBateriaDb", 0.0));
+    const double drumDb = (double) settings.get ("bateria", "volumeDb", oldDrumDb);
+    drumVolumeSlider.setValue (drumDb, juce::dontSendNotification);
     engine.setDrumBusGain (dbToGain (drumDb));
 
-    const double masterDb = (double) settings.get ("mixer", "masterDb", 0.0);
-    masterStrip->setGainDb (masterDb);
+    masterDb = (double) settings.get ("mixer", "masterDb", 0.0);
+    transportBar->setMasterDb (masterDb);
     engine.setMasterGain (dbToGain (masterDb));
 
     compensationSlider.setValue ((double) settings.get ("entradas", "ajusteMs", 0.0), juce::dontSendNotification);
 }
 
+void MainComponent::setMasterGainDb (double db, bool commit)
+{
+    masterDb = db;
+    engine.setMasterGain (dbToGain (db));
+    if (commit)
+    {
+        settings.set ("mixer", "masterDb", db);
+        settings.save();
+    }
+}
+
+juce::StringArray MainComponent::inputChannelNames() const
+{
+    juce::StringArray names;
+    if (auto* device = deviceManager.getCurrentAudioDevice())
+    {
+        const auto all = device->getInputChannelNames();
+        const auto active = device->getActiveInputChannels();
+        for (int i = 0; i < all.size(); ++i)
+            names.add (active[i] ? (all[i].trim().isNotEmpty() ? all[i].trim() : L"Canal " + juce::String (i + 1))
+                                 : juce::String());
+    }
+    return names;
+}
+
 void MainComponent::updateInputCaptions()
 {
-    auto* device = deviceManager.getCurrentAudioDevice();
-    juce::StringArray activeNames;
-
-    if (device != nullptr)
-    {
-        const auto names = device->getInputChannelNames();
-        const auto active = device->getActiveInputChannels();
-        for (int i = 0; i < names.size(); ++i)
-            if (active[i])
-                activeNames.add (names[i]);
-    }
-
     syncEngineTracks();   // os índices entre canais ativos mudam com o dispositivo
     updateCompensationInfo();
     timeline->refreshTrackCaptions();
@@ -1666,19 +1666,8 @@ bool MainComponent::keyPressed (const juce::KeyPress& key)
         return true;
     }
 
-    // Depois do perfil (que ganha num empate): F5 mostra/esconde o mixer; Ctrl+1..5 troca de modo.
+    // Depois do perfil (que ganha num empate): Ctrl+1..5 troca de modo.
     const auto mods = key.getModifiers();
-    if (key.getKeyCode() == juce::KeyPress::F5Key && ! mods.isAnyModifierKeyDown()
-        && dynamic_cast<juce::TextEditor*> (juce::Component::getCurrentlyFocusedComponent()) == nullptr)
-    {
-        if (mode != Mode::gravar)
-        {
-            mixerVisible = false;   // setMixerVisible abaixo liga
-            setMode (Mode::gravar);
-        }
-        setMixerVisible (! mixerVisible);
-        return true;
-    }
     if (const auto m = modeForShortcut (key.getKeyCode(), mods.isCtrlDown(), mods.isShiftDown(), mods.isAltDown()))
     {
         if (modeIsAvailable (*m))
@@ -1744,14 +1733,15 @@ void MainComponent::toggleRecord()
 
     // Cada faixa armada (com origem) grava um arquivo com a origem dela, travada no início da gravação.
     Recorder::Metadata meta;
-    juce::StringArray notCaptured;
+    juce::StringArray notCaptured, stems;
     const auto& tracks = projectEditor.project().tracks;
     for (int i = 0; i < (int) tracks.size() && i < tl::maxTracks; ++i)
     {
         const auto& t = tracks[(size_t) i];
         if (! t.armed || t.source.kind == tl::SourceKind::none)
             continue;
-        meta.tracks.push_back ({ t.id, t.id, i, t.source });   // stem provisório = id da faixa
+        stems.add (uniqueFileStem (t.name, stems));   // take-N/<nome da faixa>.wav
+        meta.tracks.push_back ({ t.id, stems[stems.size() - 1], i, t.source });
         if (t.source.kind == tl::SourceKind::app && ! appCaptures.isCapturing (t.source.appExe))
             notCaptured.addIfNotAlreadyThere (t.source.appExe);
     }
@@ -1808,6 +1798,7 @@ TransportSnapshot MainComponent::transportSnapshot()
     s.countInBars = countInBars;
     s.peakL = masterPeakL;
     s.peakR = masterPeakR;
+    s.clipped = masterClipped;
     s.beat = engine.getMetronomeBeat();
     return s;
 }
@@ -1859,6 +1850,10 @@ void MainComponent::updateTransportUi()
     const bool idle = recorder.getState() == Recorder::State::idle;
     exportButton.setEnabled (project.isOpen() && job == nullptr && idle);
     importButton.setEnabled (job == nullptr);
+    // Tocando ou gravando: nada de criar/apagar faixas nem trocar origem (o slot de um programa ou a ordem
+    // das faixas não pode mudar no meio de um take).
+    addTrackButton.setEnabled (transportIdle());
+    timeline->setEditLocked (! transportIdle());
 
     if (recorder.getState() == Recorder::State::recording && ! recorder.isCountingIn() && timerTicks % 30 == 0)
     {
@@ -1971,30 +1966,96 @@ void MainComponent::seekTo (tl::SamplePos pos)
     timeline->markDirty();
 }
 
-juce::String MainComponent::sourceCaption (const tl::Source& s) const
+TimelineView::SourceInfo MainComponent::describeSource (const tl::Source& s) const
 {
-    switch (s.kind)
-    {
-        case tl::SourceKind::drums: return L"Bateria · " + pluginName;
-        case tl::SourceKind::app:   return s.appExe + (appCaptures.isCapturing (s.appExe) ? juce::String()
-                                                                                       : juce::String (L" (sem captura)"));
-        case tl::SourceKind::input:
+    const auto names = inputChannelNames();
+    const bool capturing = s.kind == tl::SourceKind::app && appCaptures.isCapturing (s.appExe);
+    TimelineView::SourceInfo info;
+    info.caption = bb::sourceCaption (s, names, pluginName);
+    info.available = sourceAvailable (s, names, capturing);
+    if (s.kind == tl::SourceKind::app)
+        info.tooltip = preview ? juce::String (L"Prévia: sem captura") : appCaptures.statusFor (s.appExe);
+    else if (! info.available)
+        info.tooltip = L"Canal desligado ou inexistente no dispositivo atual (Configurações de áudio)";
+    return info;
+}
+
+void MainComponent::showSourceMenu (juce::Component& target, const std::optional<tl::Source>& current,
+                                    std::function<void (const tl::Source&)> onChosen)
+{
+    enum { idNone = 1, idDrums = 2, idMono = 100, idPair = 200, idApp = 300, idOtherApp = 399 };
+    const auto ticked = [&current] (const tl::Source& s) { return current.has_value() && *current == s; };
+
+    juce::PopupMenu menu;
+    menu.addItem (idNone, L"Nenhuma", true, current.has_value() && current->kind == tl::SourceKind::none);
+    menu.addItem (idDrums, L"Bateria · " + pluginName, true, current.has_value() && current->kind == tl::SourceKind::drums);
+
+    // Entrada: cada canal ativo (mono) pelo nome, depois os pares consecutivos 1+2, 3+4... com os dois ativos.
+    const auto names = inputChannelNames();
+    juce::PopupMenu inputs;
+    for (int c = 0; c < juce::jmin (names.size(), idPair - idMono); ++c)
+        if (names[c].isNotEmpty())
+            inputs.addItem (idMono + c, names[c], true, ticked (tl::inputSource (c)));
+    bool firstPair = true;
+    for (int c = 0; c + 1 < juce::jmin (names.size(), idApp - idPair); c += 2)
+        if (names[c].isNotEmpty() && names[c + 1].isNotEmpty())
         {
-            const int k = juce::jmax (0, s.inputLeft);
-            juce::String channel = L"sem canal";
-            if (auto* device = deviceManager.getCurrentAudioDevice())
-            {
-                const auto names = device->getInputChannelNames();
-                const auto active = device->getActiveInputChannels();
-                for (int i = 0, n = 0; i < names.size(); ++i)
-                    if (active[i] && n++ == k)
-                        channel = names[i];
-            }
-            return L"Entrada " + juce::String (k + 1) + L" · " + channel;
+            if (std::exchange (firstPair, false) && inputs.getNumItems() > 0)
+                inputs.addSeparator();
+            inputs.addItem (idPair + c, bb::sourceCaption (tl::inputSource (c, c + 1), names, {}), true,
+                            ticked (tl::inputSource (c, c + 1)));
         }
-        case tl::SourceKind::none: break;
-    }
-    return L"Importado";
+    if (inputs.getNumItems() == 0)
+        inputs.addItem (-1, L"Nenhum canal de entrada ativo", false);
+    menu.addSubMenu (L"Entrada", inputs);
+
+    // Programa: os abertos com janela + "Outro..." (nome do .exe).
+    juce::StringArray apps = listRunningApps();
+    if (current.has_value() && current->kind == tl::SourceKind::app)
+        apps.addIfNotAlreadyThere (current->appExe);
+    juce::PopupMenu programs;
+    for (int i = 0; i < juce::jmin (apps.size(), idOtherApp - idApp); ++i)
+        programs.addItem (idApp + i, apps[i], true, ticked (tl::appSource (apps[i])));
+    if (! apps.isEmpty())
+        programs.addSeparator();
+    programs.addItem (idOtherApp, L"Outro...");
+    menu.addSubMenu (L"Programa", programs);
+
+    juce::Component::SafePointer<MainComponent> safe (this);
+    menu.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (&target),
+                        [safe, apps, onChosen = std::move (onChosen)] (int id)
+    {
+        if (safe == nullptr || id <= 0)
+            return;
+        if (id == idNone)               onChosen (tl::Source{});
+        else if (id == idDrums)         onChosen (tl::drumsSource());
+        else if (id == idOtherApp)      safe->askOtherApp (onChosen);
+        else if (id >= idApp)           onChosen (tl::appSource (apps[id - idApp]));
+        else if (id >= idPair)          onChosen (tl::inputSource (id - idPair, id - idPair + 1));
+        else if (id >= idMono)          onChosen (tl::inputSource (id - idMono));
+    });
+}
+
+void MainComponent::askOtherApp (std::function<void (const tl::Source&)> onChosen)
+{
+    auto* w = new juce::AlertWindow (L"Outro programa", L"Nome do executável que a faixa vai capturar (ex.: spotify.exe).",
+                                     juce::MessageBoxIconType::NoIcon);
+    w->addTextEditor ("exe", {}, L"Programa");
+    w->addButton ("OK", 1, juce::KeyPress (juce::KeyPress::returnKey));
+    w->addButton ("Cancelar", 0, juce::KeyPress (juce::KeyPress::escapeKey));
+    w->enterModalState (true, juce::ModalCallbackFunction::create ([w, onChosen] (int result)
+    {
+        if (result != 1)
+            return;
+        // Só o nome do arquivo, em minúsculas, com .exe.
+        auto exe = w->getTextEditorContents ("exe").trim().fromLastOccurrenceOf ("\\", false, false)
+                       .fromLastOccurrenceOf ("/", false, false).trim().toLowerCase();
+        if (exe.isEmpty() || exe == ".exe")
+            return;
+        if (! exe.endsWith (".exe"))
+            exe << ".exe";
+        onChosen (tl::appSource (exe));
+    }), true);
 }
 
 void MainComponent::onProjectChanged()
@@ -2312,22 +2373,20 @@ void MainComponent::showProjectMenu()
 
 void MainComponent::showAddTrackMenu()
 {
-    juce::PopupMenu menu;
-    const std::pair<tl::Source, juce::String> origins[] {
-        { tl::drumsSource(), L"Bateria" }, { tl::inputSource (0), L"Entrada 1" }, { tl::inputSource (1), L"Entrada 2" },
-        { tl::appSource ("chrome.exe"), L"Chrome" }, { tl::Source(), L"Importado" } };
-    for (int i = 0; i < 5; ++i)
-        menu.addItem (1 + i, origins[i].second);
+    if (! transportIdle())
+    {
+        setStatus (L"Pare a reprodução ou a gravação para criar uma faixa.", true);
+        return;
+    }
 
     juce::Component::SafePointer<MainComponent> safe (this);
-    menu.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (&addTrackButton), [safe, origins] (int id)
+    showSourceMenu (addTrackButton, std::nullopt, [safe] (const tl::Source& source)
     {
-        if (safe == nullptr || id <= 0 || ! safe->ensureProject())
+        if (safe == nullptr || ! safe->transportIdle() || ! safe->ensureProject())
             return;
-        const auto source = origins[id - 1].first;
-        const auto label = origins[id - 1].second;
-        if (! safe->projectEditor.apply (L"Nova faixa", [source, label] (tl::Project& p)
-                                         { return tl::addTrack (p, source, label).isNotEmpty(); }))
+        const auto name = tl::sourceDefaultName (source);
+        if (! safe->projectEditor.apply (L"Nova faixa", [&source, &name] (tl::Project& p)
+                                         { return tl::addTrack (p, source, name).isNotEmpty(); }))
             safe->setStatus (L"Limite de " + juce::String (tl::maxTracks) + L" faixas: apague uma faixa para criar outra.", true);
     });
 }
@@ -2557,7 +2616,7 @@ void MainComponent::exportTimeline()
     const auto snapshot = projectEditor.project();
     const auto audio = project.audioDir();
     const auto out = project.folder().getChildFile ("mixagem.wav");
-    const float master = dbToGain (masterStrip->getGainDb());
+    const float master = dbToGain (masterDb);
     auto result = std::make_shared<mixexport::Result>();
 
     startJob (L"Exportando a mixagem", [result, snapshot, audio, out, master] (Job& j)
@@ -2632,24 +2691,8 @@ void MainComponent::showAbout()
 }
 
 // ---------------------------------------------------------------------------
-// Chrome (F4)
+// Capturas de programa
 // ---------------------------------------------------------------------------
-
-void MainComponent::applyChromeSettings()
-{
-    // Só guarda a preferência: quem liga as capturas são as faixas com origem Programa (AppCaptures).
-    auto exe = chromeProcessEditor.getText().trim();
-    if (exe.isEmpty())
-        exe = "chrome.exe";
-    if (! exe.endsWithIgnoreCase (".exe"))
-        exe << ".exe";
-    chromeProcessEditor.setText (exe, false);
-
-    settings.set ("chrome", "ativo", chromeToggle.getToggleState());
-    settings.set ("chrome", "processo", exe);
-    settings.save();
-    updateCaptureStatus();
-}
 
 void MainComponent::updateCaptureStatus()
 {
@@ -2659,17 +2702,17 @@ void MainComponent::updateCaptureStatus()
             t.source.kind == tl::SourceKind::app && ! used.contains (exe))
         {
             used.add (exe);
-            lines.add (appCaptures.statusFor (exe));
+            lines.add (preview ? exe + L": prévia, sem captura" : appCaptures.statusFor (exe));
         }
     bool problem = false;
     for (const auto& exe : used)
         problem = problem || ! appCaptures.isCapturing (exe);
-    const auto text = lines.isEmpty() ? juce::String (L"Nenhuma faixa usa um programa") : lines.joinIntoString ("  |  ");
-    chromeStatusLabel.setColour (juce::Label::textColourId, problem ? theme::warn : theme::text);
-    if (text != chromeStatusLabel.getText())
+    const auto text = lines.isEmpty() ? juce::String (L"Nenhuma faixa usa um programa como origem.") : lines.joinIntoString ("\n");
+    captureStatusLabel.setColour (juce::Label::textColourId, problem ? theme::warn : theme::text);
+    if (text != captureStatusLabel.getText())
     {
-        chromeStatusLabel.setText (text, juce::dontSendNotification);
-        timeline->refreshTrackCaptions();   // "(sem captura)" no texto da origem
+        captureStatusLabel.setText (text, juce::dontSendNotification);
+        timeline->refreshTrackCaptions();   // origem em vermelho quando a captura cai
     }
 }
 
