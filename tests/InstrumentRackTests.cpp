@@ -296,7 +296,7 @@ public:
 
             expect (ed.apply ("apagar", [&] (Project& pr) { return removeTrack (pr, id); }));
             rack.sync (ed.project());   // guarda "A mexido" no cache
-            rack.forgetLiveStates();
+            rack.forgetLiveStates();   // como o app: antes do reset do editor para o outro projeto
             ed.reset (p);               // outro projeto com a mesma faixa (mesmo id e caminho)
             rack.sync (ed.project());
             rack.loadAllPending();

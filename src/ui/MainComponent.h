@@ -123,8 +123,12 @@ private:
     // áudio: Nenhuma / Instrumento / Entrada ▸ / Programa ▸. Faixa de instrumento: showInstrumentMenu.
     void showSourceMenu (juce::Component& target, const std::optional<tl::Source>& current,
                          std::function<void (const tl::Source&)> onChosen);
-    // Cabeçalho da faixa de instrumento: Entrada MIDI ▸ / Instrumento ▸ / Abrir instrumento.
-    void showInstrumentMenu (juce::Component& target, const juce::String& trackId);
+    // Cabeçalho da faixa de instrumento: Entrada MIDI ▸ / Instrumento ▸ / Abrir instrumento / Áudio ▸ (onChosen).
+    void showInstrumentMenu (juce::Component& target, const juce::String& trackId,
+                             std::function<void (const tl::Source&)> onChosen);
+    // Itens de áudio dos menus de origem: Entrada ▸ e Programa ▸ (apps = programas listados, pelo id do item).
+    void addAudioSourceItems (juce::PopupMenu& into, const std::optional<tl::Source>& current, juce::StringArray& apps) const;
+    bool chooseAudioSourceItem (int id, const juce::StringArray& apps, const std::function<void (const tl::Source&)>& onChosen);
     // Entrada MIDI da faixa ("" = nenhuma, "pc" = teclado do PC e pads), com desfazer; não mexe em "ouvir".
     void setTrackMidiInput (const juce::String& trackId, const juce::String& identifier, const juce::String& name);
     void askOtherApp (std::function<void (const tl::Source&)> onChosen);
@@ -158,6 +162,7 @@ private:
     void openAudioDevice();
     void applyPreferredAsioSetup();
     void updateMidiCombo();
+    void applyBateriaLocks();                         // entrada MIDI e Trocar plugin travados ao tocar/gravar
     void changeInstrument (const juce::String& trackId, const juce::File& file);   // "Trocar instrumento", com desfazer
 
     // Persistência
@@ -286,7 +291,7 @@ private:
     static constexpr int headerHeight = 40;
     static constexpr int headGap = 22;
     static int buttonWidth (juce::TextButton& b);  // texto + ícone + padding de 11px
-    void paintPanelHead (juce::Graphics&, juce::Label& header, const char* icon, juce::Rectangle<float> panel);
+    void paintPanelHead (juce::Graphics&, juce::Label& header, const char* icon, juce::Rectangle<float> panelArea);
     juce::Label statusLabel;
 
     juce::Array<juce::MidiDeviceInfo> midiDevices;

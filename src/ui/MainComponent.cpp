@@ -123,7 +123,6 @@ MainComponent::MainComponent (bool previewOnly)
     createTrackButton.setTooltip (L"Cria uma faixa de instrumento na timeline (sem MIDI e sem plugin)");
 
 
-    choosePluginButton.setTooltip (L"Escolher outro instrumento VST3 (os instalados aparecem na lista)");
     lastNoteLabel.setFont (theme::font (26.0f, theme::Weight::semibold));
     lastNoteLabel.setText ("bata num pad", juce::dontSendNotification);
     lastNoteLabel.setColour (juce::Label::textColourId, textDim);
@@ -205,7 +204,7 @@ MainComponent::MainComponent (bool previewOnly)
                                         std::function<void (const tl::Source&)> onChosen)
     {
         if (current.kind == tl::SourceKind::instrument)
-            showInstrumentMenu (target, trackId);
+            showInstrumentMenu (target, trackId, std::move (onChosen));
         else
             showSourceMenu (target, current, std::move (onChosen));
     };
@@ -753,6 +752,12 @@ void MainComponent::refreshMidiDevices()
 
 void MainComponent::setTrackMidiInput (const juce::String& trackId, const juce::String& identifier, const juce::String& name)
 {
+    if (! transportIdle())   // o menu pode ter sido aberto antes de tocar
+    {
+        setStatus (L"Pare a reprodução ou a gravação para trocar a entrada MIDI.", true);
+        updateMidiCombo();
+        return;
+    }
     const bool changed = projectEditor.apply (L"Entrada MIDI", [&] (tl::Project& p)
     {
         auto* t = tl::findTrack (p, trackId);
@@ -810,7 +815,17 @@ void MainComponent::updateMidiCombo()
         midiCombo.setColour (juce::ComboBox::textColourId, errorColour);
     else
         midiCombo.removeColour (juce::ComboBox::textColourId);
-    midiCombo.setEnabled (track != nullptr);
+    applyBateriaLocks();
+}
+
+// Entrada MIDI e plugin da faixa editada: só com faixa e com o transporte parado (como a origem no cabeçalho).
+void MainComponent::applyBateriaLocks()
+{
+    const bool idle = transportIdle();
+    midiCombo.setEnabled (editedTrack() != nullptr && idle);
+    choosePluginButton.setEnabled (editedSlot() >= 0 && idle);
+    choosePluginButton.setTooltip (idle ? juce::String (L"Escolher outro instrumento VST3 (os instalados aparecem na lista)")
+                                        : juce::String (L"Pare a reprodução ou a gravação para trocar o plugin"));
 }
 
 void MainComponent::drainMidiMonitor()
@@ -866,6 +881,11 @@ void MainComponent::drainMidiMonitor()
 
 void MainComponent::changeInstrument (const juce::String& id, const juce::File& file)
 {
+    if (! transportIdle())
+    {
+        setStatus (L"Pare a reprodução ou a gravação para trocar o plugin.", true);
+        return;
+    }
     if (tl::findTrack (projectEditor.project(), id) == nullptr)
     {
         setStatus (L"Crie uma faixa de instrumento para escolher o plugin.", true);
@@ -955,8 +975,8 @@ void MainComponent::updatePluginControls()
     openPluginButton.setButtonText (loaded ? "Abrir " + rack.pluginName (slot) : juce::String ("Abrir plugin"));
     openPluginButton.setEnabled (loaded);
     saveStateButton.setEnabled (loaded);
-    choosePluginButton.setEnabled (slot >= 0);
     drumVolumeSlider.setEnabled (slot >= 0);
+    applyBateriaLocks();
 }
 
 void MainComponent::updateCatalog (bool force)
@@ -1020,6 +1040,11 @@ void MainComponent::addPluginFolder()
 
 void MainComponent::showPluginMenu()
 {
+    if (! transportIdle())
+    {
+        setStatus (L"Pare a reprodução ou a gravação para trocar o plugin.", true);
+        return;
+    }
     const auto extras = extraPluginFolders();
     const auto installed = PluginHost::findInstalledVst3 (extras);
     const auto* track = editedTrack();
@@ -1082,6 +1107,11 @@ void MainComponent::showPluginMenu()
 
 void MainComponent::choosePluginFile (const juce::String& trackId)
 {
+    if (! transportIdle())
+    {
+        setStatus (L"Pare a reprodução ou a gravação para trocar o plugin.", true);
+        return;
+    }
     fileChooser = std::make_unique<juce::FileChooser> ("Escolha um plugin VST3",
                                                        PluginHost::defaultDrumPluginFile().getParentDirectory(),
                                                        "*.vst3");
@@ -1181,12 +1211,12 @@ int MainComponent::buttonWidth (juce::TextButton& b)
 }
 
 // .panel-head: ícone 16px cinza à esquerda do título e linha da borda embaixo, de lado a lado do painel.
-void MainComponent::paintPanelHead (juce::Graphics& g, juce::Label& header, const char* icon, juce::Rectangle<float> panel)
+void MainComponent::paintPanelHead (juce::Graphics& g, juce::Label& header, const char* icon, juce::Rectangle<float> panelArea)
 {
     const auto h = header.getBounds().toFloat();
     icons::draw (g, icon, { h.getX() - 24.0f, h.getCentreY() - 8.0f, 16.0f, 16.0f }, theme::muted);
     g.setColour (theme::border);
-    g.fillRect (panel.getX() + 1.0f, h.getBottom() + 10.0f, panel.getWidth() - 2.0f, 1.0f);
+    g.fillRect (panelArea.getX() + 1.0f, h.getBottom() + 10.0f, panelArea.getWidth() - 2.0f, 1.0f);
 }
 
 void MainComponent::paint (juce::Graphics& g)
@@ -1984,6 +2014,7 @@ void MainComponent::updateTransportUi()
     // das faixas não pode mudar no meio de um take).
     addTrackButton.setEnabled (transportIdle());
     timeline->setEditLocked (! transportIdle());
+    applyBateriaLocks();
 
 
     if (recorder.getState() == Recorder::State::recording && ! recorder.isCountingIn() && timerTicks % 30 == 0)
@@ -2007,6 +2038,7 @@ void MainComponent::openLastProject()
         return;
 
     juce::String error;
+    rack.forgetLiveStates();
     if (project.open (juce::File (path), error, legacyDrumSettings()))
         projectEditor.dispatchPendingMessages();
     else
@@ -2035,6 +2067,7 @@ bool MainComponent::ensureProject()
         folder = dir.getChildFile (base + " (" + juce::String (n) + ")");
 
     juce::String error;
+    rack.forgetLiveStates();   // antes do reset do editor: estados de outro projeto não valem no novo
     if (! project.create (folder, juce::roundToInt (sr), error))
     {
         setStatus (error, true);
@@ -2050,7 +2083,7 @@ void MainComponent::projectOpened (const juce::File& folder, bool isNew)
         projectEditor.setMeta (juce::jlimit (30.0, 300.0, (double) settings.get ("metronomo", "bpm", 120.0)),
                                juce::jlimit (2, 7, (int) settings.get ("metronomo", "compasso", 4)));
     projectEditor.dispatchPendingMessages();
-    rack.forgetLiveStates();   // estados ao vivo guardados eram das faixas do projeto anterior
+    rack.forgetLiveStates();   // e o que o sync acima guardou das faixas do projeto anterior
     settings.set ("projeto", "ultimo", folder.getFullPathName());
     settings.save();
     engine.setPlayhead (0);
@@ -2067,6 +2100,7 @@ bool MainComponent::openProject (const juce::File& folder)
     }
 
     juce::String error;
+    rack.forgetLiveStates();
     if (! project.open (folder, error, legacyDrumSettings()))
     {
         setStatus (error, true);
@@ -2126,58 +2160,82 @@ TimelineView::SourceInfo MainComponent::describeSource (int trackIndex, const tl
     return info;
 }
 
-void MainComponent::showSourceMenu (juce::Component& target, const std::optional<tl::Source>& current,
-                                    std::function<void (const tl::Source&)> onChosen)
+// Ids dos itens de áudio dos menus de origem (Faixa, cabeçalho de áudio e "Áudio ▸" do de instrumento).
+namespace sourceMenu
 {
-    enum { idNone = 1, idInstrument = 2, idMono = 100, idPair = 200, idApp = 300, idOtherApp = 399 };
-    const auto ticked = [&current] (const tl::Source& s) { return current.has_value() && *current == s; };
+    enum { none = 1, instrument = 2, mono = 100, pair = 200, app = 300, otherApp = 399 };
+}
 
-    // "Faixa" (sem current): Áudio ▸ e Instrumento; cabeçalho de faixa de áudio: as opções de áudio direto.
-    juce::PopupMenu menu, audioMenu;
-    auto& audio = current.has_value() ? menu : audioMenu;
-    if (current.has_value())
-    {
-        audio.addItem (idNone, L"Nenhuma", true, current->kind == tl::SourceKind::none);
-        audio.addItem (idInstrument, L"Instrumento", true, current->kind == tl::SourceKind::instrument);
-        audio.addSeparator();
-    }
+void MainComponent::addAudioSourceItems (juce::PopupMenu& into, const std::optional<tl::Source>& current,
+                                         juce::StringArray& apps) const
+{
+    using namespace sourceMenu;
+    const auto ticked = [&current] (const tl::Source& s) { return current.has_value() && *current == s; };
 
     // Entrada: cada canal ativo (mono) pelo nome, depois os pares consecutivos 1+2, 3+4... com os dois ativos.
     const auto names = inputChannelNames();
     juce::PopupMenu inputs;
-    for (int c = 0; c < juce::jmin (names.size(), idPair - idMono); ++c)
+    for (int c = 0; c < juce::jmin (names.size(), pair - mono); ++c)
         if (names[c].isNotEmpty())
-            inputs.addItem (idMono + c, names[c], true, ticked (tl::inputSource (c)));
+            inputs.addItem (mono + c, names[c], true, ticked (tl::inputSource (c)));
     bool firstPair = true;
-    for (int c = 0; c + 1 < juce::jmin (names.size(), idApp - idPair); c += 2)
+    for (int c = 0; c + 1 < juce::jmin (names.size(), app - pair); c += 2)
         if (names[c].isNotEmpty() && names[c + 1].isNotEmpty())
         {
             if (std::exchange (firstPair, false) && inputs.getNumItems() > 0)
                 inputs.addSeparator();
-            inputs.addItem (idPair + c, bb::sourceCaption (tl::inputSource (c, c + 1), names, {}), true,
+            inputs.addItem (pair + c, bb::sourceCaption (tl::inputSource (c, c + 1), names, {}), true,
                             ticked (tl::inputSource (c, c + 1)));
         }
     if (inputs.getNumItems() == 0)
         inputs.addItem (-1, L"Nenhum canal de entrada ativo", false);
-    audio.addSubMenu (L"Entrada", inputs);
+    into.addSubMenu (L"Entrada", inputs);
 
     // Programa: os abertos com janela + "Outro..." (nome do .exe).
-    juce::StringArray apps = listRunningApps();
+    apps = listRunningApps();
     if (current.has_value() && current->kind == tl::SourceKind::app)
         apps.addIfNotAlreadyThere (current->appExe);
     juce::PopupMenu programs;
-    for (int i = 0; i < juce::jmin (apps.size(), idOtherApp - idApp); ++i)
-        programs.addItem (idApp + i, apps[i], true, ticked (tl::appSource (apps[i])));
+    for (int i = 0; i < juce::jmin (apps.size(), otherApp - app); ++i)
+        programs.addItem (app + i, apps[i], true, ticked (tl::appSource (apps[i])));
     if (! apps.isEmpty())
         programs.addSeparator();
-    programs.addItem (idOtherApp, L"Outro...");
-    audio.addSubMenu (L"Programa", programs);
+    programs.addItem (otherApp, L"Outro...");
+    into.addSubMenu (L"Programa", programs);
+}
 
-    if (! current.has_value())
+bool MainComponent::chooseAudioSourceItem (int id, const juce::StringArray& apps,
+                                           const std::function<void (const tl::Source&)>& onChosen)
+{
+    using namespace sourceMenu;
+    if (id == none)                         onChosen (tl::Source{});
+    else if (id == otherApp)                askOtherApp (onChosen);
+    else if (id >= app && id < otherApp)    onChosen (tl::appSource (apps[id - app]));
+    else if (id >= pair && id < app)        onChosen (tl::inputSource (id - pair, id - pair + 1));
+    else if (id >= mono && id < pair)       onChosen (tl::inputSource (id - mono));
+    else                                    return false;
+    return true;
+}
+
+void MainComponent::showSourceMenu (juce::Component& target, const std::optional<tl::Source>& current,
+                                    std::function<void (const tl::Source&)> onChosen)
+{
+    // "Faixa" (sem current): Áudio ▸ e Instrumento; cabeçalho de faixa de áudio: as opções de áudio direto.
+    juce::PopupMenu menu, audioMenu;
+    juce::StringArray apps;
+    if (current.has_value())
     {
-        audio.addItem (idNone, L"Nenhuma");
+        menu.addItem (sourceMenu::none, L"Nenhuma", true, current->kind == tl::SourceKind::none);
+        menu.addItem (sourceMenu::instrument, L"Instrumento", true, current->kind == tl::SourceKind::instrument);
+        menu.addSeparator();
+        addAudioSourceItems (menu, current, apps);
+    }
+    else
+    {
+        addAudioSourceItems (audioMenu, current, apps);
+        audioMenu.addItem (sourceMenu::none, L"Nenhuma");
         menu.addSubMenu (L"Áudio", audioMenu);
-        menu.addItem (idInstrument, L"Instrumento");
+        menu.addItem (sourceMenu::instrument, L"Instrumento");
     }
 
     juce::Component::SafePointer<MainComponent> safe (this);
@@ -2186,17 +2244,15 @@ void MainComponent::showSourceMenu (juce::Component& target, const std::optional
     {
         if (safe == nullptr || id <= 0)
             return;
-        if (id == idNone)               onChosen (tl::Source{});
-        else if (id == idInstrument)    // já instrumento: mantém a entrada MIDI (e o nome dela)
+        if (id == sourceMenu::instrument)   // já instrumento: mantém a entrada MIDI (e o nome dela)
             onChosen (current.has_value() && current->kind == tl::SourceKind::instrument ? *current : tl::instrumentSource());
-        else if (id == idOtherApp)      safe->askOtherApp (onChosen);
-        else if (id >= idApp)           onChosen (tl::appSource (apps[id - idApp]));
-        else if (id >= idPair)          onChosen (tl::inputSource (id - idPair, id - idPair + 1));
-        else if (id >= idMono)          onChosen (tl::inputSource (id - idMono));
+        else
+            safe->chooseAudioSourceItem (id, apps, onChosen);
     });
 }
 
-void MainComponent::showInstrumentMenu (juce::Component& target, const juce::String& trackId)
+void MainComponent::showInstrumentMenu (juce::Component& target, const juce::String& trackId,
+                                        std::function<void (const tl::Source&)> onChosen)
 {
     const auto& p = projectEditor.project();
     const auto* track = tl::findTrack (p, trackId);
@@ -2205,7 +2261,8 @@ void MainComponent::showInstrumentMenu (juce::Component& target, const juce::Str
     const int slot = (int) (track - p.tracks.data());
     const auto midi = track->source.midiInput;
 
-    enum { idPc = 1, idNoMidi = 2, idOpen = 3, idOtherFile = 4, idDevice = 100, idPlugin = 1000 };
+    // Acima dos ids de áudio (sourceMenu), que vão no "Áudio ▸".
+    enum { idPc = 9001, idNoMidi = 9002, idOpen = 9003, idOtherFile = 9004, idDevice = 10000, idPlugin = 20000 };
 
     // Entrada MIDI: dispositivos conectados (o da faixa, desligado, aparece marcado e desabilitado).
     const auto devices = MidiInputRouter::availableDevices();
@@ -2241,13 +2298,25 @@ void MainComponent::showInstrumentMenu (juce::Component& target, const juce::Str
     menu.addSeparator();
     menu.addItem (idOpen, rack.isLoaded (slot) ? L"Abrir " + rack.pluginName (slot) : juce::String (L"Abrir instrumento"),
                   rack.isLoaded (slot));
+    // Voltar a ser faixa de áudio (a escolha passa pelo "Trocar origem" da timeline, com desfazer).
+    juce::PopupMenu audio;
+    juce::StringArray apps;
+    addAudioSourceItems (audio, track->source, apps);
+    audio.addItem (sourceMenu::none, L"Nenhuma");
+    menu.addSeparator();
+    menu.addSubMenu (L"Áudio", audio);
 
     juce::Component::SafePointer<MainComponent> safe (this);
     menu.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (&target),
-                        [safe, trackId, devices, installed, currentPlugin] (int id)
+                        [safe, trackId, devices, installed, currentPlugin, apps, onChosen = std::move (onChosen)] (int id)
     {
         if (safe == nullptr || id <= 0)
             return;
+        if (id < idPc)
+        {
+            safe->chooseAudioSourceItem (id, apps, onChosen);
+            return;
+        }
         const auto& proj = safe->projectEditor.project();
         const auto* t = tl::findTrack (proj, trackId);
         if (t == nullptr)
@@ -2492,7 +2561,9 @@ void MainComponent::createInstrumentTrack()
 void MainComponent::refreshProfileNames()
 {
     profileNames = profiles.names();
-    refreshProfileCombo();
+    rack.profilesChanged();     // tabelas compiladas podem ser de arquivos que mudaram
+    syncEditedTrack();          // perfil ativo e combo seguem a faixa
+    applyInstrumentRouting();   // tabelas do motor e do monitor
 }
 
 // Faixas de instrumento escutam o dispositivo da própria entrada ("pc" = teclado do PC e pads; vazio ou
@@ -2769,6 +2840,11 @@ void MainComponent::showAddTrackMenu()
     juce::Component::SafePointer<MainComponent> safe (this);
     showSourceMenu (addTrackButton, std::nullopt, [safe] (const tl::Source& source)
     {
+        if (safe != nullptr && source.kind == tl::SourceKind::instrument)
+        {
+            safe->createInstrumentTrack();   // também passa a ser a faixa da página Bateria
+            return;
+        }
         if (safe == nullptr || ! safe->transportIdle() || ! safe->ensureProject())
             return;
         const auto name = tl::sourceDefaultName (source);
@@ -2806,6 +2882,7 @@ void MainComponent::newProject()
         if (safe == nullptr || folder == juce::File())
             return;
         juce::String error;
+        safe->rack.forgetLiveStates();
         if (! safe->project.create (folder, juce::roundToInt (sr), error))
         {
             safe->setStatus (error, true);
