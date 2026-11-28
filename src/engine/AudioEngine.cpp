@@ -723,6 +723,7 @@ void AudioEngine::setAppStream (int appSlot, LoopbackStream* stream) noexcept
 
 const DriftResampler& AudioEngine::getAppResampler (int appSlot) const noexcept
 {
+    jassert (juce::isPositiveAndBelow (appSlot, maxAppSources));
     return appResamplers[juce::jlimit (0, maxAppSources - 1, appSlot)];
 }
 

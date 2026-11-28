@@ -419,10 +419,29 @@ public:
             Recorder rec (engine);
             juce::String error;
             auto dup = meta;
-            dup.tracks.push_back ({ "t3", "guitarra", 4, tl::inputSource (1) });
+            dup.tracks.push_back ({ "t3", " guitarra ", 4, tl::inputSource (1) });
             expect (! rec.startRecording (dir, dup, 0, error));
             expect (error.isNotEmpty());
             expect (! rec.startRecording (dir, {}, 0, error));
+
+            auto sameSlot = meta;
+            sameSlot.tracks.push_back ({ "t3", "t3", 3, tl::inputSource (1) });   // slot 3 já é da t2
+            error = {};
+            expect (! rec.startRecording (dir, sameSlot, 0, error));
+            expect (error.contains ("slot 3"), error);
+
+            auto outOfRange = meta;
+            outOfRange.tracks.push_back ({ "t3", "t3", tl::maxTracks, tl::inputSource (1) });
+            error = {};
+            expect (! rec.startRecording (dir, outOfRange, 0, error));
+            expect (error.contains ("limite"), error);
+
+            for (const auto* bad : { "a/b", "a\\b", "c:x", "..", "x..y", "fim.", "fim " })
+            {
+                auto m = meta;
+                m.tracks[1].fileStem = bad;
+                expect (! rec.startRecording (dir, m, 0, error), juce::String ("stem aceito: ") + bad);
+            }
             expect (! dir.exists(), L"nada criado");
         }
 
@@ -470,6 +489,32 @@ public:
             expect (error.isNotEmpty());
             expect (dir.getChildFile ("t1.wav").existsAsFile(), L"o take anterior continua lá");
             expect (rec.getState() == Recorder::State::idle);
+        }
+
+        beginTest (L"take só de entrada: duração = tamanho do WAV (com a compensação completada)");
+        {
+            const auto dir2 = tempFile ("backbeat-tle-take-entrada");
+            dir2.deleteRecursively();
+            Recorder rec (engine);
+            Recorder::Metadata m;
+            m.inputCompensationSamples = 500;
+            m.tracks.push_back ({ "t2", "t2", 3, tl::inputSource (0) });
+            engine.setTrackSource (3, { tl::SourceKind::input, 0, -1 });   // o motor descarta a compensação
+            juce::String error;
+            expect (rec.startRecording (dir2, m, 0, error), error);
+            runBlocks (20);
+            rec.stop();
+            runBlocks (1);
+            for (int i = 0; i < 400 && rec.getState() != Recorder::State::idle; ++i)
+            {
+                rec.poll();
+                juce::Thread::sleep (5);
+            }
+            const auto* take = rec.getLastTake();
+            expect (take != nullptr && take->folder == dir2);
+            if (take != nullptr)
+                expectEquals ((int) std::llround (take->durationSec * rate), 20 * block, L"20 blocos gravados");
+            dir2.deleteRecursively();
         }
 
         engine.audioDeviceStopped();

@@ -2655,10 +2655,11 @@ void MainComponent::updateCaptureStatus()
 {
     juce::StringArray lines, used;
     for (const auto& t : projectEditor.project().tracks)
-        if (t.source.kind == tl::SourceKind::app && ! used.contains (t.source.appExe))
+        if (const auto exe = t.source.appExe.trim().toLowerCase();
+            t.source.kind == tl::SourceKind::app && ! used.contains (exe))
         {
-            used.add (t.source.appExe);
-            lines.add (appCaptures.statusFor (t.source.appExe));
+            used.add (exe);
+            lines.add (appCaptures.statusFor (exe));
         }
     bool problem = false;
     for (const auto& exe : used)

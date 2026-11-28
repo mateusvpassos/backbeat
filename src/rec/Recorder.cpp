@@ -107,16 +107,32 @@ bool Recorder::startRecording (const juce::File& takeDir, const Metadata& meta, 
         error = L"Faixas demais para gravar.";
         return false;
     }
+    // Última guarda (a UI já manda stems sanitizados e únicos): nada de caminho, nome vazio ou repetido.
     juce::StringArray stems;
+    bool slotUsed[tl::maxTracks] {};
     for (const auto& spec : meta.tracks)
     {
-        if (spec.fileStem.trim().isEmpty() || stems.contains (spec.fileStem, true)
-            || ! juce::isPositiveAndBelow (spec.slot, tl::maxTracks))
+        if (! juce::isPositiveAndBelow (spec.slot, tl::maxTracks))
         {
-            error = L"Nomes de arquivo das faixas vazios ou repetidos: " + spec.fileStem;
+            error = L"Faixa fora do limite do motor (slot " + juce::String (spec.slot) + L").";
             return false;
         }
-        stems.add (spec.fileStem);
+        if (slotUsed[spec.slot])
+        {
+            error = L"Duas faixas gravando no mesmo canal (slot " + juce::String (spec.slot) + L").";
+            return false;
+        }
+        slotUsed[spec.slot] = true;
+
+        const auto stem = spec.fileStem.trim().toLowerCase();
+        const bool badName = stem.isEmpty() || spec.fileStem.containsAnyOf ("/\\:") || spec.fileStem.contains ("..")
+                          || spec.fileStem.endsWithChar ('.') || spec.fileStem.endsWithChar (' ');
+        if (badName || stems.contains (stem))
+        {
+            error = L"Nome de arquivo de faixa inválido ou repetido: " + spec.fileStem;
+            return false;
+        }
+        stems.add (stem);
     }
 
     startedAt = juce::Time::getCurrentTime();
@@ -212,7 +228,8 @@ void Recorder::finishRecording()
     // tamanho das outras. A thread de áudio já largou os writers: aqui a escrita é só desta thread.
     // Fecha antes de medir: getWrittenSamples só conta o que a thread de disco já gravou.
     const int compensation = juce::jmax (0, currentMeta.inputCompensationSamples);
-    std::int64_t lengthSamples = 0;
+    std::int64_t lengthSamples = 0;     // tamanho dos WAVs (entradas já completadas)
+    std::int64_t capturedSamples = 0;   // o que veio do áudio (sem o silêncio do fim): 0 = parou antes de começar
     std::uint64_t droppedAudio = 0;
     for (size_t k = 0; k < writers.size(); ++k)
     {
@@ -222,13 +239,15 @@ void Recorder::finishRecording()
                 writers[k]->writeSilence (juce::jmin (4096, left));
         writers[k]->finish();
         droppedAudio += writers[k]->getDroppedSamples();
-        lengthSamples = juce::jmax (lengthSamples, (std::int64_t) writers[k]->getWrittenSamples() - (input ? compensation : 0));
+        const auto written = (std::int64_t) writers[k]->getWrittenSamples();
+        lengthSamples = juce::jmax (lengthSamples, written);
+        capturedSamples = juce::jmax (capturedSamples, written - (input ? compensation : 0));
     }
     writers.clear();
     const double duration = (double) lengthSamples / recordSampleRate;
 
     // Parou na contagem (ou antes do primeiro bloco): não sobra take vazio.
-    if (lengthSamples <= 0 && recorded.empty())
+    if (capturedSamples <= 0 && recorded.empty())
     {
         deleteTakeFiles();
         message (L"Gravação cancelada antes de começar.");
