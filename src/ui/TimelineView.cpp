@@ -279,9 +279,8 @@ void TimelineView::setTrackLevel (int trackIndex, float linearPeak, bool clipped
         headers[(size_t) trackIndex]->setLevel (linearPeak, clipped);
 }
 
-void TimelineView::setEditLocked (bool locked, bool recording)
+void TimelineView::setEditLocked (bool locked)
 {
-    recordingLocked = recording;
     if (locked == editLocked)
         return;
     editLocked = locked;
@@ -520,11 +519,12 @@ bool TimelineView::handleShortcut (const juce::KeyPress& key)
     if (mods.isCommandDown() && ! mods.isAltDown() && ! fKey)
     {
         const auto c = juce::CharacterFunctions::toLowerCase ((juce::juce_wchar) code);
-        if (recordingLocked && (c == 'z' || c == 'y'))
+        if (editLocked && (c == 'z' || c == 'y'))
         {
-            // Desfazer pode recriar/apagar faixas ou trocar origens: gravando, não (tocando pode).
+            // Desfazer pode recriar/apagar faixas ou trocar origens: tocando ou gravando, não.
             if (onStatus)
-                onStatus (L"Pare a gravação para desfazer ou refazer.");
+                onStatus (L"Pare a reprodução ou a gravação para desfazer ou refazer.");
+
             return true;
         }
         if (c == 'z' && ! mods.isShiftDown())

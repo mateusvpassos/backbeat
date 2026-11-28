@@ -10,14 +10,13 @@ Mudanças de cada versão do Backbeat. Formato baseado em [Keep a Changelog](htt
 - **Timeline no modo Gravar:** faixas e clipes com forma de onda, gravar no cursor ouvindo o que já foi gravado, importar áudio, editar com desfazer/refazer, loop e exportar a timeline. **Tocar** agora toca o áudio gravado em vez de refazer a bateria pelo MIDI.
 - **Teclas do modo Gravar:** `S` divide o clipe selecionado no cursor, `Delete` apaga o clipe selecionado, `Ctrl+Z` / `Ctrl+Y` desfazem e refazem, `Ctrl`+roda dá zoom, `Shift`+roda rola no tempo, `Alt` desliga o ímã (snap) enquanto arrasta. `S` e `Delete` agem no clipe selecionado e, nesse caso, têm prioridade sobre teclas de bateria mapeadas nas mesmas teclas.
 - Licença GNU AGPLv3, avisos de terceiros, guia de contribuição, política de segurança e modelos de issue.
-
 - **Faixas genéricas:** cada faixa da timeline é um canal de mixagem com origem Nenhuma, Bateria, Entrada (mono ou estéreo) ou Programa; nome editável no cabeçalho, com ouvir, volume, mudo, solo e VU. Até 4 programas capturados ao mesmo tempo. A gravação gera um WAV por faixa armada, com o nome da faixa.
 - Volume master na barra de transporte; volume da bateria e metrônomo na página Bateria; canais de saída, ajuste fino e estado da captura no diálogo da engrenagem.
 - Modo captura: `--configuracoes` (com `--shot`) tira print do diálogo da engrenagem.
 
 ### Alterado
 - `projeto.json` passa para a versão 2 (origem da faixa); projetos v1 são migrados na leitura.
-- Sai o painel Mixer, o botão do Chrome e os canais fixos (Bateria, Chrome, Entrada 1/2): viraram faixas. **F5** deixa de ter função (antes mostrava o mixer). Desfazer só é bloqueado durante a gravação; trocar origem ou editar faixas é bloqueado durante tocar e gravar.
+- Sai o painel Mixer, o botão do Chrome e os canais fixos (Bateria, Chrome, Entrada 1/2): viraram faixas. **F5** deixa de ter função (antes mostrava o mixer). Durante tocar e gravar ficam bloqueados criar e apagar faixas, trocar a origem e desfazer/refazer; nome, volume, mudo, solo, ouvir e armar continuam livres.
 - Renomeado para **Backbeat Studio** (exe, instalação e atalhos; o `install.ps1` remove a instalação e os atalhos antigos "Backbeat"; seus dados em `%APPDATA%\Backbeat` continuam).
 - Cor do app: azul `#5b9dff` no lugar do laranja, que era quase igual à do Orfeu (ícone incluído). A origem Bateria continua laranja.
 - Visual alinhado ao guia da família: barra de título escura em todas as janelas, títulos de painel com ícone e linha (como o `.panel-head`), botões de 30 px com ícones Lucide, diálogo **Áudio...** em português.
@@ -27,7 +26,8 @@ Mudanças de cada versão do Backbeat. Formato baseado em [Keep a Changelog](htt
 - Interface sem nomes do equipamento do autor (Behringer, EDRUM, Songsterr); a primeira execução sem o SSD5 pede para escolher um VST3.
 
 ### Corrigido
-- A mensagem de exportar usa ponto decimal nos segundos, como os dB.
+- As mensagens de exportar e de gravação salva usam vírgula decimal nos segundos e nos dB, como o resto do app.
+
 - Sem dispositivo de áudio, a página Bateria mostra só a dica da engrenagem, sem repetir o aviso.
 - A grade e o ímã da timeline seguem o andamento e o compasso do metrônomo, que agora ficam salvos no projeto.
 - Parar (ou terminar uma gravação) volta o cursor para onde o tocar/gravar começou, e tocar para sozinho no fim do projeto (exceto dentro do loop): gravar e depois tocar não toca mais silêncio.

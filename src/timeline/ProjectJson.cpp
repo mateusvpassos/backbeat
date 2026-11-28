@@ -21,7 +21,14 @@ namespace
     {
         const auto kind = v.getProperty ("tipo", {}).toString();
         if (kind == "bateria")  return drumsSource();
-        if (kind == "entrada")  return inputSource ((int) v.getProperty ("esq", 0), (int) v.getProperty ("dir", -1));
+        if (kind == "entrada")
+        {
+            const int left = (int) v.getProperty ("esq", 0);
+            if (left < 0)
+                return {};   // canal inválido: sem origem
+            return inputSource (left, juce::jmax (-1, (int) v.getProperty ("dir", -1)));
+        }
+
         if (kind == "programa") return appSource (v.getProperty ("exe", {}).toString());
         return {};
     }

@@ -260,7 +260,32 @@ public:
             }
         }
 
+        beginTest ("JSON v2: entrada com canal invalido");
+        {
+            Project p;
+            addTrack (p, inputSource (0, 1), "A");
+            addTrack (p, inputSource (0, 1), "B");
+            auto v = juce::JSON::parse (juce::JSON::toString (toVar (p)));
+            auto* tracks = v.getProperty ("faixas", {}).getArray();
+            expect (tracks != nullptr && tracks->size() == 2);
+            if (tracks != nullptr && tracks->size() == 2)
+            {
+                (*tracks)[0].getProperty ("origem", {}).getDynamicObject()->setProperty ("esq", -2);
+                (*tracks)[1].getProperty ("origem", {}).getDynamicObject()->setProperty ("dir", -7);
+            }
+            Project q;
+            juce::String err;
+            expect (fromVar (v, q, err), err);
+            expectEquals ((int) q.tracks.size(), 2);
+            if (q.tracks.size() == 2)
+            {
+                expect (q.tracks[0].source == Source{}, "esq < 0 -> sem origem");
+                expect (q.tracks[1].source == inputSource (0, -1), "dir < -1 -> mono");
+            }
+        }
+
         beginTest ("JSON v1 migra as 5 origens antigas para v2");
+
         {
             const auto track = [] (const char* id, const char* nm, const char* origin, double gain)
             {

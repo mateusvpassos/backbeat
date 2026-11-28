@@ -87,7 +87,8 @@ public:
     void setTrackMute (int slot, bool) noexcept;
     void setTrackSolo (int slot, bool) noexcept;
     void setTrackMonitor (int slot, bool) noexcept;
-    // Pico desde a última leitura: origem ao vivo antes do fader quando grava ou com "ouvir" (se disponível);
+    void setTrackArmed (int slot, bool) noexcept;   // só o medidor: armada mostra a origem ao vivo
+    // Pico desde a última leitura: origem ao vivo antes do fader quando armada, grava ou com "ouvir" (se disponível);
     // senão reprodução depois do fader.
     float takeTrackPeak (int slot) noexcept;
     bool takeTrackClip (int slot) noexcept;
@@ -250,7 +251,7 @@ private:
     {
         SeqLock<LiveSource> source;     // publicado inteiro: a thread de áudio nunca vê tipo novo com canais velhos
         std::atomic<float> gain { 1.0f };
-        std::atomic<bool> mute { false }, solo { false }, monitor { false };
+        std::atomic<bool> mute { false }, solo { false }, monitor { false }, armed { false };
         std::atomic<float> peak { 0.0f };
         std::atomic<bool> clip { false };
     };
@@ -258,6 +259,7 @@ private:
     {
         float gain = 0.0f;
         bool live = false;              // "ouvir" ligado numa origem que dá para ouvir (entrada/programa)
+        bool armed = false;             // armada com origem: o medidor mostra a origem ao vivo
         LiveSource source;
     };
     TrackChannel trackChannels[tl::maxTracks];

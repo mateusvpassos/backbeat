@@ -48,13 +48,16 @@ public:
     explicit AppCaptures (AudioEngine&);
     ~AppCaptures();
 
-    void setWanted (const juce::StringArray& exes);   // até 4 distintos (minúsculas); o resto fica sem slot
+    // Escolhe os slots (até 4 distintos, minúsculas; o resto fica sem slot) e para as capturas dos slots
+    // que mudaram. Não inicia nada: publique as origens das faixas com slotFor() e depois chame startNew().
+    void setWanted (const juce::StringArray& exes);
+    void startNew();                                  // inicia as capturas dos slots recém-escolhidos
     int slotFor (const juce::String& exe) const;      // -1 sem slot
     bool isCapturing (const juce::String& exe) const;
     juce::String statusFor (const juce::String& exe) const;
 
     void poll();                 // ~2x por segundo
-    void restart();              // ex.: taxa do ASIO mudou
+
 
 private:
     struct Slot

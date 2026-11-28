@@ -83,7 +83,7 @@ juce::String sourceCaption (const tl::Source& s, const juce::StringArray& inputN
         case tl::SourceKind::input:
         {
             const auto label = tl::sourceDefaultName (s);
-            if (! sourceAvailable (s, inputNames, false))
+            if (! sourceAvailable (s, inputNames, false, true))
                 return label + L" · indisponível";
             auto text = label + L" · " + channelName (inputNames, s.inputLeft);
             if (s.inputRight >= 0)
@@ -95,7 +95,7 @@ juce::String sourceCaption (const tl::Source& s, const juce::StringArray& inputN
     return L"Sem origem";
 }
 
-bool sourceAvailable (const tl::Source& s, const juce::StringArray& inputNames, bool appCapturing)
+bool sourceAvailable (const tl::Source& s, const juce::StringArray& inputNames, bool appCapturing, bool hasPlugin)
 {
     switch (s.kind)
     {
@@ -105,7 +105,9 @@ bool sourceAvailable (const tl::Source& s, const juce::StringArray& inputNames, 
         case tl::SourceKind::app:
             return appCapturing;
         case tl::SourceKind::drums:
+            return hasPlugin;
         case tl::SourceKind::none: break;
+
     }
     return true;
 }

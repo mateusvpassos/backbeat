@@ -73,7 +73,6 @@ public:
     float getDiskFillLevel() const noexcept;
 
     const Take* getLastTake() const noexcept { return lastTake.get(); }
-    bool loadLatestTake (const juce::File& recordingsDir); // ao abrir o app
 
     std::function<void (const juce::String& message, bool isError)> onMessage;
     std::function<void()> onStateChanged;

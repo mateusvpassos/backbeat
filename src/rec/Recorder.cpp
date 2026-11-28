@@ -406,36 +406,4 @@ void Recorder::poll()
     setState (State::idle);
 }
 
-bool Recorder::loadLatestTake (const juce::File& recordingsDir)
-{
-    lastTake.reset();
-    auto folders = recordingsDir.findChildFiles (juce::File::findDirectories, false);
-    folders.sort(); // nomes AAAA-MM-DD HH-MM-SS ordenam por data
-
-    for (int i = folders.size(); --i >= 0;)
-    {
-        // Take = pasta com notas no bateria.mid ou com o bateria.wav (um take só de guitarra também
-        // pode ser exportado, mesmo sem nenhuma nota).
-        const auto midiFile = folders[i].getChildFile ("bateria.mid");
-        auto events = midiFile.existsAsFile() ? takefiles::readMidiFile (midiFile) : std::vector<TakeEvent>();
-        if (events.empty() && ! folders[i].getChildFile ("bateria.wav").existsAsFile())
-            continue;
-
-        auto take = std::make_unique<Take>();
-        take->folder = folders[i];
-        take->events = std::move (events);
-        take->durationSec = take->events.empty() ? 0.0 : take->events.back().timeSec;
-        const auto session = juce::JSON::parse (folders[i].getChildFile ("sessao.json"));
-        if (session.hasProperty ("duracaoSegundos"))
-            take->durationSec = juce::jmax (take->durationSec, (double) session["duracaoSegundos"]);
-        for (const auto& e : take->events)
-            if (isNoteOnBytes (e.data, e.size))
-                ++take->noteCount;
-
-        lastTake = std::move (take);
-        return true;
-    }
-    return false;
-}
-
 } // namespace bb

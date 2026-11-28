@@ -330,6 +330,7 @@ void AudioEngine::snapshotTracks() noexcept
         b.source = t.source.load();
         b.live = t.monitor.load (std::memory_order_relaxed)
               && (b.source.kind == tl::SourceKind::input || b.source.kind == tl::SourceKind::app);
+        b.armed = t.armed.load (std::memory_order_relaxed) && b.source.kind != tl::SourceKind::none;
     }
 }
 
@@ -699,6 +700,12 @@ void AudioEngine::setTrackMonitor (int slot, bool on) noexcept
         trackChannels[slot].monitor.store (on);
 }
 
+void AudioEngine::setTrackArmed (int slot, bool on) noexcept
+{
+    if (juce::isPositiveAndBelow (slot, tl::maxTracks))
+        trackChannels[slot].armed.store (on);
+}
+
 float AudioEngine::takeTrackPeak (int slot) noexcept
 {
     return juce::isPositiveAndBelow (slot, tl::maxTracks) ? trackChannels[slot].peak.exchange (0.0f) : 0.0f;
@@ -831,11 +838,11 @@ void AudioEngine::mixTracks (const float* const* inputs, int numInputs, int numS
         auto& t = trackChannels[i];
 
         // Origem ao vivo: soa com "ouvir"; o medidor a mostra antes do fader (o que vai para a gravação)
-        // quando ouvindo ou gravando esta faixa, se ela estiver disponível.
+        // quando armada, ouvindo ou gravando esta faixa, se ela estiver disponível (armada sem "ouvir" não soa).
         const bool recordingThis = recording && activeTrackWriters[i] != nullptr;
         const float* l = nullptr;
         const float* r = nullptr;
-        if (b.live || recordingThis)
+        if (b.live || b.armed || recordingThis)
             liveSignal (recordingThis ? recordSources[i] : b.source, inputs, numInputs, l, r);
         const bool meterLive = l != nullptr;
 

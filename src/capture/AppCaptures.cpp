@@ -80,9 +80,14 @@ void AppCaptures::setWanted (const juce::StringArray& exes)
         slots[k].exe = next[k];
         slots[k].status = {};
         slots[k].nextRetryMs = 0.0;
-        if (slots[k].exe.isNotEmpty())
-            tryStart (k);
     }
+}
+
+void AppCaptures::startNew()
+{
+    for (int k = 0; k < maxAppSources; ++k)
+        if (slots[k].exe.isNotEmpty() && slots[k].capture == nullptr && slots[k].nextRetryMs == 0.0)
+            tryStart (k);
 }
 
 int AppCaptures::slotFor (const juce::String& exe) const
@@ -121,17 +126,6 @@ void AppCaptures::stopCapture (int k)
     juce::Logger::writeToLog ("captura parada: " + s.exe);
 }
 
-void AppCaptures::restart()
-{
-    for (int k = 0; k < maxAppSources; ++k)
-    {
-        if (slots[k].exe.isEmpty())
-            continue;
-        stopCapture (k);
-        slots[k].nextRetryMs = 0.0;
-        tryStart (k);
-    }
-}
 
 void AppCaptures::tryStart (int k)
 {

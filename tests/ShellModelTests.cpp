@@ -46,13 +46,14 @@ public:
             expect (sourceCaption (tl::inputSource (7), names, {}).contains (juce::String (L"indisponível")));
             expect (sourceCaption (tl::inputSource (1, 2), names, {}).contains (juce::String (L"indisponível")));
 
-            expect (sourceAvailable (tl::inputSource (0, 1), names, false));
-            expect (! sourceAvailable (tl::inputSource (2), names, true));
-            expect (! sourceAvailable (tl::inputSource (9), names, true));
-            expect (sourceAvailable (tl::appSource ("chrome.exe"), names, true));
-            expect (! sourceAvailable (tl::appSource ("chrome.exe"), names, false));
-            expect (sourceAvailable (tl::drumsSource(), {}, false));
-            expect (sourceAvailable (tl::Source{}, {}, false));
+            expect (sourceAvailable (tl::inputSource (0, 1), names, false, true));
+            expect (! sourceAvailable (tl::inputSource (2), names, true, true));
+            expect (! sourceAvailable (tl::inputSource (9), names, true, true));
+            expect (sourceAvailable (tl::appSource ("chrome.exe"), names, true, true));
+            expect (! sourceAvailable (tl::appSource ("chrome.exe"), names, false, true));
+            expect (sourceAvailable (tl::drumsSource(), {}, false, true));
+            expect (! sourceAvailable (tl::drumsSource(), {}, false, false), L"Bateria sem plugin: indisponível");
+            expect (sourceAvailable (tl::Source{}, {}, false, true));
         }
 
         beginTest (L"nome de arquivo da faixa");

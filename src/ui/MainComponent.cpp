@@ -325,7 +325,6 @@ MainComponent::MainComponent (bool previewOnly)
         setStatus (text, isError);
     };
     recorder.onStateChanged = [this] { adoptFinishedTake(); updateTransportUi(); };
-    recorder.loadLatestTake (recordingsDirectory());
 
     // Projeto da timeline: o último aberto (se houver); senão é criado na primeira gravação.
     project.onSaveError = [this] (const juce::String& error) { setStatus (L"Projeto não salvo: " + error, true); };
@@ -581,7 +580,8 @@ std::unique_ptr<juce::Component> MainComponent::createAudioSettingsPanel()
             owner.compensationInfo.setBounds (left.removeFromTop (54));
 
             owner.captureHeader.setBounds (right.removeFromTop (20));
-            owner.captureStatusLabel.setBounds (right.removeFromTop (4 * 18 + 6));   // até 4 programas
+            owner.captureStatusLabel.setBounds (right.removeFromTop (5 * 18 + 6));   // 4 programas + a linha do limite
+
             right.removeFromTop (6);
             owner.captureTipLabel.setBounds (right);
         }
@@ -1873,7 +1873,8 @@ void MainComponent::updateTransportUi()
     // Tocando ou gravando: nada de criar/apagar faixas nem trocar origem (o slot de um programa ou a ordem
     // das faixas não pode mudar no meio de um take).
     addTrackButton.setEnabled (transportIdle());
-    timeline->setEditLocked (! transportIdle(), ! idle);
+    timeline->setEditLocked (! transportIdle());
+
 
     if (recorder.getState() == Recorder::State::recording && ! recorder.isCountingIn() && timerTicks % 30 == 0)
     {
@@ -1992,9 +1993,13 @@ TimelineView::SourceInfo MainComponent::describeSource (const tl::Source& s) con
     const bool capturing = s.kind == tl::SourceKind::app && appCaptures.isCapturing (s.appExe);
     TimelineView::SourceInfo info;
     info.caption = bb::sourceCaption (s, names, pluginName);
-    info.available = sourceAvailable (s, names, capturing);
+    const bool hasPlugin = preview || engine.getPlugin() != nullptr;   // a prévia nunca carrega o plugin
+    info.available = sourceAvailable (s, names, capturing, hasPlugin);
     if (s.kind == tl::SourceKind::app)
         info.tooltip = preview ? juce::String (L"Prévia: sem captura") : appCaptures.statusFor (s.appExe);
+    else if (s.kind == tl::SourceKind::drums && ! info.available)
+        info.tooltip = L"Nenhum plugin de bateria carregado (Trocar plugin, na página Bateria)";
+
     else if (! info.available)
         info.tooltip = L"Canal desligado ou inexistente no dispositivo atual (Configurações de áudio)";
     return info;
@@ -2118,7 +2123,9 @@ void MainComponent::syncEngineTracks()
         return index;
     };
 
-    // Programas: uma captura por .exe usado por alguma faixa (até maxAppSources); slot estável.
+    // Programas: uma captura por .exe usado por alguma faixa (até maxAppSources); slot estável. Aqui só
+    // escolhe os slots e para os que mudaram; as capturas novas começam depois de publicar as origens.
+
     if (! preview)
     {
         juce::StringArray wanted;
@@ -2137,6 +2144,7 @@ void MainComponent::syncEngineTracks()
             engine.setTrackMute (i, false);
             engine.setTrackSolo (i, false);
             engine.setTrackMonitor (i, false);
+            engine.setTrackArmed (i, false);
             continue;
         }
 
@@ -2159,7 +2167,12 @@ void MainComponent::syncEngineTracks()
         engine.setTrackMute (i, t.mute);
         engine.setTrackSolo (i, t.solo);
         engine.setTrackMonitor (i, t.monitor);
+        engine.setTrackArmed (i, t.armed);
     }
+
+    // Só agora: um programa novo num slot reaproveitado nunca soa numa faixa que ainda aponta para ele.
+    if (! preview)
+        appCaptures.startNew();
 }
 
 void MainComponent::prepareTimelinePlayer()
@@ -2650,10 +2663,12 @@ void MainComponent::exportTimeline()
         {
             juce::String text = L"Mixagem exportada: " + r.file.getFileName() + " ("
                               + juce::String (r.tracksUsed) + (r.tracksUsed == 1 ? " faixa, " : " faixas, ")
-                              + juce::String (r.seconds, 1) + " s)";
+                              + juce::String (r.seconds, 1).replaceCharacter ('.', ',') + " s)";
             if (r.appliedGain < 1.0f)
-                text << L" · abaixada " << juce::String (juce::Decibels::gainToDecibels (r.appliedGain), 1)
+                text << L" · abaixada "
+                     << juce::String (juce::Decibels::gainToDecibels (r.appliedGain), 1).replaceCharacter ('.', ',')
                      << L" dB para não clipar";
+
             setStatus (text);
             juce::Logger::writeToLog ("mixagem exportada: " + r.file.getFullPathName());
             r.file.revealToUser();
@@ -2716,14 +2731,21 @@ void MainComponent::showAbout()
 
 void MainComponent::updateCaptureStatus()
 {
-    juce::StringArray lines, used;
+    juce::StringArray lines, used, overflow;
     for (const auto& t : projectEditor.project().tracks)
         if (const auto exe = t.source.appExe.trim().toLowerCase();
-            t.source.kind == tl::SourceKind::app && ! used.contains (exe))
+            t.source.kind == tl::SourceKind::app && exe.isNotEmpty() && ! used.contains (exe))
         {
             used.add (exe);
-            lines.add (preview ? exe + L": prévia, sem captura" : appCaptures.statusFor (exe));
+            const bool hasSlot = preview ? used.size() <= maxAppSources : appCaptures.slotFor (exe) >= 0;
+            if (! hasSlot)
+                overflow.add (exe);   // os que passam do limite dividem uma linha só
+            else
+                lines.add (preview ? exe + L": prévia, sem captura" : appCaptures.statusFor (exe));
         }
+    if (! overflow.isEmpty())
+        lines.add (overflow.joinIntoString (", ") + L": sem captura (limite de " + juce::String (maxAppSources)
+                   + L" programas)");
     bool problem = false;
     for (const auto& exe : used)
         problem = problem || ! appCaptures.isCapturing (exe);

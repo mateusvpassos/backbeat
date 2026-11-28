@@ -30,8 +30,10 @@ juce::String formatBarBeat (double seconds, double bpm, int beatsPerBar);   // "
 // "Entrada 1+2 · In 1 / In 2", "Bateria · SSD5", "chrome.exe", "Sem origem"; canal inativo ou que não existe:
 // "Entrada 3 · indisponível".
 juce::String sourceCaption (const tl::Source&, const juce::StringArray& inputNames, const juce::String& pluginName);
-// false = canal fora de inputNames/inativo ou programa sem captura ativa (botão de origem em vermelho).
-bool sourceAvailable (const tl::Source&, const juce::StringArray& inputNames, bool appCapturing);
+// false = canal fora de inputNames/inativo, programa sem captura ativa ou Bateria sem plugin carregado
+// (botão de origem em vermelho).
+bool sourceAvailable (const tl::Source&, const juce::StringArray& inputNames, bool appCapturing, bool hasPlugin);
+
 
 // Nome do arquivo (sem extensão) de uma faixa gravada: troca \ / : * ? " < > | e controles por espaço, junta
 // espaços, apara (também pontos no fim), nome reservado do Windows ganha "-faixa", vazio vira "faixa" e

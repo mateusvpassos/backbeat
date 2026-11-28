@@ -521,6 +521,32 @@ public:
             expectEquals (h.engine.takeTrackPeak (2), 0.0f);
         }
 
+        beginTest (L"armada sem ouvir: medidor mostra a origem, mixagem não");
+        {
+            Harness h (0);
+            h.engine.setTrackSource (2, { tl::SourceKind::input, 0, 1 });
+            h.engine.setTrackArmed (2, true);
+            h.runBlockWithInputs (twoInputs, 2);
+            expectEquals (h.out.getMagnitude (0, testBlock), 0.0f, L"armada sem ouvir não soa");
+            expectWithinAbsoluteError (h.engine.takeTrackPeak (2), 0.4f, 1.0e-6f, L"medidor da entrada");
+            h.engine.setTrackArmed (2, false);
+            h.runBlockWithInputs (twoInputs, 2);
+            expectEquals (h.engine.takeTrackPeak (2), 0.0f, L"desarmada: sem medidor");
+
+            h.engine.setTrackSource (1, { tl::SourceKind::drums, -1, -1 });   // Bateria armada
+            h.engine.setTrackArmed (1, true);
+            h.engine.setDrumBusGain (0.0f);
+            h.engine.pushMidi (noteOn (38));
+            float drumPeak = 0.0f;
+            for (int b = 0; b < 2; ++b)
+            {
+                h.runBlockWithInputs (twoInputs, 2);
+                drumPeak = juce::jmax (drumPeak, h.engine.takeTrackPeak (1));
+                expectEquals (h.out.getMagnitude (0, testBlock), 0.0f, L"Bateria armada não soma no canal");
+            }
+            expectWithinAbsoluteError (drumPeak, 1.0f, 1.0e-6f, L"medidor da Bateria armada");
+        }
+
         beginTest (L"canal indisponível (left = -1) = silêncio");
         {
             Harness h (0);
