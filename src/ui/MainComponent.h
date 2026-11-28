@@ -171,6 +171,9 @@ private:
     void updatePluginControls();                  // botões do painel Plugin pela faixa editada
     void updateCatalog (bool force = false);      // peças do plugin da faixa editada (SSD5 = .ssd5kit; outros = GM)
     static constexpr int noProfileId = 10000;     // item "Nenhum" do combo de perfil
+    static constexpr int missingProfileId = 10001;// perfil da faixa que não existe mais (identidade)
+    juce::StringArray profileNames;               // cache de profiles.names() (atualizado quando um perfil muda)
+    juce::String lastProfileName;                 // perfil ativo antes da última mudança no mapeamento
     void refreshMidiDevices();
     void refreshOutputPairs();
     void updateDeviceStatus();

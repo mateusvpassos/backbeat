@@ -87,6 +87,7 @@ private:
 
     void timerCallback() override;
     int slotOf (const juce::String& trackId) const;
+    juce::String windowTitle (int slot) const;   // "plugin · faixa"
     void notify() { if (onChanged) onChanged(); }
 
     AudioEngine& engine;
@@ -96,6 +97,7 @@ private:
     std::map<juce::String, std::unique_ptr<PluginWindow>> windows;   // por id da faixa
     DrumCatalog ssd5Catalog = DrumCatalog::builtInSsd5();
     mutable std::map<juce::String, MappingTable> tableCache;
+    std::map<juce::String, juce::String> liveStates;   // "id da faixa|caminho" -> estado do plugin ao descarregar
 
     JUCE_DECLARE_WEAK_REFERENCEABLE (InstrumentRack)
     JUCE_DECLARE_NON_COPYABLE (InstrumentRack)

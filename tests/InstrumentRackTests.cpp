@@ -232,6 +232,52 @@ public:
             expect (! ed.canUndo());
         }
 
+        beginTest ("estado ao vivo: apagar e desfazer, trocar/desfazer/refazer voltam com o estado mexido");
+        {
+            AudioEngine engine;
+            ProfileManager profiles (data);
+            Counters c;
+            InstrumentRack rack (engine, profiles, fakeFactory (c));
+            const auto tweak = [&engine] (int slot, const juce::String& state)
+            {
+                if (auto* f = dynamic_cast<FakeInstrument*> (engine.getTrackInstrument (slot)))
+                    f->state = state;
+            };
+            juce::String id;
+            ProjectEditor ed;
+            ed.reset (withInstrument (pluginPath ("A.vst3"), &id));
+            rack.sync (ed.project());
+            rack.loadAllPending();
+            tweak (0, "A mexido");
+
+            expect (ed.apply ("apagar", [&] (Project& pr) { return removeTrack (pr, id); }));
+            rack.sync (ed.project());
+            expect (ed.undo());
+            rack.sync (ed.project());
+            rack.loadAllPending();
+            expectEquals (c.lastStateSet, juce::String ("A mexido"));
+
+            expect (ed.apply ("Trocar instrumento", [&] (Project& pr)
+            {
+                findTrack (pr, id)->instrument.pluginPath = pluginPath ("B.vst3");
+                findTrack (pr, id)->instrument.stateBase64 = {};
+                return true;
+            }));
+            rack.sync (ed.project());
+            rack.loadAllPending();
+            tweak (0, "B mexido");
+            expect (ed.undo());
+            rack.sync (ed.project());
+            rack.loadAllPending();
+            expectEquals (rack.pluginName (0), juce::String ("A"));
+            expectEquals (c.lastStateSet, juce::String ("A mexido"));
+            expect (ed.redo());
+            rack.sync (ed.project());
+            rack.loadAllPending();
+            expectEquals (rack.pluginName (0), juce::String ("B"));
+            expectEquals (c.lastStateSet, juce::String ("B mexido"));
+        }
+
         beginTest ("mappingFor: perfil vazio ou inexistente = identidade; perfil pelo nome");
         {
             AudioEngine engine;

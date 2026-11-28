@@ -42,7 +42,11 @@ void InstrumentRack::sync (const tl::Project& project)
         if (s.trackId == w.trackId && s.path == w.path)
             continue;
         if (auto p = engine.setTrackInstrument (i, nullptr))
+        {
+            // O estado ao vivo fica guardado: desfazer o apagar (ou refazer a troca) volta com ele.
+            liveStates[s.trackId + "|" + s.path] = PluginHost::getStateBase64 (*p);
             held.push_back ({ s.trackId, s.path, std::move (p) });
+        }
         changed = changed || s.trackId.isNotEmpty();
         s = {};
         s.trackName = w.trackName;
@@ -58,7 +62,9 @@ void InstrumentRack::sync (const tl::Project& project)
 
         s.trackId = w.trackId;
         s.path = w.path;
-        s.state = w.state;
+        // O estado do projeto pode ser de um instantâneo do desfazer; o último estado ao vivo vale mais.
+        const auto live = liveStates.find (w.trackId + "|" + w.path);
+        s.state = live != liveStates.end() ? live->second : w.state;
         changed = true;
         auto it = std::find_if (held.begin(), held.end(),
                                 [&w] (const Held& h) { return h.trackId == w.trackId && h.path == w.path; });
@@ -81,6 +87,8 @@ void InstrumentRack::sync (const tl::Project& project)
     }
     for (auto it = windows.begin(); it != windows.end();)
         it = slotOf (it->first) < 0 || ! isLoaded (slotOf (it->first)) ? windows.erase (it) : std::next (it);
+    for (auto& [trackId, window] : windows)   // título segue o nome da faixa
+        window->setName (windowTitle (slotOf (trackId)));
 
     // Um por volta do laço de mensagens (o SSD5 leva segundos). Sem MessageManager (testes): loadAllPending().
     if (isLoading() && juce::MessageManager::getInstanceWithoutCreating() != nullptr && ! isTimerRunning())
@@ -195,8 +203,7 @@ void InstrumentRack::openWindow (int slot)
         return;
     }
 
-    const auto& name = slots[(size_t) slot].trackName;
-    auto window = std::make_unique<PluginWindow> (*p, name.isNotEmpty() ? p->getName() + L" · " + name : juce::String());
+    auto window = std::make_unique<PluginWindow> (*p, windowTitle (slot));
     juce::WeakReference<InstrumentRack> weak (this);
     window->onClose = [weak, trackId]
     {
@@ -211,6 +218,15 @@ void InstrumentRack::openWindow (int slot)
         });
     };
     windows[trackId] = std::move (window);
+}
+
+juce::String InstrumentRack::windowTitle (int slot) const
+{
+    auto* p = engine.getTrackInstrument (slot);
+    if (p == nullptr)
+        return {};
+    const auto& name = slots[(size_t) slot].trackName;
+    return name.isNotEmpty() ? p->getName() + L" · " + name : p->getName();
 }
 
 void InstrumentRack::closeWindow (int slot)
@@ -250,6 +266,7 @@ void InstrumentRack::unloadAll()
 {
     stopTimer();
     closeAllWindows();
+    liveStates.clear();
     for (int i = 0; i < tl::maxTracks; ++i)
     {
         engine.setTrackInstrument (i, nullptr);   // destruído aqui, fora do áudio

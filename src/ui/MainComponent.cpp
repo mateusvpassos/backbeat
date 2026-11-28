@@ -232,6 +232,8 @@ MainComponent::MainComponent (bool previewOnly)
     profileCombo.onChange = [this]
     {
         const auto* track = editedTrack();
+        if (profileCombo.getSelectedId() == missingProfileId)
+            return;
         const bool none = profileCombo.getSelectedId() == noProfileId;
         const auto name = none ? juce::String() : profileCombo.getText();
         if (track != nullptr)
@@ -1563,10 +1565,14 @@ void MainComponent::onProfileChanged()
 
     midiRouter.setMapping (p.compile());
     rack.profilesChanged();
-    // O mapeamento edita o perfil da faixa: criar, renomear ou apagar ali troca o perfil dela (vazio fica vazio).
+    profileNames = profiles.names();
+    // O mapeamento edita o perfil da faixa: se ela usava o perfil ativo, criar, renomear ou apagar ali troca o
+    // perfil dela. Vazio fica vazio; perfil ausente (nunca foi o ativo) não é sobrescrito.
     if (const auto* track = editedTrack(); track != nullptr && track->instrument.profile.isNotEmpty()
+                                               && track->instrument.profile == lastProfileName
                                                && track->instrument.profile != p.name)
         projectEditor.setInstrumentProfile (track->id, p.name);
+    lastProfileName = p.name;
     applyInstrumentRouting();
     settings.set ("midi", "perfil", p.name);
     settings.save();
@@ -1582,14 +1588,27 @@ void MainComponent::refreshProfileCombo()
 {
     profileCombo.clear (juce::dontSendNotification);
     profileCombo.addItem (L"Nenhum (notas como chegam)", noProfileId);
-    const auto names = profiles.names();
-    for (int i = 0; i < names.size(); ++i)
-        profileCombo.addItem (names[i], i + 1);
+    for (int i = 0; i < profileNames.size(); ++i)
+        profileCombo.addItem (profileNames[i], i + 1);
     const auto* track = editedTrack();
-    if (track != nullptr && track->instrument.profile.isEmpty())
-        profileCombo.setSelectedId (noProfileId, juce::dontSendNotification);
+    const bool missing = track != nullptr && track->instrument.profile.isNotEmpty()
+                      && ! profileNames.contains (track->instrument.profile);
+    if (missing)   // o mapeamento vira identidade: avisa em vermelho
+    {
+        profileCombo.addItem (track->instrument.profile + L" (perfil ausente)", missingProfileId);
+        profileCombo.setSelectedId (missingProfileId, juce::dontSendNotification);
+        profileCombo.setColour (juce::ComboBox::textColourId, errorColour);
+        profileCombo.setTooltip (L"Esse perfil não existe mais: as notas tocam como chegam. Escolha outro perfil.");
+    }
     else
-        profileCombo.setText (track != nullptr ? track->instrument.profile : profiles.current().name, juce::dontSendNotification);
+    {
+        profileCombo.removeColour (juce::ComboBox::textColourId);
+        profileCombo.setTooltip ({});
+        if (track != nullptr && track->instrument.profile.isEmpty())
+            profileCombo.setSelectedId (noProfileId, juce::dontSendNotification);
+        else
+            profileCombo.setText (track != nullptr ? track->instrument.profile : profiles.current().name, juce::dontSendNotification);
+    }
 }
 
 void MainComponent::updateGlobalHotkeys()
@@ -2216,7 +2235,7 @@ void MainComponent::syncEditedTrack()
     // O perfil ativo do mapeamento é o da faixa editada (se ele existir).
     if (const auto* track = editedTrack(); track != nullptr && track->instrument.profile.isNotEmpty()
                                                && track->instrument.profile != profiles.current().name
-                                               && profiles.names().contains (track->instrument.profile))
+                                               && profileNames.contains (track->instrument.profile))
         profiles.select (track->instrument.profile);
     refreshProfileCombo();
     updatePluginControls();
