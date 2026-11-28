@@ -58,6 +58,8 @@ inline std::array<juce::String, maxMidiInputs> assignMidiSlots (const std::array
 //   - para uma fila de monitoramento que a UI lê (mostrar a última nota).
 // Os callbacks rodam em threads MIDI do JUCE (possivelmente várias ao mesmo tempo); um SpinLock curto
 // serializa os produtores das filas SPSC. Sem alocação nem I/O.
+// DÍVIDA TÉCNICA: o SpinLock existe só porque vários dispositivos viram um produtor só; o ideal seria uma
+// fila SPSC por porta, drenada pelo motor e pela UI. Sem redesenho por ora (o trecho protegido é curto).
 class MidiInputRouter final
 {
 public:
@@ -68,8 +70,9 @@ public:
     static juce::Array<juce::MidiDeviceInfo> availableDevices();
 
     // Abre os dispositivos de `identifiers` (até 8) e fecha os outros; quem continua mantém o índice.
-    // "" e "pc" são ignorados. Dispositivo que não abre fica sem índice (indexFor = -1).
-    void setWanted (const juce::StringArray& identifiers);
+    // "" e "pc" são ignorados. Dispositivo que não abre fica sem índice (indexFor = -1) e só é tentado de novo
+    // quando o conjunto muda ou com retryFailed (botão Atualizar).
+    void setWanted (const juce::StringArray& identifiers, bool retryFailed = false);
 
     // Índice (1..maxMidiInputs) com que o dispositivo chega ao motor; "pc" = 0; -1 = não aberto / vazio.
     int indexFor (const juce::String& identifier) const;

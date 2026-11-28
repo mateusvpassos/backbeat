@@ -21,9 +21,11 @@ juce::Array<juce::MidiDeviceInfo> MidiInputRouter::availableDevices()
     return juce::MidiInput::getAvailableDevices();
 }
 
-void MidiInputRouter::setWanted (const juce::StringArray& identifiers)
+void MidiInputRouter::setWanted (const juce::StringArray& identifiers, bool retryFailed)
 {
     const auto next = assignMidiSlots (slots, identifiers);
+    if (next == slots && ! retryFailed)
+        return;   // nada mudou: não reabre dispositivo que falhou a cada edição do projeto
 
     for (size_t k = 0; k < next.size(); ++k)
     {

@@ -90,7 +90,7 @@ private:
     juce::StringArray inputChannelNames() const;   // pelo índice do canal do dispositivo; "" = inativo
     void updateInputCaptions();
     void syncEngineTracks();                // faixas da timeline -> canais de faixa do motor (slot i = faixa i)
-    void applyInstrumentRouting();          // entrada MIDI e mapeamento das faixas de instrumento
+    void applyInstrumentRouting (bool retryMidi = false);        // entrada MIDI e mapeamento das faixas de instrumento
     int firstInstrumentSlot() const;
     juce::AudioPluginInstance* drumPlugin() const;   // plugin da página Bateria (no slot da 1ª faixa de instrumento)
     std::unique_ptr<juce::AudioPluginInstance> takeDrumPlugin();

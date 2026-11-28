@@ -14,6 +14,7 @@
 #include "TestHelpers.h"
 
 #include <algorithm>
+#include <cmath>
 #include <array>
 #include <thread>
 #include <vector>
@@ -996,17 +997,67 @@ public:
             const auto hitsB = impulsesInWav (dir.getChildFile ("b.wav"), total);
             expect (hitsB == std::vector<int> { 2 * testBlock, 7 * testBlock }, L"slot 2 alinhado ao próprio MIDI");
 
+            // Tempos do .mid = posições dos impulsos do WAV da mesma faixa (o .mid arredonda para 1 tick = ~23 amostras).
+            const auto noteSamples = [] (const juce::File& mid)
+            {
+                std::vector<int> t;
+                for (const auto& e : takefiles::readMidiFile (mid))
+                    if ((e.data[0] & 0xF0) == 0x90 && e.data[2] > 0)
+                        t.push_back ((int) std::lround (e.timeSec * testRate));
+                return t;
+            };
             for (const auto* stem : { "a", "b" })
             {
-                std::vector<int> notes;
-                for (const auto& e : takefiles::readMidiFile (dir.getChildFile (juce::String (stem) + ".mid")))
-                    if ((e.data[0] & 0xF0) == 0x90 && e.data[2] > 0)
-                        notes.push_back (e.data[1]);
-                // a: slot 0 sem mapeamento (38); b: slot 2 remapeado (38 -> 42)
-                const std::vector<int> expected { *stem == 'a' ? 38 : 42, *stem == 'a' ? 38 : 42 };
-                expect (notes == expected, juce::String (stem) + L".mid só com as notas do próprio slot");
+                const auto times = noteSamples (dir.getChildFile (juce::String (stem) + ".mid"));
+                const auto wavHits = impulsesInWav (dir.getChildFile (juce::String (stem) + ".wav"), total);
+                expectEquals ((int) times.size(), (int) wavHits.size(), juce::String (stem) + L": mesmo número de notas e impulsos");
+                for (size_t i = 0; i < times.size() && i < wavHits.size(); ++i)
+                    expect (std::abs (times[i] - wavHits[i]) <= 12,
+                            juce::String (stem) + L".mid nota " + juce::String ((int) i) + " em " + juce::String (times[i])
+                                + " x impulso do WAV em " + juce::String (wavHits[i]));
             }
             expect (! dir.getChildFile ("bateria.mid").existsAsFile(), L"sem bateria.mid");
+            dir.deleteRecursively();
+        }
+
+        beginTest (L"duas faixas na mesma entrada MIDI: os dois .mid têm os mesmos eventos");
+        {
+            Harness h (0);
+            h.addInstrument (2, 0);   // as duas ouvem o dispositivo 1, sem mapeamento
+            const auto dir = juce::File::getSpecialLocation (juce::File::tempDirectory).getChildFile ("backbeat-rec-same");
+            dir.deleteRecursively();
+
+            Recorder rec (h.engine);
+            Recorder::Metadata meta;
+            meta.tracks.push_back ({ "a", "a", 0, tl::instrumentSource() });
+            meta.tracks.push_back ({ "b", "b", 2, tl::instrumentSource() });
+            juce::String error;
+            expect (rec.startRecording (dir, meta, 0, error), error);
+            for (int block = 0; block < 10; ++block)
+            {
+                if (block == 2 || block == 5)
+                    h.engine.pushMidi (noteOn (38));
+                if (block == 3)
+                    h.engine.pushMidi (noteOn (42));
+                h.runBlock();
+            }
+            rec.stop();
+            h.runBlock();
+            for (int i = 0; i < 400 && rec.getState() != Recorder::State::idle; ++i)
+            {
+                rec.poll();
+                juce::Thread::sleep (5);
+            }
+            expect (rec.getState() == Recorder::State::idle);
+
+            const auto ea = takefiles::readMidiFile (dir.getChildFile ("a.mid"));
+            const auto eb = takefiles::readMidiFile (dir.getChildFile ("b.mid"));
+            expectEquals ((int) ea.size(), 6, L"3 notas com note-off, em cada faixa");
+            expectEquals ((int) eb.size(), (int) ea.size());
+            for (size_t i = 0; i < ea.size() && i < eb.size(); ++i)
+                expect (ea[i].size == eb[i].size && ea[i].data[0] == eb[i].data[0] && ea[i].data[1] == eb[i].data[1]
+                            && ea[i].data[2] == eb[i].data[2] && ea[i].timeSec == eb[i].timeSec,
+                        L"evento " + juce::String ((int) i) + L" igual nas duas faixas");
             dir.deleteRecursively();
         }
 

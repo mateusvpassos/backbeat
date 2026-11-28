@@ -715,7 +715,7 @@ void MainComponent::refreshMidiDevices()
         midiCombo.setTextWhenNothingSelected (L"Nenhuma entrada MIDI: ligue a bateria e clique em Atualizar");
     }
 
-    applyInstrumentRouting();   // abre/fecha as entradas das faixas e atualiza a seleção do combo
+    applyInstrumentRouting (true);   // abre/fecha as entradas das faixas e atualiza a seleção do combo
 }
 
 // A entrada da página Bateria é a da faixa de instrumento que ela edita (por enquanto, a primeira).
@@ -2249,7 +2249,7 @@ void MainComponent::setDrumPlugin (std::unique_ptr<juce::AudioPluginInstance> p)
 
 // Faixas de instrumento escutam o dispositivo da própria entrada ("pc" = teclado do PC e pads; vazio ou
 // dispositivo que não abriu = nenhuma) com o perfil atual. As entradas abertas acompanham as faixas.
-void MainComponent::applyInstrumentRouting()
+void MainComponent::applyInstrumentRouting (bool retryMidi)
 {
     const auto& p = projectEditor.project();
 
@@ -2259,7 +2259,7 @@ void MainComponent::applyInstrumentRouting()
         for (const auto& t : p.tracks)
             if (t.source.kind == tl::SourceKind::instrument)
                 wanted.add (t.source.midiInput);
-        midiRouter.setWanted (wanted);
+        midiRouter.setWanted (wanted, retryMidi);
     }
 
     const auto table = profiles.current().compile();
