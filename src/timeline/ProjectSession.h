@@ -31,8 +31,9 @@ public:
 
     juce::File nextTakeDir();                   // audio/take-N (N = maior existente + 1); não cria
 
-    // Cada arquivo do take vira um clipe em take.timelineStart, na faixa com o id dele. Um passo de desfazer
-    // ("Gravar"); take sem arquivos não muda nada. Devolve quantos arquivos ficaram fora (faixa não existe mais).
+    // Cada arquivo do take vira um clipe em take.timelineStart, na faixa com o id dele (faixa apagada durante a
+    // gravação: faixa nova sem origem, com o nome do arquivo). Um passo de desfazer
+    // ("Gravar"); take sem arquivos não muda nada. Devolve quantos arquivos ficaram fora (sem lugar para faixa nova, limite de 16).
     int addRecordedTake (const Recorder::Take&);
 
     // Pasta de take do layout antigo (bateria.wav, chrome.wav, entrada-N.wav, bateria.mid, sessao.json):

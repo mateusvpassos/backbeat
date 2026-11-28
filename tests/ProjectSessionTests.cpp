@@ -131,6 +131,47 @@ public:
             expectEquals ((int) editor.project().tracks.size(), before + 2, "take sem arquivos: nada muda");
         }
 
+        beginTest (L"addRecordedTake: faixa apagada vira faixa nova sem origem; um Ctrl+Z desfaz tudo");
+        {
+            ProjectEditor editor;
+            ProjectSession session (editor);
+            juce::String error;
+            session.create (root.getChildFile ("Apagada"), sr, error);
+            const auto drumsId = editor.project().tracks[0].id;
+            const int before = (int) editor.project().tracks.size();
+
+            const auto dir = session.nextTakeDir();
+            dir.createDirectory();
+            testing::writeConstantWav (dir.getChildFile ("bateria.wav"), 2, 800, 0.1f, 0.1f, sr);
+            testing::writeConstantWav (dir.getChildFile ("entrada-1.wav"), 2, 600, 0.1f, 0.1f, sr);
+            Recorder::Take take;
+            take.folder = dir;
+            take.timelineStart = 2400;
+            take.files.emplace_back (drumsId, dir.getChildFile ("bateria.wav"));
+            take.files.emplace_back ("id-apagado", dir.getChildFile ("entrada-1.wav"));
+            expectEquals (session.addRecordedTake (take), 0);
+
+            const auto& p = editor.project();
+            expectEquals ((int) p.tracks.size(), before + 1);
+            if ((int) p.tracks.size() == before + 1)
+            {
+                const auto& t = p.tracks.back();
+                expect (t.source == Source{}, "origem Nenhuma");
+                expect (t.name == "entrada-1", t.name);
+                expectEquals ((int) t.clips.size(), 1);
+                if (t.clips.size() == 1)
+                {
+                    expectEquals ((int) t.clips[0].start, 2400);
+                    expectEquals ((int) t.clips[0].length, 600);
+                }
+            }
+            expectEquals ((int) findTrack (p, drumsId)->clips.size(), 1);
+
+            expect (editor.undo());
+            expectEquals ((int) editor.project().tracks.size(), before);
+            expect (findTrack (editor.project(), drumsId)->clips.empty(), "um passo desfaz os dois clipes");
+        }
+
         beginTest ("importOldTakeFolder: copia para audio/take-N e cria clipes em 0");
         {
             const auto old = root.getChildFile ("2026-11-20 10-00-00");

@@ -29,6 +29,31 @@ namespace
             return {};
         return { (SamplePos) reader->lengthInSamples, reader->sampleRate };
     }
+
+    template <typename Key>
+    struct KeyedClip { Key key; Clip clip; };
+
+    // Um clipe por arquivo legível, em start (I/O de leitura; chamar fora da edição). Arquivo vazio/ilegível sai.
+    template <typename Key>
+    std::vector<KeyedClip<Key>> buildClips (const std::vector<std::pair<Key, juce::File>>& files,
+                                            const juce::File& audio, SamplePos start)
+    {
+        std::vector<KeyedClip<Key>> clips;
+        for (const auto& [key, file] : files)
+        {
+            const auto info = readWavInfo (file);
+            if (info.length <= 0)
+                continue;
+            Clip c;
+            c.id = newId();
+            c.file = file.getRelativePathFrom (audio).replaceCharacter ('\\', '/');
+            c.start = start;
+            c.length = info.length;
+            c.fileLength = info.length;
+            clips.push_back ({ key, std::move (c) });
+        }
+        return clips;
+    }
 }
 
 ProjectSession::ProjectSession (ProjectEditor& e) : editor (e) {}
@@ -117,22 +142,7 @@ bool ProjectSession::placeTakeFiles (const juce::String& actionName, const TakeF
     dropped = 0;
 
     // Lê as durações antes (I/O fora da edição).
-    struct NewClip { Source source; Clip clip; };
-    std::vector<NewClip> clips;
-    const auto audio = audioDir();
-    for (const auto& [source, file] : files)
-    {
-        const auto info = readWavInfo (file);
-        if (info.length <= 0)
-            continue;
-        Clip c;
-        c.id = newId();
-        c.file = file.getRelativePathFrom (audio).replaceCharacter ('\\', '/');
-        c.start = start;
-        c.length = info.length;
-        c.fileLength = info.length;
-        clips.push_back ({ source, std::move (c) });
-    }
+    const auto clips = buildClips (files, audioDir(), start);
     if (clips.empty())
         return false;
 
@@ -141,16 +151,17 @@ bool ProjectSession::placeTakeFiles (const juce::String& actionName, const TakeF
         bool changed = false;
         for (const auto& nc : clips)
         {
+            const auto& source = nc.key;
             juce::String trackId;
             for (const auto& t : p.tracks)
-                if (t.armed && t.source == nc.source)
+                if (t.armed && t.source == source)
                 {
                     trackId = t.id;
                     break;
                 }
             if (trackId.isEmpty())
             {
-                trackId = addTrack (p, nc.source, sourceDefaultName (nc.source));
+                trackId = addTrack (p, source, sourceDefaultName (source));
                 if (trackId.isEmpty())
                 {
                     ++dropped;    // 16 faixas: sem lugar para este arquivo
@@ -171,22 +182,7 @@ int ProjectSession::addRecordedTake (const Recorder::Take& take)
         return dropped;
 
     // Lê as durações antes (I/O fora da edição).
-    struct NewClip { juce::String trackId; Clip clip; };
-    std::vector<NewClip> clips;
-    const auto audio = audioDir();
-    for (const auto& [trackId, file] : take.files)
-    {
-        const auto info = readWavInfo (file);
-        if (info.length <= 0)
-            continue;
-        Clip c;
-        c.id = newId();
-        c.file = file.getRelativePathFrom (audio).replaceCharacter ('\\', '/');
-        c.start = take.timelineStart;
-        c.length = info.length;
-        c.fileLength = info.length;
-        clips.push_back ({ trackId, std::move (c) });
-    }
+    const auto clips = buildClips (take.files, audioDir(), take.timelineStart);
     if (clips.empty())
         return dropped;
 
@@ -195,12 +191,18 @@ int ProjectSession::addRecordedTake (const Recorder::Take& take)
         bool changed = false;
         for (const auto& nc : clips)
         {
-            if (findTrack (p, nc.trackId) == nullptr)
+            auto trackId = nc.key;
+            if (findTrack (p, trackId) == nullptr)
             {
-                ++dropped;    // a faixa sumiu durante a gravação (Task 4 decide o que fazer)
-                continue;
+                // A faixa foi apagada durante a gravação: faixa nova sem origem, com o nome do arquivo.
+                trackId = addTrack (p, Source{}, juce::File (nc.clip.file).getFileNameWithoutExtension());
+                if (trackId.isEmpty())
+                {
+                    ++dropped;    // 16 faixas: sem lugar para este arquivo
+                    continue;
+                }
             }
-            changed = placeClip (p, nc.trackId, nc.clip) || changed;
+            changed = placeClip (p, trackId, nc.clip) || changed;
         }
         return changed;
     });
