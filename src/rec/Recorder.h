@@ -18,9 +18,17 @@ namespace bb
 // Orquestra a gravação na thread de mensagens (o AudioEngine faz a parte de tempo real).
 //
 // Cada gravação vai direto para a pasta do take indicada por quem chamou, com:
-//   bateria.mid   notas que o plugin recebeu (depois do mapeamento), canal original
-//   bateria.wav   saída do plugin, 24 bits estéreo, alinhada amostra a amostra com o .mid
-//   sessao.json   metadados (taxa, duração, perfil, kit, perdas)
+//   <stem>.wav    um por faixa armada (origem ao vivo antes do fader), 24 bits; mono só para entrada mono.
+//                 Todos com o mesmo início e tamanho, alinhados amostra a amostra com o .mid
+//   bateria.mid   notas que o plugin recebeu (depois do mapeamento), se alguma faixa grava a bateria
+//   sessao.json   metadados (taxa, duração, perfil, kit, faixas gravadas, perdas)
+struct TrackRecordSpec
+{
+    juce::String trackId, fileStem;   // stem já sanitizado e único (o Recorder recusa repetidos)
+    int slot = 0;                     // canal de faixa do motor (= índice da faixa na timeline)
+    tl::Source source;
+};
+
 class Recorder
 {
 public:
@@ -31,13 +39,8 @@ public:
         int beatsPerBar = 4;
         int countInBars = 0;           // compassos de contagem antes de começar
         int pluginLatencySamples = 0;
-        bool recordChrome = false;     // gravar também o chrome.wav (captura ligada)
-        juce::String chromeProcess;
-
-        // Entradas da Behringer (F5): armadas para gravar, nome e compensação de latência.
-        bool recordInput[maxRecordInputs] {};
-        juce::String inputName[maxRecordInputs];
-        int inputCompensationSamples = 0;   // entrada + saída (+ ajuste fino), em amostras
+        int inputCompensationSamples = 0;   // entradas: entrada + saída (+ ajuste fino), em amostras
+        std::vector<TrackRecordSpec> tracks;   // faixas armadas (pelo menos uma)
     };
 
     struct Take
@@ -47,7 +50,7 @@ public:
         double durationSec = 0.0;
         int noteCount = 0;
         tl::SamplePos timelineStart = 0;                        // posição da timeline em que o take começa
-        std::vector<std::pair<tl::Source, juce::File>> files;   // WAVs que saíram
+        std::vector<std::pair<juce::String /*trackId*/, juce::File>> files;   // WAVs que saíram
     };
 
     enum class State { idle, recording, finishing };
@@ -67,7 +70,7 @@ public:
     bool isCountingIn() const noexcept { return state == State::recording && engine.getTransportState() == TransportState::countIn; }
     double getPositionSeconds() const;
     int getRecordingNoteCount() const noexcept { return liveNoteCount; }
-    float getDiskFillLevel() const noexcept { return drumWriter != nullptr ? drumWriter->getFillLevel() : 0.0f; }
+    float getDiskFillLevel() const noexcept;
 
     const Take* getLastTake() const noexcept { return lastTake.get(); }
     bool loadLatestTake (const juce::File& recordingsDir); // ao abrir o app
@@ -88,11 +91,9 @@ private:
     State state = State::idle;
     State finishingFrom = State::idle;
 
-    // Gravação em andamento
-    std::unique_ptr<DiskWriter> drumWriter, chromeWriter;
-    std::unique_ptr<DiskWriter> inputWriters[maxRecordInputs];
+    // Gravação em andamento: writers[k] grava currentMeta.tracks[k].
+    std::vector<std::unique_ptr<DiskWriter>> writers;
     void finishAllWriters();
-    std::uint32_t chromeUnderrunsAtStart = 0;
     juce::File currentFolder;
     tl::SamplePos currentTimelineStart = 0;
     bool createdTakeDir = false;   // a pasta do take foi criada por esta gravação

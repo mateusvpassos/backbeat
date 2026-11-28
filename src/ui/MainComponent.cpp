@@ -14,19 +14,6 @@ namespace bb
 
 namespace
 {
-    // Posição fixa da origem nas 4 fontes de hoje (bateria, chrome, entrada 1, entrada 2); -1 = sem gravação.
-    int fixedSlot (const tl::Source& s)
-    {
-        switch (s.kind)
-        {
-            case tl::SourceKind::drums: return 0;
-            case tl::SourceKind::app:   return 1;
-            case tl::SourceKind::input: return s.inputLeft == 0 ? 2 : s.inputLeft == 1 ? 3 : -1;
-            case tl::SourceKind::none:  break;
-        }
-        return -1;
-    }
-
     // Cores e estilos da família (ui/Theme.h).
     const juce::Colour& background = theme::bg;
     const juce::Colour& panel = theme::panel;
@@ -350,7 +337,7 @@ MainComponent::MainComponent (bool previewOnly)
 
     chromeToggle.onClick = [this] { applyChromeSettings(); };
     chromeProcessEditor.onReturnKey = [this] { applyChromeSettings(); };
-    chromeProcessEditor.onFocusLost = [this] { if (chromeProcessEditor.getText() != chromeCapture.getExeName()) applyChromeSettings(); };
+    chromeProcessEditor.onFocusLost = [this] { applyChromeSettings(); };
     applyChromeSettings();
     step ("captura do Chrome configurada");
     updateTransportUi();
@@ -1018,7 +1005,7 @@ void MainComponent::timerCallback()
     drainMidiMonitor();
     {
         const float drumPeak = engine.takeDrumBusPeak();
-        drumStrip->setLevels (drumPeak, drumPeak, false);
+        drumStrip->setLevels (drumPeak, drumPeak, engine.takeDrumBusClip());
     }
     masterPeakL = engine.takeMasterPeakLeft();   // lido uma vez: vai para o Master e para a barra
     masterPeakR = engine.takeMasterPeakRight();
@@ -1026,9 +1013,8 @@ void MainComponent::timerCallback()
 
     if (timerTicks % 15 == 7) // 2x por segundo, defasado do status do dispositivo
     {
-        chromeCapture.poll();
-        chromeStatusLabel.setText (chromeCapture.getStatusText(), juce::dontSendNotification);
-        chromeStatusLabel.setColour (juce::Label::textColourId, chromeCapture.hasProblem() ? theme::warn : theme::text);
+        appCaptures.poll();
+        updateCaptureStatus();
     }
 
     recorder.poll();
@@ -1756,39 +1742,32 @@ void MainComponent::toggleRecord()
     if (! checkSampleRate() || ! ensureProject())
         return;
 
-    // As faixas armadas da timeline decidem o que entra: a origem de cada uma escolhe a fonte gravada.
-    constexpr int slotDrums = 0, slotChrome = 1, slotInput1 = 2;
-    bool armed[4] {};
-    for (const auto& t : projectEditor.project().tracks)
-        if (t.armed && fixedSlot (t.source) >= 0)
-            armed[fixedSlot (t.source)] = true;
-    if (! armed[slotDrums] && ! armed[slotChrome] && ! armed[slotInput1] && ! armed[slotInput1 + 1])
+    // Cada faixa armada (com origem) grava um arquivo com a origem dela, travada no início da gravação.
+    Recorder::Metadata meta;
+    juce::StringArray notCaptured;
+    const auto& tracks = projectEditor.project().tracks;
+    for (int i = 0; i < (int) tracks.size() && i < tl::maxTracks; ++i)
+    {
+        const auto& t = tracks[(size_t) i];
+        if (! t.armed || t.source.kind == tl::SourceKind::none)
+            continue;
+        meta.tracks.push_back ({ t.id, t.id, i, t.source });   // stem provisório = id da faixa
+        if (t.source.kind == tl::SourceKind::app && ! appCaptures.isCapturing (t.source.appExe))
+            notCaptured.addIfNotAlreadyThere (t.source.appExe);
+    }
+    if (meta.tracks.empty())
     {
         setStatus (L"Arme uma faixa (●) na timeline para gravar.", true);
         return;
     }
-    if (armed[slotChrome] && ! chromeCapture.isEnabled() && ! armed[slotDrums]
-        && ! armed[slotInput1] && ! armed[slotInput1 + 1])
-    {
-        setStatus (L"Só a faixa do Chrome está armada e a captura do Chrome está desligada: ligue a captura na página Bateria.", true);
-        return;
-    }
 
-    Recorder::Metadata meta;
     meta.profile = profiles.current().name;
     meta.kit = catalog.sourceDescription;
     meta.midiTiming = engine.getMidiTiming() == AudioEngine::MidiTiming::steady ? "estavel" : "rapido";
-    meta.recordChrome = armed[slotChrome] && chromeCapture.isEnabled();
-    meta.chromeProcess = chromeCapture.getExeName();
     meta.inputCompensationSamples = inputCompensationSamples();
     meta.bpm = engine.getTempo();
     meta.beatsPerBar = engine.getBeatsPerBar();
     meta.countInBars = countInBars;
-    for (int k = 0; k < maxRecordInputs; ++k)
-    {
-        meta.recordInput[k] = armed[slotInput1 + k];
-        meta.inputName[k] = "Entrada " + juce::String (k + 1);
-    }
     if (auto* p = engine.getPlugin())
     {
         meta.plugin = p->getName();
@@ -1801,9 +1780,8 @@ void MainComponent::toggleRecord()
     if (recorder.startRecording (folder, meta, engine.getPlayhead(), error))
     {
         recordingTakeDir = folder;
-        std::copy (std::begin (armed), std::end (armed), std::begin (recordingOrigins));
-        if (armed[slotChrome] && ! chromeCapture.isEnabled())
-            setStatus (L"Faixa do Chrome armada, mas a captura está desligada (ligue na página Bateria).", true);
+        if (! notCaptured.isEmpty())
+            setStatus (L"Sem captura agora (grava silêncio): " + notCaptured.joinIntoString (", "), true);
     }
     else
     {
@@ -1998,8 +1976,8 @@ juce::String MainComponent::sourceCaption (const tl::Source& s) const
     switch (s.kind)
     {
         case tl::SourceKind::drums: return L"Bateria · " + pluginName;
-        case tl::SourceKind::app:   return L"Chrome · " + chromeCapture.getExeName()
-                                           + (chromeCapture.isEnabled() ? juce::String() : juce::String (L" (captura desligada)"));
+        case tl::SourceKind::app:   return s.appExe + (appCaptures.isCapturing (s.appExe) ? juce::String()
+                                                                                       : juce::String (L" (sem captura)"));
         case tl::SourceKind::input:
         {
             const int k = juce::jmax (0, s.inputLeft);
@@ -2059,6 +2037,16 @@ void MainComponent::syncEngineTracks()
         return index;
     };
 
+    // Programas: uma captura por .exe usado por alguma faixa (até maxAppSources); slot estável.
+    if (! preview)
+    {
+        juce::StringArray wanted;
+        for (const auto& t : p.tracks)
+            if (t.source.kind == tl::SourceKind::app)
+                wanted.add (t.source.appExe);
+        appCaptures.setWanted (wanted);
+    }
+
     for (int i = 0; i < tl::maxTracks; ++i)
     {
         if (i >= (int) p.tracks.size())
@@ -2083,7 +2071,7 @@ void MainComponent::syncEngineTracks()
         }
         else if (t.source.kind == tl::SourceKind::app)
         {
-            src.appSlot = 0;     // hoje um programa só (o fluxo do Chrome)
+            src.appSlot = appCaptures.slotFor (t.source.appExe);   // -1: sem captura (silêncio)
         }
         engine.setTrackSource (i, src);
         engine.setTrackGain (i, dbToGain (t.gainDb));
@@ -2114,14 +2102,12 @@ void MainComponent::adoptFinishedTake()
     recordingTakeDir = juce::File();
     if (const auto* take = recorder.getLastTake(); take != nullptr && take->folder == dir)
     {
-        // Só as origens armadas viram clipe (a bateria.wav sempre sai do gravador; desarmada, fica só no disco).
-        auto armedOnly = *take;
-        std::erase_if (armedOnly.files, [this] (const auto& f) { return fixedSlot (f.first) < 0 || ! recordingOrigins[fixedSlot (f.first)]; });
-        const int dropped = project.addRecordedTake (armedOnly);   // sem arquivos (take descartado): nada muda
+        // Cada arquivo vira clipe na faixa que o gravou.
+        const int dropped = project.addRecordedTake (*take);   // sem arquivos (take descartado): nada muda
         if (dropped > 0)
-            setStatus (L"Limite de " + juce::String (tl::maxTracks) + L" faixas: " + juce::String (dropped)
+            setStatus (juce::String (dropped)
                            + (dropped == 1 ? L" arquivo do take ficou fora" : L" arquivos do take ficaram fora")
-                           + L" do projeto (estão em " + dir.getFileName() + ").",
+                           + L" do projeto: a faixa não existe mais (estão em " + dir.getFileName() + ").",
                        true);
     }
 }
@@ -2651,6 +2637,7 @@ void MainComponent::showAbout()
 
 void MainComponent::applyChromeSettings()
 {
+    // Só guarda a preferência: quem liga as capturas são as faixas com origem Programa (AppCaptures).
     auto exe = chromeProcessEditor.getText().trim();
     if (exe.isEmpty())
         exe = "chrome.exe";
@@ -2658,18 +2645,31 @@ void MainComponent::applyChromeSettings()
         exe << ".exe";
     chromeProcessEditor.setText (exe, false);
 
-    const bool on = chromeToggle.getToggleState();
-    settings.set ("chrome", "ativo", on);
+    settings.set ("chrome", "ativo", chromeToggle.getToggleState());
     settings.set ("chrome", "processo", exe);
     settings.save();
+    updateCaptureStatus();
+}
 
-    if (recorder.getState() == Recorder::State::recording && on != chromeCapture.isEnabled())
-        setStatus (L"A captura do Chrome mudou durante a gravação: o chrome.wav só existe se ela estava ligada no início.");
-
-    if (! preview)
-        chromeCapture.setEnabled (on, exe);
-    chromeStatusLabel.setText (chromeCapture.getStatusText(), juce::dontSendNotification);
-    timeline->refreshTrackCaptions();
+void MainComponent::updateCaptureStatus()
+{
+    juce::StringArray lines, used;
+    for (const auto& t : projectEditor.project().tracks)
+        if (t.source.kind == tl::SourceKind::app && ! used.contains (t.source.appExe))
+        {
+            used.add (t.source.appExe);
+            lines.add (appCaptures.statusFor (t.source.appExe));
+        }
+    bool problem = false;
+    for (const auto& exe : used)
+        problem = problem || ! appCaptures.isCapturing (exe);
+    const auto text = lines.isEmpty() ? juce::String (L"Nenhuma faixa usa um programa") : lines.joinIntoString ("  |  ");
+    chromeStatusLabel.setColour (juce::Label::textColourId, problem ? theme::warn : theme::text);
+    if (text != chromeStatusLabel.getText())
+    {
+        chromeStatusLabel.setText (text, juce::dontSendNotification);
+        timeline->refreshTrackCaptions();   // "(sem captura)" no texto da origem
+    }
 }
 
 } // namespace bb

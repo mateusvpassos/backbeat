@@ -45,13 +45,13 @@ namespace
             engine.setTimelinePlayer (nullptr);
         }
 
-        void run (int blocks)
+        void run (int blocks, const float* const* inputs = nullptr, int numInputs = 0)
         {
             for (int b = 0; b < blocks; ++b)
             {
                 player.fillNowForTests();   // o teste roda mais rápido que a thread de leitura
                 out.clear();
-                engine.audioDeviceIOCallbackWithContext (nullptr, 0, out.getArrayOfWritePointers(), 2, block, {});
+                engine.audioDeviceIOCallbackWithContext (inputs, numInputs, out.getArrayOfWritePointers(), 2, block, {});
                 output.insert (output.end(), out.getReadPointer (0), out.getReadPointer (0) + block);
             }
         }
@@ -193,7 +193,7 @@ public:
                 return;
 
             RecordTargets t;
-            t.drum = writer.get();
+            t.trackWriters[0] = writer.get();
             t.timelineStart = 2000;
             expect (rig.engine.requestRecord (t));
             constexpr int blocks = 40;   // 10240 amostras, passa bem de 4800
@@ -255,7 +255,7 @@ public:
                 return;
 
             RecordTargets t;
-            t.drum = writer.get();
+            t.trackWriters[0] = writer.get();
             t.countInBeats = 4;
             t.timelineStart = 96000;
             expect (rig.engine.requestRecord (t));
@@ -352,15 +352,18 @@ public:
             rig.player.setPlan (std::move (plan));
             rig.engine.setTrackGain (2, 0.25f);
             rig.engine.setTrackMute (0, true);
+            rig.engine.setTrackMute (5, true);         // slot 5 ouve uma entrada que soa, mas está mudo
+            std::vector<float> live ((size_t) block, 0.3f);
+            const float* inputs[] = { live.data() };
             expect (rig.engine.requestPlayFrom (0));
-            rig.run (4);
+            rig.run (4, inputs, 1);
             for (int b = 0; b < 4; ++b)
             {
                 // Trocar a origem e o "ouvir" de outro slot entre blocos não muda a saída do slot 2.
                 rig.engine.setTrackSource (5, b % 2 == 0 ? LiveSource { tl::SourceKind::input, 0, -1 }
                                                          : LiveSource { tl::SourceKind::app, -1, -1, 0 });
                 rig.engine.setTrackMonitor (5, b % 2 == 0);
-                rig.run (1);
+                rig.run (1, inputs, 1);
             }
             int bad = 0;
             for (auto v : rig.output)
@@ -368,6 +371,15 @@ public:
             expectEquals (bad, 0, L"saída = clipe do slot 2 × 0,25");
             expectWithinAbsoluteError (rig.engine.takeTrackPeak (2), 0.25f * 0.25f, 1.0e-5f, L"medidor depois do fader");
             expectEquals (rig.engine.takeTrackPeak (0), 0.0f, L"slot mudo: medidor zerado");
+            rig.engine.setTrackSource (2, { tl::SourceKind::input, -1, -1 });
+            rig.engine.setTrackMonitor (2, true);
+            rig.run (1, inputs, 1);
+            expectWithinAbsoluteError (rig.engine.takeTrackPeak (2), 0.25f * 0.25f, 1.0e-5f,
+                                       L"ouvindo origem indisponível: medidor mostra a reprodução");
+            rig.engine.setTrackSource (5, { tl::SourceKind::input, 0, -1 });
+            rig.engine.setTrackMonitor (5, true);
+            rig.run (1, inputs, 1);
+            expectWithinAbsoluteError (rig.engine.takeTrackPeak (5), 0.3f, 1.0e-6f, L"a entrada do slot 5 soa (medidor antes do fader)");
             rig.engine.requestStop();
             rig.run (1);
             halfFile.deleteFile();
@@ -397,11 +409,28 @@ public:
         const auto dir = tempFile ("backbeat-tle-take");
         dir.deleteRecursively();
 
-        beginTest (L"take guarda timelineStart e a lista de WAVs");
+        Recorder::Metadata meta;
+        meta.tracks.push_back ({ "t1", "t1", 0, tl::drumsSource() });
+        meta.tracks.push_back ({ "t2", "Guitarra", 3, tl::inputSource (0) });
+        engine.setTrackSource (0, { tl::SourceKind::drums });
+
+        beginTest (L"stems repetidos ou nenhuma faixa: recusa sem criar nada");
         {
             Recorder rec (engine);
             juce::String error;
-            expect (rec.startRecording (dir, {}, 12345, error), error);
+            auto dup = meta;
+            dup.tracks.push_back ({ "t3", "guitarra", 4, tl::inputSource (1) });
+            expect (! rec.startRecording (dir, dup, 0, error));
+            expect (error.isNotEmpty());
+            expect (! rec.startRecording (dir, {}, 0, error));
+            expect (! dir.exists(), L"nada criado");
+        }
+
+        beginTest (L"take guarda timelineStart e um WAV por faixa armada");
+        {
+            Recorder rec (engine);
+            juce::String error;
+            expect (rec.startRecording (dir, meta, 12345, error), error);
             runBlocks (20);
             rec.stop();
             runBlocks (1);
@@ -417,14 +446,19 @@ public:
             if (take != nullptr)
             {
                 expectEquals ((int) take->timelineStart, 12345);
-                expectEquals ((int) take->files.size(), 1);
-                if (take->files.size() == 1)
+                expectEquals ((int) take->files.size(), 2);
+                if (take->files.size() == 2)
                 {
-                    expect (take->files[0].first == tl::drumsSource());
-                    expect (take->files[0].second == dir.getChildFile ("bateria.wav"));
+                    expect (take->files[0].first == "t1");
+                    expect (take->files[0].second == dir.getChildFile ("t1.wav"));
                     expect (take->files[0].second.existsAsFile());
+                    expect (take->files[1].first == "t2");
+                    expect (take->files[1].second == dir.getChildFile ("Guitarra.wav"));
+                    expect (take->files[1].second.existsAsFile());
                 }
                 expect (take->folder == dir);
+                expect (dir.getChildFile ("bateria.mid").existsAsFile(), L"faixa de bateria armada: bateria.mid");
+                expect (dir.getChildFile ("sessao.json").existsAsFile());
             }
         }
 
@@ -432,9 +466,9 @@ public:
         {
             Recorder rec (engine);
             juce::String error;
-            expect (! rec.startRecording (dir, {}, 0, error));
+            expect (! rec.startRecording (dir, meta, 0, error));
             expect (error.isNotEmpty());
-            expect (dir.getChildFile ("bateria.wav").existsAsFile(), L"o take anterior continua lá");
+            expect (dir.getChildFile ("t1.wav").existsAsFile(), L"o take anterior continua lá");
             expect (rec.getState() == Recorder::State::idle);
         }
 

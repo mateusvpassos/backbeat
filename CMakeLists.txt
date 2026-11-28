@@ -66,7 +66,7 @@ target_sources(Backbeat PRIVATE
     src/engine/PluginHost.cpp
     src/engine/PluginFiles.cpp
     src/capture/ProcessLoopbackCapture.cpp
-    src/capture/ChromeCapture.cpp
+    src/capture/AppCaptures.cpp
     src/engine/MidiInputRouter.cpp
     src/input/GlobalHotkeys.cpp
     src/ui/ShellModel.cpp

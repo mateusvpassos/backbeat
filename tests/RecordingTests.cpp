@@ -7,6 +7,7 @@
 #include "engine/AudioEngine.h"
 #include "rec/DiskWriter.h"
 #include "rec/TakeFiles.h"
+#include "capture/AppCaptures.h"
 #include "capture/LoopbackStream.h"
 #include "TestHelpers.h"
 
@@ -83,13 +84,35 @@ namespace
         std::vector<std::int64_t> pending; // só no teste: alocar aqui não importa
     };
 
-    RecordTargets targetsFor (DiskWriter* drum, DiskWriter* chrome, int pluginLatency)
+    // Faixa de bateria no slot 0 (o Harness põe a origem Bateria nele).
+    RecordTargets targetsFor (DiskWriter* drum, int pluginLatency)
     {
         RecordTargets t;
-        t.drum = drum;
-        t.chrome = chrome;
+        t.trackWriters[0] = drum;
         t.pluginLatency = pluginLatency;
         return t;
+    }
+
+    juce::AudioBuffer<float> readWav (const juce::File& file)
+    {
+        juce::WavAudioFormat wav;
+        std::unique_ptr<juce::AudioFormatReader> reader (wav.createReaderFor (new juce::FileInputStream (file), true));
+        if (reader == nullptr)
+            return {};
+        juce::AudioBuffer<float> data ((int) reader->numChannels, (int) reader->lengthInSamples);
+        reader->read (&data, 0, (int) reader->lengthInSamples, 0, true, reader->numChannels > 1);
+        return data;
+    }
+
+    bool sameSamples (const juce::AudioBuffer<float>& a, const juce::AudioBuffer<float>& b)
+    {
+        if (a.getNumChannels() != b.getNumChannels() || a.getNumSamples() != b.getNumSamples())
+            return false;
+        for (int ch = 0; ch < a.getNumChannels(); ++ch)
+            for (int i = 0; i < a.getNumSamples(); ++i)
+                if (a.getSample (ch, i) != b.getSample (ch, i))
+                    return false;
+        return true;
     }
 
     MidiEvent noteOn (int note)
@@ -110,6 +133,7 @@ namespace
             engine.setPlugin (std::make_unique<ImpulsePlugin> (pluginLatency));
             engine.setMidiTiming (AudioEngine::MidiTiming::lowestLatency); // nota no início do bloco seguinte
             engine.audioDeviceAboutToStart (&device);
+            engine.setTrackSource (0, { tl::SourceKind::drums });
             out.setSize (2, testBlock);
         }
 
@@ -168,19 +192,24 @@ public:
     {
         for (const int latency : { 0, 64 })
         {
-            beginTest (L"MIDI x WAV alinhados, latência do plugin " + juce::String (latency));
+            beginTest (L"MIDI x WAV alinhados (duas faixas de bateria, slots 0 e 4), latência do plugin " + juce::String (latency));
 
             Harness h (latency);
-            const auto file = juce::File::getSpecialLocation (juce::File::tempDirectory)
-                                  .getChildFile ("backbeat-sync-" + juce::String (latency) + ".wav");
+            h.engine.setTrackSource (4, { tl::SourceKind::drums });
+            const auto dir = juce::File::getSpecialLocation (juce::File::tempDirectory);
+            const auto file = dir.getChildFile ("backbeat-sync-" + juce::String (latency) + ".wav");
+            const auto file2 = dir.getChildFile ("backbeat-sync-" + juce::String (latency) + "-b.wav");
             juce::String error;
             auto writer = DiskWriter::createWav (file, testRate, 2, 24, 2.0, error);
-            expect (writer != nullptr, error);
-            if (writer == nullptr)
+            auto writer2 = DiskWriter::createWav (file2, testRate, 2, 24, 2.0, error);
+            expect (writer != nullptr && writer2 != nullptr, error);
+            if (writer == nullptr || writer2 == nullptr)
                 return;
 
             h.runBlock(); // bloco antes de gravar
-            expect (h.engine.requestRecord (targetsFor (writer.get(), nullptr, latency)));
+            auto targets = targetsFor (writer.get(), latency);
+            targets.trackWriters[4] = writer2.get();
+            expect (h.engine.requestRecord (targets));
 
             // Notas chegam antes dos blocos 0, 3, 3 (duas no mesmo bloco) e 10 da gravação.
             const std::vector<int> notesBeforeBlock { 0, 3, 3, 10 };
@@ -197,6 +226,7 @@ public:
             expect (h.engine.takeResourcesReleased(), L"a thread de áudio precisa liberar o writer");
             expect (h.engine.getTransportState() == TransportState::idle);
             writer->finish();
+            writer2->finish();
 
             std::vector<std::uint64_t> midiPositions;
             TimedMidi m;
@@ -219,7 +249,9 @@ public:
                     uniqueMidi.push_back ((int) p);
 
             expect (audioHits == uniqueMidi, "impulsos do WAV precisam cair nas mesmas amostras do MIDI");
+            expect (sameSamples (readWav (file), readWav (file2)), L"as duas faixas de bateria idênticas amostra a amostra");
             file.deleteFile();
+            file2.deleteFile();
         }
 
         beginTest (L"bloco sem plugin vira silêncio (WAV não encurta)");
@@ -228,7 +260,7 @@ public:
             const auto file = juce::File::getSpecialLocation (juce::File::tempDirectory).getChildFile ("backbeat-silencio.wav");
             juce::String error;
             auto writer = DiskWriter::createWav (file, testRate, 2, 24, 2.0, error);
-            expect (h.engine.requestRecord (targetsFor (writer.get(), nullptr, 0)));
+            expect (h.engine.requestRecord (targetsFor (writer.get(), 0)));
             h.runBlock();
             h.engine.setPlugin (nullptr);   // simula troca de plugin no meio da gravação
             h.runBlock();
@@ -242,51 +274,50 @@ public:
             file.deleteFile();
         }
 
-        beginTest (L"chrome.wav: mesmo início e tamanho da bateria, com o áudio do Chrome");
+        beginTest (L"programa no slot 2 do motor gravado numa faixa: mesmo início e tamanho da bateria");
         {
             Harness h (0);
             const auto dir = juce::File::getSpecialLocation (juce::File::tempDirectory);
             const auto drumFile = dir.getChildFile ("backbeat-bateria.wav");
-            const auto chromeFile = dir.getChildFile ("backbeat-chrome.wav");
+            const auto appFile = dir.getChildFile ("backbeat-programa.wav");
             juce::String error;
             auto drum = DiskWriter::createWav (drumFile, testRate, 2, 24, 2.0, error);
-            auto chrome = DiskWriter::createWav (chromeFile, testRate, 2, 24, 2.0, error);
+            auto app = DiskWriter::createWav (appFile, testRate, 2, 24, 2.0, error);
 
             LoopbackStream stream ((int) testRate);
-            h.engine.setChromeStream (&stream);
+            h.engine.setAppStream (2, &stream);
+            h.engine.setTrackSource (1, { tl::SourceKind::app, -1, -1, 2 });
 
             std::vector<float> tone ((size_t) testBlock * 2, 0.5f); // "música" constante, mesma taxa
             const auto feed = [&] { stream.pushInterleaved (tone.data(), testBlock, 2); };
 
-            for (int i = 0; i < 10; ++i) { feed(); h.runBlock(); }   // Chrome já tocando antes de gravar
+            for (int i = 0; i < 10; ++i) { feed(); h.runBlock(); }   // programa já tocando antes de gravar
 
-            expect (h.engine.requestRecord (targetsFor (drum.get(), chrome.get(), 0)));
+            auto targets = targetsFor (drum.get(), 0);
+            targets.trackWriters[1] = app.get();
+            expect (h.engine.requestRecord (targets));
             for (int i = 0; i < 40; ++i) { feed(); h.runBlock(); }
             h.engine.requestStop();
             feed();
             h.runBlock();
             drum->finish();
-            chrome->finish();
-            h.engine.setChromeStream (nullptr);
+            app->finish();
+            h.engine.setAppStream (2, nullptr);
 
-            int drumTotal = 0, chromeTotal = 0;
+            int drumTotal = 0;
             impulsesInWav (drumFile, drumTotal);
-            impulsesInWav (chromeFile, chromeTotal);
-            expectEquals (chromeTotal, drumTotal, "as duas faixas precisam ter o mesmo tamanho");
-            expectEquals (chromeTotal, 40 * testBlock);
-
-            juce::WavAudioFormat wav;
-            std::unique_ptr<juce::AudioFormatReader> reader (wav.createReaderFor (new juce::FileInputStream (chromeFile), true));
-            juce::AudioBuffer<float> data (2, juce::jmax (1, chromeTotal));
-            if (reader != nullptr && chromeTotal > 0)
+            const auto data = readWav (appFile);
+            const int appTotal = data.getNumSamples();
+            expectEquals (appTotal, drumTotal, "as duas faixas precisam ter o mesmo tamanho");
+            expectEquals (appTotal, 40 * testBlock);
+            expectEquals (data.getNumChannels(), 2);
+            if (appTotal > 0 && data.getNumChannels() == 2)
             {
-                reader->read (&data, 0, chromeTotal, 0, true, true);
                 expectWithinAbsoluteError (data.getSample (0, 0), 0.5f, 0.01f);   // já começa com som
-                expectWithinAbsoluteError (data.getSample (1, chromeTotal - 1), 0.5f, 0.01f);
+                expectWithinAbsoluteError (data.getSample (1, appTotal - 1), 0.5f, 0.01f);
             }
-            reader.reset();
             drumFile.deleteFile();
-            chromeFile.deleteFile();
+            appFile.deleteFile();
         }
 
         beginTest (L"parar antes de a gravação começar");
@@ -295,7 +326,7 @@ public:
             juce::String error;
             const auto file = juce::File::getSpecialLocation (juce::File::tempDirectory).getChildFile ("backbeat-cancelado.wav");
             auto writer = DiskWriter::createWav (file, testRate, 2, 24, 2.0, error);
-            expect (h.engine.requestRecord (targetsFor (writer.get(), nullptr, 0)));
+            expect (h.engine.requestRecord (targetsFor (writer.get(), 0)));
             h.engine.requestStop(); // antes de qualquer bloco
             expect (h.engine.takeResourcesReleased(), "pedido cancelado libera os recursos na hora");
             h.runBlock();
@@ -472,6 +503,12 @@ public:
             }
             expectWithinAbsoluteError (maxOut, 0.5f, 1.0e-6f, L"impulso da bateria × drumBusGain");
             expectWithinAbsoluteError (h.engine.takeDrumBusPeak(), 0.5f, 1.0e-6f);
+            expect (! h.engine.takeDrumBusClip());
+            h.engine.setDrumBusGain (1.0f);
+            h.engine.pushMidi (noteOn (38));
+            for (int b = 0; b < 2; ++b)
+                h.runBlockWithInputs (twoInputs, 2);
+            expect (h.engine.takeDrumBusClip(), L"pico × volume >= 0,999: clip");
         }
 
         beginTest (L"monitor desligado não soma origem ao vivo");
@@ -497,11 +534,11 @@ public:
             expectEquals (h.out.getMagnitude (0, testBlock), 0.0f);
         }
 
-        beginTest (L"programa ouvido pela faixa (Chrome = appSlot 0), mudo e master");
+        beginTest (L"programa ouvido pela faixa (slot de programa 3), mudo e master");
         {
             Harness h (0);
             LoopbackStream stream ((int) testRate);
-            h.engine.setChromeStream (&stream);
+            h.engine.setAppStream (3, &stream);
             std::vector<float> chromeTone ((size_t) testBlock * 2, 0.5f);
             const auto block = [&]
             {
@@ -511,10 +548,10 @@ public:
             };
 
             for (int i = 0; i < 12; ++i)
-                block();                                                    // resampler do Chrome enche e começa
+                block();                                                    // resampler do programa enche e começa
             expectWithinAbsoluteError (block(), 0.0f, 1.0e-6f, L"sem faixa ouvindo o programa: nada");
 
-            h.engine.setTrackSource (4, { tl::SourceKind::app, -1, -1, 0 });
+            h.engine.setTrackSource (4, { tl::SourceKind::app, -1, -1, 3 });
             h.engine.setTrackMonitor (4, true);
             expectWithinAbsoluteError (block(), 0.5f, 0.01f);
             h.engine.setTrackMute (4, true);
@@ -523,7 +560,7 @@ public:
             h.engine.setTrackMute (4, false);
             h.engine.setMasterGain (0.5f);
             expectWithinAbsoluteError (block(), 0.25f, 0.01f);
-            h.engine.setChromeStream (nullptr);
+            h.engine.setAppStream (3, nullptr);
         }
 
         beginTest (L"entrada gravada adiantada pela latência e com o tamanho da bateria");
@@ -539,9 +576,10 @@ public:
             constexpr int compensation = 500;     // ex.: 6,8 ms de entrada + 4,5 ms de saída
             constexpr int hitAt = 3000;           // posição (desde o início da gravação) em que a guitarra chega
 
+            h.engine.setTrackSource (3, { tl::SourceKind::input, 0, -1 });
             RecordTargets t;
-            t.drum = drum.get();
-            t.inputs[0] = input.get();
+            t.trackWriters[0] = drum.get();
+            t.trackWriters[3] = input.get();
             t.inputCompensation = compensation;
             expect (h.engine.requestRecord (t));
 
@@ -588,10 +626,99 @@ public:
             drumFile.deleteFile();
             inFile.deleteFile();
         }
+
+        // Grava uma faixa de entrada com a bateria no slot 0; devolve o WAV da entrada e o tamanho da bateria.
+        float recordingPeak = 0.0f;   // medidor da faixa gravada (sem "ouvir")
+        const auto recordInputTrack = [&] (const LiveSource& src, int channels, int& drumTotal)
+        {
+            Harness h (0);
+            const auto dir = juce::File::getSpecialLocation (juce::File::tempDirectory);
+            const auto drumFile = dir.getChildFile ("backbeat-f5b-bateria.wav");
+            const auto inFile = dir.getChildFile ("backbeat-f5b-entrada.wav");
+            juce::String error;
+            auto drum = DiskWriter::createWav (drumFile, testRate, 2, 24, 2.0, error);
+            auto input = DiskWriter::createWav (inFile, testRate, channels, 24, 2.0, error);
+            h.engine.setTrackSource (6, src);
+            RecordTargets t;
+            t.trackWriters[0] = drum.get();
+            t.trackWriters[6] = input.get();
+            expect (h.engine.requestRecord (t));
+            h.engine.setTrackGain (6, 0.5f);
+            for (int b = 0; b < 12; ++b)
+                h.runBlockWithInputs (twoInputs, 2);
+            recordingPeak = h.engine.takeTrackPeak (6);
+            h.engine.requestStop();
+            h.runBlockWithInputs (twoInputs, 2);
+            expect (h.engine.takeResourcesReleased());
+            drum->finish();
+            input->finish();
+            drumTotal = readWav (drumFile).getNumSamples();
+            auto data = readWav (inFile);
+            drumFile.deleteFile();
+            inFile.deleteFile();
+            return data;
+        };
+
+        beginTest (L"entrada estéreo {0,1} gravada: 2 canais = in0/in1");
+        {
+            int drumTotal = 0;
+            const auto data = recordInputTrack ({ tl::SourceKind::input, 0, 1 }, 2, drumTotal);
+            expectEquals (data.getNumChannels(), 2);
+            expectEquals (data.getNumSamples(), drumTotal);
+            expectEquals (drumTotal, 12 * testBlock);
+            bool ok = data.getNumChannels() == 2 && data.getNumSamples() > 0;
+            for (int i = 0; ok && i < data.getNumSamples(); ++i)
+                ok = std::abs (data.getSample (0, i) - 0.2f) < 1.0e-4f && std::abs (data.getSample (1, i) - 0.4f) < 1.0e-4f;
+            expect (ok, L"esquerda = entrada 0, direita = entrada 1");
+            expectWithinAbsoluteError (recordingPeak, 0.4f, 1.0e-6f, L"gravando: medidor da origem antes do fader");
+        }
+
+        beginTest (L"entrada indisponível (left = -1) armada: WAV de silêncio do mesmo tamanho");
+        {
+            int drumTotal = 0;
+            const auto data = recordInputTrack ({ tl::SourceKind::input, -1, -1 }, 1, drumTotal);
+            expectEquals (data.getNumSamples(), drumTotal);
+            expectEquals (drumTotal, 12 * testBlock);
+            expectEquals (data.getMagnitude (0, data.getNumSamples()), 0.0f);
+        }
+    }
+};
+
+class AppSlotsTest final : public juce::UnitTest
+{
+public:
+    AppSlotsTest() : juce::UnitTest (L"Slots dos programas capturados", "capture") {}
+
+    void runTest() override
+    {
+        beginTest (L"estáveis, minúsculas, sem repetidos, no máximo 4");
+        {
+            const juce::StringArray none;
+            auto slots = assignAppSlots (none, { "Chrome.exe", "spotify.exe", "chrome.exe" });
+            expectEquals (slots.size(), maxAppSources);
+            expect (slots[0] == "chrome.exe" && slots[1] == "spotify.exe" && slots[2].isEmpty() && slots[3].isEmpty(),
+                    slots.joinIntoString ("|"));
+
+            // spotify sai, vlc e obs entram: chrome mantém o slot 0; os novos ocupam os livres em ordem.
+            slots = assignAppSlots (slots, { "vlc.exe", "chrome.exe", "obs64.exe" });
+            expect (slots[0] == "chrome.exe" && slots[1] == "vlc.exe" && slots[2] == "obs64.exe" && slots[3].isEmpty(),
+                    slots.joinIntoString ("|"));
+
+            // Mais de 4: o resto fica sem slot; os que continuam não mudam de lugar.
+            slots = assignAppSlots (slots, { "a.exe", "b.exe", "obs64.exe", "c.exe", "chrome.exe" });
+            expect (slots[0] == "chrome.exe" && slots[2] == "obs64.exe", slots.joinIntoString ("|"));
+            expect (slots[1] == "a.exe" && slots[3] == "b.exe", slots.joinIntoString ("|"));
+            expect (! slots.contains ("c.exe"));
+
+            slots = assignAppSlots (slots, {});
+            for (const auto& s : slots)
+                expect (s.isEmpty());
+        }
     }
 };
 
 static RecordingSyncTest recordingSyncTest;
+static AppSlotsTest appSlotsTest;
 static TakeFilesTest takeFilesTest;
 static MixerTest mixerTest;
 

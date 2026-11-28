@@ -11,7 +11,7 @@
 #include "mapping/ProfileManager.h"
 #include "rec/MixExporter.h"
 #include "rec/Recorder.h"
-#include "capture/ChromeCapture.h"
+#include "capture/AppCaptures.h"
 #include "timeline/ProjectEditor.h"
 #include "timeline/ProjectSession.h"
 #include "timeline/WaveformPeaks.h"
@@ -80,6 +80,7 @@ private:
     // Gravação (F3)
     void updateTransportUi();
     void applyChromeSettings();
+    void updateCaptureStatus();             // status das capturas dos programas usados pelas faixas
 
     // Mixer e entradas (F5)
     void setupMixer();
@@ -181,9 +182,8 @@ private:
     TimelinePlayer timelinePlayer;          // desligado do motor antes de prepare() e da destruição
     double playerSampleRate = 0.0;
     juce::File recordingTakeDir;            // take em gravação (vira clipe ao terminar)
-    bool recordingOrigins[4] {};            // origens armadas na timeline quando o take começou (índice = fixedSlot)
     std::optional<tl::SamplePos> pendingSeek;   // clique durante a reprodução: toca dali quando parar
-    ChromeCapture chromeCapture { engine };
+    AppCaptures appCaptures { engine };     // capturas dos programas usados pelas faixas
     MidiInputRouter midiRouter { engine };
     PluginHost pluginHost;
     std::unique_ptr<PluginWindow> pluginWindow;

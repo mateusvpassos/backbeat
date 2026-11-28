@@ -7,6 +7,7 @@
 #include "engine/DriftResampler.h"
 #include "engine/MidiEvent.h"
 #include "timeline/Project.h"
+#include "util/SeqLock.h"
 #include "util/SpscQueue.h"
 
 #include <atomic>
@@ -31,20 +32,19 @@ struct LiveSource
 {
     tl::SourceKind kind = tl::SourceKind::none;
     int left = -1, right = -1;   // índice entre os canais de entrada ATIVOS; -1 = indisponível (right -1 = mono)
-    int appSlot = -1;            // programa capturado (hoje só o 0 = Chrome)
+    int appSlot = -1;            // programa capturado (0..maxAppSources-1; -1 = sem captura)
 };
 
-// Entradas gravadas hoje: entrada k = canal de entrada ativo k (a gravação por faixa substitui isto).
-constexpr int maxRecordInputs = 2;
+// Programas capturados ao mesmo tempo (um LoopbackStream + DriftResampler por slot de programa).
+constexpr int maxAppSources = 4;
 
 // O que gravar e onde (writers podem ser nulos). Pertencem a quem pediu até takeResourcesReleased().
+// Writer da faixa i = origem ao vivo do canal i antes do fader, travada no início da gravação.
 struct RecordTargets
 {
-    DiskWriter* drum = nullptr;
-    DiskWriter* chrome = nullptr;
-    DiskWriter* inputs[maxRecordInputs] {};
-    int pluginLatency = 0;      // descarta o começo da bateria/Chrome (latência do plugin)
-    int inputCompensation = 0;  // adianta as entradas: latência de entrada + saída (+ ajuste fino)
+    DiskWriter* trackWriters[tl::maxTracks] {};   // nulo = faixa não grava
+    int pluginLatency = 0;      // todas as faixas descartam o começo (latência do plugin): alinhadas "como ouvido"
+    int inputCompensation = 0;  // entradas descartam mais isto: latência de entrada + saída (+ ajuste fino)
     int countInBeats = 0;       // tempos de contagem antes de começar (0 = grava na hora)
     tl::SamplePos timelineStart = 0;   // posição da timeline em que o take começa (cursor)
 };
@@ -87,13 +87,15 @@ public:
     void setTrackMute (int slot, bool) noexcept;
     void setTrackSolo (int slot, bool) noexcept;
     void setTrackMonitor (int slot, bool) noexcept;
-    // Pico desde a última leitura: origem ao vivo antes do fader com "ouvir"; senão reprodução depois do fader.
+    // Pico desde a última leitura: origem ao vivo antes do fader quando grava ou com "ouvir" (se disponível);
+    // senão reprodução depois do fader.
     float takeTrackPeak (int slot) noexcept;
     bool takeTrackClip (int slot) noexcept;
 
     // Bateria ao vivo: barramento próprio, sempre soando (solo/mudo das faixas não afetam).
     void setDrumBusGain (float g) noexcept       { drumBusGain.store (g); }
     float takeDrumBusPeak() noexcept             { return drumBusPeak.exchange (0.0f); }
+    bool takeDrumBusClip() noexcept              { return drumBusClip.exchange (false); }
     void setMasterGain (float g) noexcept        { masterGain.store (g); }
 
     // Clip: pico >= 0 dBFS desde a última leitura.
@@ -147,15 +149,16 @@ public:
     // tocar no bloco exato em que o transporte começa. Devolvem false (nada pedido) com a taxa do projeto
     // diferente da do dispositivo ou se o cue não encher a tempo.
     //
-    // Gravar: `drumWriter` recebe a saída do plugin (antes do volume) e as notas que o plugin recebeu saem
-    // por popRecordedMidi() com a posição em amostras desde o início da gravação. Áudio e MIDI usam o mesmo
-    // contador de amostras do callback, então ficam alinhados amostra a amostra.
-    // `skipAudioSamples` = latência do plugin: descarta o começo do áudio para compensar.
+    // Gravar: cada `trackWriters[i]` recebe a origem ao vivo do canal i (antes do fader), travada no início:
+    // bateria = saída do plugin, programa = saída do resampler (já no relógio do ASIO), entrada = canais do
+    // dispositivo (mono = 1 canal). Sempre escreve (silêncio se a origem não existe ou sem plugin): todos os
+    // WAVs têm o mesmo início e tamanho. As notas que o plugin recebeu saem por popRecordedMidi() com a
+    // posição em amostras desde o início da gravação (mesmo contador do áudio: alinhados amostra a amostra).
+    // `pluginLatency` é descartado do começo de todas as faixas; entradas descartam também
+    // `inputCompensation` (quem gravou completa o fim com o mesmo tanto de silêncio).
     //
-    // Os recursos (writer, eventos) pertencem a quem chamou e só podem ser liberados depois que
+    // Os recursos (writers, eventos) pertencem a quem chamou e só podem ser liberados depois que
     // takeResourcesReleased() devolver true.
-    // Chrome: grava o que saiu do resampler, já no relógio do ASIO. Entradas: gravadas adiantadas em
-    // `inputCompensation` amostras (o restante do fim é completado com silêncio por quem gravou).
     bool requestRecord (const RecordTargets& targets);
     bool requestPlayFrom (tl::SamplePos start);
     void requestStop() noexcept;
@@ -183,14 +186,14 @@ public:
     bool popRecordedMidi (TimedMidi& e) noexcept { return recordedMidi.pop (e); }
     std::uint32_t getRecordedMidiDropped() const noexcept { return recordedMidiDropped.load(); }
 
-    // ---- Chrome (F4) ----
-    // Troca o fluxo capturado (nulo = desligado). Thread de mensagens; ao voltar, a thread de áudio
-    // garantidamente não usa mais o fluxo anterior, que pode então ser destruído.
-    void setChromeStream (LoopbackStream* stream) noexcept;
-    const DriftResampler& getChromeResampler() const noexcept { return chromeResampler; }
+    // ---- Programas capturados (slot 0..maxAppSources-1) ----
+    // Troca o fluxo do slot (nulo = desligado). Thread de mensagens; ao voltar, a thread de áudio
+    // garantidamente não usa mais o fluxo anterior daquele slot, que pode então ser destruído.
+    void setAppStream (int appSlot, LoopbackStream* stream) noexcept;
+    const DriftResampler& getAppResampler (int appSlot) const noexcept;
 
     // ---- Timeline ----
-    // Liga o player (nulo = nenhum). Mesmo handshake do setChromeStream: ao voltar, a thread de áudio não
+    // Liga o player (nulo = nenhum). Mesmo handshake do setAppStream: ao voltar, a thread de áudio não
     // está mais dentro do render do player anterior. prepare() e destruição só com o player desligado.
     void setTimelinePlayer (TimelinePlayer* player) noexcept;
 
@@ -207,7 +210,9 @@ private:
     void collectMidi (int numSamples, double blockStartSec);
     void renderChunk (int startSample, int numSamples);
     void snapshotTracks() noexcept;
-    void recordInputs (const float* const* inputs, int numInputs, int numSamples) noexcept;
+    void liveSignal (const LiveSource&, const float* const* inputs, int numInputs,
+                     const float*& left, const float*& right) const noexcept;
+    void recordTracks (const float* const* inputs, int numInputs, int numSamples) noexcept;
     void mixTracks (const float* const* inputs, int numInputs, int numSamples) noexcept;
     void processMaster (float* const* outputs, int numOutputs, int numSamples) noexcept;
     void renderMetronome (int numSamples) noexcept;
@@ -218,11 +223,9 @@ private:
     void applyTransportRequest (int numSamples);
     void renderTimeline (int numSamples) noexcept;
     void advanceTransport (int numSamples) noexcept;
-    void recordDrumAudio (const float* left, const float* right, int numSamples) noexcept;
-    void recordDrumSilence (int numSamples) noexcept;
     void captureRecordedMidi (int chunkStart);
     void endTransport();
-    void processChrome (int numSamples) noexcept;
+    void processApps (int numSamples) noexcept;
 
     juce::SpinLock pluginLock;
     std::unique_ptr<juce::AudioPluginInstance> plugin;
@@ -245,7 +248,7 @@ private:
     // ---- canais de faixa ----
     struct TrackChannel
     {
-        std::atomic<int> kind { (int) tl::SourceKind::none }, left { -1 }, right { -1 }, appSlot { -1 };
+        SeqLock<LiveSource> source;     // publicado inteiro: a thread de áudio nunca vê tipo novo com canais velhos
         std::atomic<float> gain { 1.0f };
         std::atomic<bool> mute { false }, solo { false }, monitor { false };
         std::atomic<float> peak { 0.0f };
@@ -255,18 +258,19 @@ private:
     {
         float gain = 0.0f;
         bool live = false;              // "ouvir" ligado numa origem que dá para ouvir (entrada/programa)
-        tl::SourceKind kind = tl::SourceKind::none;
-        int left = -1, right = -1, appSlot = -1;
+        LiveSource source;
     };
     TrackChannel trackChannels[tl::maxTracks];
     TrackBlock trackBlocks[tl::maxTracks];
     std::atomic<float> drumBusGain { 1.0f }, drumBusPeak { 0.0f };
+    std::atomic<bool> drumBusClip { false };
     std::atomic<float> masterGain { 1.0f };
     std::atomic<float> masterPeakL { 0.0f }, masterPeakR { 0.0f };
     std::atomic<bool> masterClip { false };
     std::atomic<int> numDeviceInputs { 0 };
     juce::AudioBuffer<float> mixBus;         // soma de tudo antes do master
     juce::AudioBuffer<float> slotBus;        // reprodução crua: slot i nos canais 2i, 2i+1
+    juce::AudioBuffer<float> drumBuffer;     // saída crua do plugin no bloco inteiro (silêncio sem plugin)
     bool timelineRendered = false;           // slotBus válido neste bloco (só a thread de áudio)
 
     // ---- transporte ----
@@ -295,19 +299,16 @@ private:
     // Só a thread de áudio mexe nestes.
     std::uint64_t sampleCounter = 0;      // amostras desde que o dispositivo abriu
     std::uint64_t transportStart = 0;     // sampleCounter no início da gravação/reprodução
-    DiskWriter* activeWriter = nullptr;
-    DiskWriter* activeChromeWriter = nullptr;
-    DiskWriter* activeInputWriters[maxRecordInputs] {};
-    int audioSkipRemaining = 0;
-    int chromeSkipRemaining = 0;   // mesma compensação da bateria: as duas faixas alinhadas "como ouvido"
-    int inputSkipRemaining[maxRecordInputs] {};
+    DiskWriter* activeTrackWriters[tl::maxTracks] {};
+    LiveSource recordSources[tl::maxTracks];   // origem travada no início da gravação
+    int recordSkipRemaining[tl::maxTracks] {};
 
-    // ---- Chrome ----
-    std::atomic<LoopbackStream*> chromeStream { nullptr };
-    std::atomic<bool> chromeInUse { false };
-    DriftResampler chromeResampler;
-    juce::AudioBuffer<float> chromeBuffer;   // o bloco inteiro (os canais de faixa leem depois)
-    int chromeChunk = 0;                     // maior pedaço que o resampler processa de uma vez
+    // ---- Programas ----
+    std::atomic<LoopbackStream*> appStreams[maxAppSources] {};
+    std::atomic<bool> appInUse[maxAppSources] {};
+    DriftResampler appResamplers[maxAppSources];
+    juce::AudioBuffer<float> appBuffer;      // o bloco inteiro: programa k nos canais 2k, 2k+1
+    int appChunk = 0;                        // maior pedaço que o resampler processa de uma vez
 
     // ---- Timeline ----
     std::atomic<TimelinePlayer*> timelinePlayer { nullptr };

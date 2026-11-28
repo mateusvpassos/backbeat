@@ -167,8 +167,43 @@ bool ProjectSession::placeTakeFiles (const juce::String& actionName, const TakeF
 int ProjectSession::addRecordedTake (const Recorder::Take& take)
 {
     int dropped = 0;
-    if (isOpen())
-        placeTakeFiles (L"Gravar", take.files, take.timelineStart, dropped);
+    if (! isOpen())
+        return dropped;
+
+    // Lê as durações antes (I/O fora da edição).
+    struct NewClip { juce::String trackId; Clip clip; };
+    std::vector<NewClip> clips;
+    const auto audio = audioDir();
+    for (const auto& [trackId, file] : take.files)
+    {
+        const auto info = readWavInfo (file);
+        if (info.length <= 0)
+            continue;
+        Clip c;
+        c.id = newId();
+        c.file = file.getRelativePathFrom (audio).replaceCharacter ('\\', '/');
+        c.start = take.timelineStart;
+        c.length = info.length;
+        c.fileLength = info.length;
+        clips.push_back ({ trackId, std::move (c) });
+    }
+    if (clips.empty())
+        return dropped;
+
+    editor.apply (L"Gravar", [&clips, &dropped] (Project& p)
+    {
+        bool changed = false;
+        for (const auto& nc : clips)
+        {
+            if (findTrack (p, nc.trackId) == nullptr)
+            {
+                ++dropped;    // a faixa sumiu durante a gravação (Task 4 decide o que fazer)
+                continue;
+            }
+            changed = placeClip (p, nc.trackId, nc.clip) || changed;
+        }
+        return changed;
+    });
     return dropped;
 }
 

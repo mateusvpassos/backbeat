@@ -6,6 +6,20 @@ namespace bb
 namespace
 {
     bool isNoteOnBytes (const std::uint8_t* d, int size) { return size >= 3 && (d[0] & 0xF0) == 0x90 && d[2] > 0; }
+
+    bool isMono (const tl::Source& s) { return s.kind == tl::SourceKind::input && s.inputRight < 0; }
+
+    juce::String kindName (tl::SourceKind k)
+    {
+        switch (k)
+        {
+            case tl::SourceKind::drums: return "bateria";
+            case tl::SourceKind::input: return "entrada";
+            case tl::SourceKind::app:   return "programa";
+            case tl::SourceKind::none:  break;
+        }
+        return "nenhuma";
+    }
 }
 
 Recorder::Recorder (AudioEngine& e) : engine (e)
@@ -15,29 +29,32 @@ Recorder::Recorder (AudioEngine& e) : engine (e)
 
 Recorder::~Recorder()
 {
-    // O dono deve parar o áudio antes. Se ainda houver gravação, fecha o arquivo do jeito possível.
+    // O dono deve parar o áudio antes. Se ainda houver gravação, fecha os arquivos do jeito possível.
     if (state == State::recording || state == State::finishing)
     {
         engine.requestStop();
         drainRecordedMidi();
     }
-    if (drumWriter != nullptr)
-        drumWriter->finish();
-    if (chromeWriter != nullptr)
-        chromeWriter->finish();
-    for (auto& w : inputWriters)
+    for (auto& w : writers)
         if (w != nullptr)
             w->finish();
 }
 
 void Recorder::finishAllWriters()
 {
-    for (auto* w : { &drumWriter, &chromeWriter, &inputWriters[0], &inputWriters[1] })
-        if (*w != nullptr)
-        {
-            (*w)->finish();
-            w->reset();
-        }
+    for (auto& w : writers)
+        if (w != nullptr)
+            w->finish();
+    writers.clear();
+}
+
+float Recorder::getDiskFillLevel() const noexcept
+{
+    float level = 0.0f;
+    for (const auto& w : writers)
+        if (w != nullptr)
+            level = juce::jmax (level, w->getFillLevel());
+    return level;
 }
 
 juce::File Recorder::defaultRecordingsDirectory()
@@ -80,6 +97,28 @@ bool Recorder::startRecording (const juce::File& takeDir, const Metadata& meta, 
         return false;
     }
 
+    if (meta.tracks.empty())
+    {
+        error = L"Nenhuma faixa armada para gravar.";
+        return false;
+    }
+    if ((int) meta.tracks.size() > tl::maxTracks)
+    {
+        error = L"Faixas demais para gravar.";
+        return false;
+    }
+    juce::StringArray stems;
+    for (const auto& spec : meta.tracks)
+    {
+        if (spec.fileStem.trim().isEmpty() || stems.contains (spec.fileStem, true)
+            || ! juce::isPositiveAndBelow (spec.slot, tl::maxTracks))
+        {
+            error = L"Nomes de arquivo das faixas vazios ou repetidos: " + spec.fileStem;
+            return false;
+        }
+        stems.add (spec.fileStem);
+    }
+
     startedAt = juce::Time::getCurrentTime();
     const auto folder = takeDir;
     if (folder.exists() && (! folder.isDirectory() || folder.getNumberOfChildFiles (juce::File::findFilesAndDirectories) > 0))
@@ -88,6 +127,7 @@ bool Recorder::startRecording (const juce::File& takeDir, const Metadata& meta, 
         return false;
     }
     currentFolder = folder;
+    currentMeta = meta;   // deleteTakeFiles usa os stems
     createdTakeDir = ! folder.exists();
 
     if (! folder.createDirectory())
@@ -97,54 +137,30 @@ bool Recorder::startRecording (const juce::File& takeDir, const Metadata& meta, 
     }
 
     // 10 s de folga no FIFO: o disco pode engasgar sem perder áudio.
-    drumWriter = DiskWriter::createWav (folder.getChildFile ("bateria.wav"), sr, 2, 24, 10.0, error);
-    if (drumWriter == nullptr)
+    for (const auto& spec : meta.tracks)
     {
-        deleteTakeFiles();
-        return false;
-    }
-
-    if (meta.recordChrome)
-    {
-        chromeWriter = DiskWriter::createWav (folder.getChildFile ("chrome.wav"), sr, 2, 24, 10.0, error);
-        if (chromeWriter == nullptr)
+        auto w = DiskWriter::createWav (folder.getChildFile (spec.fileStem + ".wav"), sr, isMono (spec.source) ? 1 : 2,
+                                        24, 10.0, error);
+        if (w == nullptr)
         {
             finishAllWriters();
             deleteTakeFiles();
             return false;
         }
+        writers.push_back (std::move (w));
     }
-
-    for (int k = 0; k < maxRecordInputs; ++k)
-    {
-        if (! meta.recordInput[k])
-            continue;
-
-        inputWriters[k] = DiskWriter::createWav (folder.getChildFile ("entrada-" + juce::String (k + 1) + ".wav"),
-                                                 sr, 1, 24, 10.0, error);
-        if (inputWriters[k] == nullptr)
-        {
-            finishAllWriters();
-            deleteTakeFiles();
-            return false;
-        }
-    }
-    chromeUnderrunsAtStart = engine.getChromeResampler().getUnderruns();
 
     TimedMidi leftover;
     while (engine.popRecordedMidi (leftover)) {} // descarta restos
     recorded.clear();
     liveNoteCount = 0;
     midiDroppedAtStart = engine.getRecordedMidiDropped();
-    currentMeta = meta;
     currentTimelineStart = timelineStart;
     recordSampleRate = sr;
 
     RecordTargets targets;
-    targets.drum = drumWriter.get();
-    targets.chrome = chromeWriter.get();
-    for (int k = 0; k < maxRecordInputs; ++k)
-        targets.inputs[k] = inputWriters[k].get();
+    for (size_t k = 0; k < meta.tracks.size(); ++k)
+        targets.trackWriters[meta.tracks[k].slot] = writers[k].get();
     targets.pluginLatency = meta.pluginLatencySamples;
     targets.inputCompensation = meta.inputCompensationSamples;
     targets.countInBeats = juce::jmax (0, meta.countInBars) * juce::jmax (1, meta.beatsPerBar);
@@ -168,7 +184,9 @@ bool Recorder::startRecording (const juce::File& takeDir, const Metadata& meta, 
 void Recorder::deleteTakeFiles()
 {
     // Só o que esta gravação cria (a pasta começou vazia); a pasta só se foi criada aqui e ficou vazia.
-    for (const auto* name : { "bateria.wav", "chrome.wav", "entrada-1.wav", "entrada-2.wav", "bateria.mid", "sessao.json" })
+    for (const auto& spec : currentMeta.tracks)
+        currentFolder.getChildFile (spec.fileStem + ".wav").deleteFile();
+    for (const auto* name : { "bateria.mid", "sessao.json" })
         currentFolder.getChildFile (name).deleteFile();
     if (createdTakeDir && currentFolder.isDirectory()
         && currentFolder.getNumberOfChildFiles (juce::File::findFilesAndDirectories) == 0)
@@ -190,64 +208,43 @@ void Recorder::finishRecording()
 {
     drainRecordedMidi();
 
+    // Entradas foram gravadas adiantadas: completa o fim com o mesmo tanto de silêncio para terem o mesmo
+    // tamanho das outras. A thread de áudio já largou os writers: aqui a escrita é só desta thread.
     // Fecha antes de medir: getWrittenSamples só conta o que a thread de disco já gravou.
-    if (drumWriter != nullptr)
-        drumWriter->finish();
-    const auto duration = drumWriter != nullptr ? (double) drumWriter->getWrittenSamples() / recordSampleRate : 0.0;
+    const int compensation = juce::jmax (0, currentMeta.inputCompensationSamples);
+    std::int64_t lengthSamples = 0;
+    std::uint64_t droppedAudio = 0;
+    for (size_t k = 0; k < writers.size(); ++k)
+    {
+        const bool input = currentMeta.tracks[k].source.kind == tl::SourceKind::input;
+        if (input)
+            for (int left = compensation; left > 0; left -= 4096)
+                writers[k]->writeSilence (juce::jmin (4096, left));
+        writers[k]->finish();
+        droppedAudio += writers[k]->getDroppedSamples();
+        lengthSamples = juce::jmax (lengthSamples, (std::int64_t) writers[k]->getWrittenSamples() - (input ? compensation : 0));
+    }
+    writers.clear();
+    const double duration = (double) lengthSamples / recordSampleRate;
 
     // Parou na contagem (ou antes do primeiro bloco): não sobra take vazio.
-    if (duration <= 0.0 && recorded.empty())
+    if (lengthSamples <= 0 && recorded.empty())
     {
-        finishAllWriters();
         deleteTakeFiles();
         message (L"Gravação cancelada antes de começar.");
         return;
     }
-    std::uint64_t droppedAudio = 0;
 
-    if (drumWriter != nullptr)
-    {
-        drumWriter->finish();
-        droppedAudio = drumWriter->getDroppedSamples();
-        drumWriter.reset();
-    }
-
-    const bool hadChrome = chromeWriter != nullptr;
-    if (hadChrome)
-    {
-        chromeWriter->finish();
-        droppedAudio += chromeWriter->getDroppedSamples();
-        chromeWriter.reset();
-    }
-    const auto chromeGaps = engine.getChromeResampler().getUnderruns() - chromeUnderrunsAtStart;
-
-    // Entradas: foram gravadas adiantadas; completa o fim com o mesmo tanto de silêncio para terem o
-    // mesmo tamanho da bateria. A thread de áudio já largou os writers: aqui a escrita é só desta thread.
-    bool hadInput[maxRecordInputs] {};
-    for (int k = 0; k < maxRecordInputs; ++k)
-    {
-        if (inputWriters[k] == nullptr)
-            continue;
-        hadInput[k] = true;
-        for (int left = currentMeta.inputCompensationSamples; left > 0; left -= 4096)
-            inputWriters[k]->writeSilence (juce::jmin (4096, left));
-        inputWriters[k]->finish();
-        droppedAudio += inputWriters[k]->getDroppedSamples();
-        inputWriters[k].reset();
-    }
-
+    bool hasDrums = false;
     auto take = std::make_unique<Take>();
     take->folder = currentFolder;
     take->noteCount = liveNoteCount;
     take->timelineStart = currentTimelineStart;
-    take->files.emplace_back (tl::drumsSource(), currentFolder.getChildFile ("bateria.wav"));
-    if (hadChrome)
-        take->files.emplace_back (tl::appSource ("chrome.exe"),
-                                  currentFolder.getChildFile ("chrome.wav"));
-    for (int k = 0; k < maxRecordInputs; ++k)
-        if (hadInput[k])
-            take->files.emplace_back (tl::inputSource (k),
-                                      currentFolder.getChildFile ("entrada-" + juce::String (k + 1) + ".wav"));
+    for (const auto& spec : currentMeta.tracks)
+    {
+        take->files.emplace_back (spec.trackId, currentFolder.getChildFile (spec.fileStem + ".wav"));
+        hasDrums = hasDrums || spec.source.kind == tl::SourceKind::drums;
+    }
 
     for (const auto& r : recorded)
     {
@@ -260,14 +257,15 @@ void Recorder::finishRecording()
     }
     take->durationSec = juce::jmax (duration, take->events.empty() ? 0.0 : take->events.back().timeSec);
 
-    const bool midiOk = takefiles::writeMidiFile (currentFolder.getChildFile ("bateria.mid"), take->events,
+    const bool midiOk = ! hasDrums
+                     || takefiles::writeMidiFile (currentFolder.getChildFile ("bateria.mid"), take->events,
                                                   currentMeta.bpm, "Bateria", currentMeta.beatsPerBar);
 
     const auto droppedMidi = engine.getRecordedMidiDropped() - midiDroppedAtStart;
 
     // sessao.json
     auto* root = new juce::DynamicObject();
-    root->setProperty ("versao", 1);
+    root->setProperty ("versao", 2);
     root->setProperty ("inicio", startedAt.toISO8601 (true));
     root->setProperty ("duracaoSegundos", take->durationSec);
     root->setProperty ("taxaAmostragem", recordSampleRate);
@@ -281,6 +279,7 @@ void Recorder::finishRecording()
     root->setProperty ("notas", take->noteCount);
 
     juce::Array<juce::var> tracks;
+    if (hasDrums)
     {
         auto* t = new juce::DynamicObject();
         t->setProperty ("tipo", "midi");
@@ -288,42 +287,38 @@ void Recorder::finishRecording()
         t->setProperty ("arquivo", "bateria.mid");
         tracks.add (juce::var (t));
     }
+    for (const auto& spec : currentMeta.tracks)
     {
         auto* t = new juce::DynamicObject();
         t->setProperty ("tipo", "audio");
-        t->setProperty ("nome", "Bateria (" + (currentMeta.plugin.isNotEmpty() ? currentMeta.plugin : juce::String ("plugin")) + ")");
-        t->setProperty ("arquivo", "bateria.wav");
-        t->setProperty ("canais", 2);
+        t->setProperty ("faixa", spec.trackId);
+        t->setProperty ("arquivo", spec.fileStem + ".wav");
+        t->setProperty ("origem", kindName (spec.source.kind));
+        t->setProperty ("canais", isMono (spec.source) ? 1 : 2);
         t->setProperty ("bits", 24);
-        t->setProperty ("latenciaPluginCompensadaAmostras", currentMeta.pluginLatencySamples);
-        tracks.add (juce::var (t));
-    }
-    if (hadChrome)
-    {
-        auto* t = new juce::DynamicObject();
-        t->setProperty ("tipo", "audio");
-        t->setProperty ("nome", "Chrome");
-        t->setProperty ("arquivo", "chrome.wav");
-        t->setProperty ("canais", 2);
-        t->setProperty ("bits", 24);
-        t->setProperty ("processo", currentMeta.chromeProcess);
-        t->setProperty ("diferencaDeRelogioPpm", engine.getChromeResampler().getRatioPpm());
-        t->setProperty ("atrasoDoBufferMs", engine.getChromeResampler().getTargetMs());
-        t->setProperty ("faltasDeAudio", (int) chromeGaps);
-        tracks.add (juce::var (t));
-    }
-    for (int k = 0; k < maxRecordInputs; ++k)
-    {
-        if (! hadInput[k])
-            continue;
-        auto* t = new juce::DynamicObject();
-        t->setProperty ("tipo", "audio");
-        t->setProperty ("nome", currentMeta.inputName[k].isNotEmpty() ? currentMeta.inputName[k] : "Entrada " + juce::String (k + 1));
-        t->setProperty ("arquivo", "entrada-" + juce::String (k + 1) + ".wav");
-        t->setProperty ("canais", 1);
-        t->setProperty ("bits", 24);
-        t->setProperty ("compensacaoDeLatenciaAmostras", currentMeta.inputCompensationSamples);
-        t->setProperty ("compensacaoDeLatenciaMs", currentMeta.inputCompensationSamples * 1000.0 / recordSampleRate);
+        switch (spec.source.kind)
+        {
+            case tl::SourceKind::input:
+            {
+                juce::Array<juce::var> channels { spec.source.inputLeft };
+                if (spec.source.inputRight >= 0)
+                    channels.add (spec.source.inputRight);
+                t->setProperty ("canaisDeEntrada", channels);
+                t->setProperty ("compensacaoDeLatenciaAmostras", compensation);
+                t->setProperty ("compensacaoDeLatenciaMs", compensation * 1000.0 / recordSampleRate);
+                break;
+            }
+            case tl::SourceKind::app:
+                t->setProperty ("processo", spec.source.appExe);
+                t->setProperty ("latenciaPluginCompensadaAmostras", currentMeta.pluginLatencySamples);
+                break;
+            case tl::SourceKind::drums:
+                t->setProperty ("plugin", currentMeta.plugin);
+                t->setProperty ("latenciaPluginCompensadaAmostras", currentMeta.pluginLatencySamples);
+                break;
+            case tl::SourceKind::none:
+                break;
+        }
         tracks.add (juce::var (t));
     }
     root->setProperty ("faixas", tracks);

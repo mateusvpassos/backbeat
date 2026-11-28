@@ -118,12 +118,14 @@ void AudioEngine::audioDeviceAboutToStart (juce::AudioIODevice* device)
     const int busSamples = juce::jmax (bs, 4096);
     mixBus.setSize (2, busSamples, false, true, false);
     slotBus.setSize (2 * tl::maxTracks, busSamples, false, true, false);
+    drumBuffer.setSize (2, busSamples, false, true, false);
     timelineRendered = false;
 
-    // Chrome: o resampler e o buffer são alocados aqui (o stream de áudio ainda não começou).
-    chromeChunk = juce::jmax (bs, 512);
-    chromeResampler.prepare (sr, chromeChunk);
-    chromeBuffer.setSize (2, busSamples, false, true, false);
+    // Programas: resamplers e buffer alocados aqui (o stream de áudio ainda não começou).
+    appChunk = juce::jmax (bs, 512);
+    for (auto& r : appResamplers)
+        r.prepare (sr, appChunk);
+    appBuffer.setSize (2 * maxAppSources, busSamples, false, true, false);
     numDeviceInputs.store (device->getActiveInputChannels().countNumberOfSetBits());
 
     // Metrônomo: dois cliques curtos (tempo 1 mais agudo), sintetizados uma vez aqui.
@@ -220,6 +222,7 @@ void AudioEngine::audioDeviceIOCallbackWithContext (const float* const* inputs, 
         beginRecording(); // a contagem acabou exatamente no começo deste bloco
     snapshotTracks();
     mixBus.clear (0, numSamples);
+    drumBuffer.clear (0, numSamples);
 
     // Início "virtual" deste bloco = agora menos a duração de um bloco (usado no modo estável).
     const double nowSec = juce::Time::getMillisecondCounterHiRes() * 0.001;
@@ -234,12 +237,10 @@ void AudioEngine::audioDeviceIOCallbackWithContext (const float* const* inputs, 
 
         if (! lock.isLocked() || plugin == nullptr || maxChunk <= 0)
         {
+            // Eventos deste bloco são descartados (bateria: notas curtas). drumBuffer fica em silêncio
+            // e a gravação o escreve assim, para o WAV continuar alinhado com o MIDI.
             if (! lock.isLocked())
                 skippedBlocks.fetch_add (1, std::memory_order_relaxed);
-
-            // Eventos deste bloco são descartados (bateria: notas curtas). Na gravação entra silêncio
-            // do mesmo tamanho, para o WAV continuar alinhado com o MIDI.
-            recordDrumSilence (numSamples);
         }
         else
         {
@@ -248,8 +249,8 @@ void AudioEngine::audioDeviceIOCallbackWithContext (const float* const* inputs, 
         }
     }
 
-    processChrome (numSamples);
-    recordInputs (inputs, numInputs, numSamples);
+    processApps (numSamples);
+    recordTracks (inputs, numInputs, numSamples);
     renderTimeline (numSamples);
     mixTracks (inputs, numInputs, numSamples);
     renderMetronome (numSamples);
@@ -264,7 +265,7 @@ void AudioEngine::renderTimeline (int numSamples) noexcept
     if (state != TransportState::playing && state != TransportState::recording)
         return;
 
-    // seq_cst nos dois lados (como no Chrome): setTimelinePlayer espera este render terminar.
+    // seq_cst nos dois lados (como nos programas): setTimelinePlayer espera este render terminar.
     timelineInUse.store (true);
     if (auto* p = timelinePlayer.load())
     {
@@ -326,12 +327,9 @@ void AudioEngine::snapshotTracks() noexcept
         const bool audible = ! t.mute.load (std::memory_order_relaxed)
                           && (! anySolo || t.solo.load (std::memory_order_relaxed));
         b.gain = audible ? t.gain.load (std::memory_order_relaxed) : 0.0f;
-        b.kind = (tl::SourceKind) t.kind.load (std::memory_order_relaxed);
-        b.left = t.left.load (std::memory_order_relaxed);
-        b.right = t.right.load (std::memory_order_relaxed);
-        b.appSlot = t.appSlot.load (std::memory_order_relaxed);
+        b.source = t.source.load();
         b.live = t.monitor.load (std::memory_order_relaxed)
-              && (b.kind == tl::SourceKind::input || b.kind == tl::SourceKind::app);
+              && (b.source.kind == tl::SourceKind::input || b.source.kind == tl::SourceKind::app);
     }
 }
 
@@ -342,10 +340,7 @@ void AudioEngine::renderChunk (int start, int len)
     // Mesmo lock que o AudioProcessorPlayer usa, mas sem esperar.
     const juce::ScopedTryLock processorLock (p.getCallbackLock());
     if (! processorLock.isLocked() || p.isSuspended())
-    {
-        recordDrumSilence (len);
-        return;
-    }
+        return;   // drumBuffer segue em silêncio neste trecho
 
     chunkMidi.clear();
     chunkMidi.addEvents (midiBuffer, start, len, -start);
@@ -362,12 +357,11 @@ void AudioEngine::renderChunk (int start, int len)
     const float* right = pluginOuts > 1 ? pluginBuffer.getReadPointer (1) : left;
 
     if (left == nullptr)
-    {
-        recordDrumSilence (len);
         return;
-    }
 
-    recordDrumAudio (left, right, len); // saída crua do plugin (o volume só afeta o que você ouve)
+    // Saída crua do plugin (o volume só afeta o que você ouve): é o que as faixas de bateria gravam.
+    juce::FloatVectorOperations::copy (drumBuffer.getWritePointer (0, start), left, len);
+    juce::FloatVectorOperations::copy (drumBuffer.getWritePointer (1, start), right, len);
 
     juce::FloatVectorOperations::addWithMultiply (mixBus.getWritePointer (0, start), left, gain, len);
     juce::FloatVectorOperations::addWithMultiply (mixBus.getWritePointer (1, start), right, gain, len);
@@ -377,6 +371,8 @@ void AudioEngine::renderChunk (int start, int len)
     const float peak = juce::jmax (juce::jmax (std::abs (rangeL.getStart()), std::abs (rangeL.getEnd())),
                                    juce::jmax (std::abs (rangeR.getStart()), std::abs (rangeR.getEnd())));
     storePeak (drumBusPeak, peak * gain);
+    if (peak * gain >= 0.999f)
+        drumBusClip.store (true, std::memory_order_relaxed);
 }
 
 // ---------------------------------------------------------------------------
@@ -460,7 +456,7 @@ void AudioEngine::setLoop (tl::SamplePos start, tl::SamplePos end, bool on) noex
 
 void AudioEngine::setTimelinePlayer (TimelinePlayer* player) noexcept
 {
-    // Padrão de Dekker (seq_cst), igual ao setChromeStream: depois deste laço, a thread de áudio ou já
+    // Padrão de Dekker (seq_cst), igual ao setAppStream: depois deste laço, a thread de áudio ou já
     // viu o ponteiro novo, ou saiu do render do anterior.
     timelinePlayer.store (player);
     while (timelineInUse.load())
@@ -553,14 +549,13 @@ void AudioEngine::beginRecording() noexcept
     countInRemaining = 0;
     if (auto* p = timelinePlayer.load())
         p->setRunning (true); // depois da contagem, no mesmo bloco em que a gravação começa
-    activeWriter = t.drum;
-    activeChromeWriter = t.chrome;
-    audioSkipRemaining = t.pluginLatency;
-    chromeSkipRemaining = t.pluginLatency;
-    for (int k = 0; k < maxRecordInputs; ++k)
+    // Origem de cada faixa travada aqui: trocar a origem no meio não muda o que vai para o arquivo.
+    for (int i = 0; i < tl::maxTracks; ++i)
     {
-        activeInputWriters[k] = t.inputs[k];
-        inputSkipRemaining[k] = t.inputCompensation + t.pluginLatency;
+        activeTrackWriters[i] = t.trackWriters[i];
+        recordSources[i] = trackChannels[i].source.load();
+        recordSkipRemaining[i] = t.pluginLatency
+                               + (recordSources[i].kind == tl::SourceKind::input ? t.inputCompensation : 0);
     }
     transportState.store ((int) TransportState::recording, std::memory_order_release);
 }
@@ -641,9 +636,7 @@ void AudioEngine::renderMetronome (int numSamples) noexcept
 
 void AudioEngine::endTransport()
 {
-    activeWriter = nullptr;
-    activeChromeWriter = nullptr;
-    for (auto& w : activeInputWriters)
+    for (auto& w : activeTrackWriters)
         w = nullptr;
     if (auto* p = timelinePlayer.load())
         p->setRunning (false);
@@ -675,33 +668,11 @@ void AudioEngine::captureRecordedMidi (int chunkStart)
     }
 }
 
-void AudioEngine::recordDrumAudio (const float* left, const float* right, int numSamples) noexcept
-{
-    if (getTransportState() != TransportState::recording || activeWriter == nullptr)
-        return;
-
-    if (audioSkipRemaining > 0)
-    {
-        const int skip = juce::jmin (audioSkipRemaining, numSamples);
-        audioSkipRemaining -= skip;
-        left += skip;
-        right += skip;
-        numSamples -= skip;
-    }
-
-    const float* channels[] = { left, right };
-    activeWriter->write (channels, 2, numSamples);
-}
-
 void AudioEngine::setTrackSource (int slot, const LiveSource& src) noexcept
 {
     if (! juce::isPositiveAndBelow (slot, tl::maxTracks))
         return;
-    auto& t = trackChannels[slot];
-    t.kind.store ((int) src.kind);
-    t.left.store (src.left);
-    t.right.store (src.right);
-    t.appSlot.store (src.appSlot);
+    trackChannels[slot].source.store (src);   // SeqLock: um escritor (thread de mensagens)
 }
 
 void AudioEngine::setTrackGain (int slot, float linear) noexcept
@@ -738,68 +709,102 @@ bool AudioEngine::takeTrackClip (int slot) noexcept
     return juce::isPositiveAndBelow (slot, tl::maxTracks) && trackChannels[slot].clip.exchange (false);
 }
 
-void AudioEngine::setChromeStream (LoopbackStream* stream) noexcept
+void AudioEngine::setAppStream (int appSlot, LoopbackStream* stream) noexcept
 {
+    if (! juce::isPositiveAndBelow (appSlot, maxAppSources))
+        return;
     // seq_cst nos dois lados (padrão de Dekker): depois deste laço, a thread de áudio ou já viu o
     // ponteiro novo, ou terminou de usar o antigo.
-    chromeStream.store (stream);
-    while (chromeInUse.load())
+    appStreams[appSlot].store (stream);
+    while (appInUse[appSlot].load())
         std::this_thread::yield();
-    chromeResampler.requestReset();
+    appResamplers[appSlot].requestReset();
 }
 
-void AudioEngine::processChrome (int numSamples) noexcept
+const DriftResampler& AudioEngine::getAppResampler (int appSlot) const noexcept
 {
-    if (chromeChunk <= 0 || chromeBuffer.getNumSamples() < numSamples)
+    return appResamplers[juce::jlimit (0, maxAppSources - 1, appSlot)];
+}
+
+void AudioEngine::processApps (int numSamples) noexcept
+{
+    if (appChunk <= 0 || appBuffer.getNumSamples() < numSamples)
         return;
 
-    const bool recording = getTransportState() == TransportState::recording && activeChromeWriter != nullptr;
-
-    // O bloco inteiro fica em chromeBuffer: quem ouve é o canal de faixa com origem programa (mixTracks).
-    for (int start = 0; start < numSamples; start += chromeChunk)
+    // O bloco inteiro fica em appBuffer: quem ouve/grava são os canais de faixa com origem programa.
+    for (int k = 0; k < maxAppSources; ++k)
     {
-        const int len = juce::jmin (chromeChunk, numSamples - start);
-        float* l = chromeBuffer.getWritePointer (0, start);
-        float* r = chromeBuffer.getWritePointer (1, start);
-
-        chromeInUse.store (true);
-        chromeResampler.process (chromeStream.load(), l, r, len); // sem stream: silêncio
-        chromeInUse.store (false);
-
-        if (recording)
+        for (int start = 0; start < numSamples; start += appChunk)
         {
-            // Sempre escreve (mesmo silêncio): o chrome.wav fica com o mesmo tamanho e início da bateria.
-            const int skip = juce::jmin (chromeSkipRemaining, len);
-            chromeSkipRemaining -= skip;
-            const float* channels[] = { l + skip, r + skip };
-            activeChromeWriter->write (channels, 2, len - skip);
+            const int len = juce::jmin (appChunk, numSamples - start);
+            appInUse[k].store (true);
+            appResamplers[k].process (appStreams[k].load(), appBuffer.getWritePointer (2 * k, start),
+                                      appBuffer.getWritePointer (2 * k + 1, start), len);   // sem stream: silêncio
+            appInUse[k].store (false);
         }
     }
 }
 
-void AudioEngine::recordInputs (const float* const* inputs, int numInputs, int numSamples) noexcept
+void AudioEngine::liveSignal (const LiveSource& src, const float* const* inputs, int numInputs,
+                              const float*& left, const float*& right) const noexcept
+{
+    left = right = nullptr;
+    const auto inputAt = [&] (int ch) -> const float*
+    {
+        return (inputs != nullptr && ch >= 0 && ch < numInputs) ? inputs[ch] : nullptr;
+    };
+
+    switch (src.kind)
+    {
+        case tl::SourceKind::input:
+            left = inputAt (src.left);
+            right = left == nullptr ? nullptr : (src.right < 0 ? left : inputAt (src.right));   // mono: igual nos dois lados
+            if (right == nullptr)
+                left = nullptr;   // par estéreo com um lado faltando: indisponível
+            break;
+        case tl::SourceKind::app:
+            if (juce::isPositiveAndBelow (src.appSlot, maxAppSources))
+            {
+                left = appBuffer.getReadPointer (2 * src.appSlot);
+                right = appBuffer.getReadPointer (2 * src.appSlot + 1);
+            }
+            break;
+        case tl::SourceKind::drums:
+            left = drumBuffer.getReadPointer (0);
+            right = drumBuffer.getReadPointer (1);
+            break;
+        case tl::SourceKind::none:
+            break;
+    }
+}
+
+void AudioEngine::recordTracks (const float* const* inputs, int numInputs, int numSamples) noexcept
 {
     if (getTransportState() != TransportState::recording)
         return;
 
-    for (int k = 0; k < maxRecordInputs; ++k)
+    for (int i = 0; i < tl::maxTracks; ++i)
     {
-        if (activeInputWriters[k] == nullptr)
+        auto* w = activeTrackWriters[i];
+        if (w == nullptr)
             continue;
 
-        const float* in = (inputs != nullptr && k < numInputs) ? inputs[k] : nullptr;
+        const float* l = nullptr;
+        const float* r = nullptr;
+        liveSignal (recordSources[i], inputs, numInputs, l, r);
 
-        // Adianta a entrada: descarta as primeiras (latência de entrada + saída) amostras.
-        const int skip = juce::jmin (inputSkipRemaining[k], numSamples);
-        inputSkipRemaining[k] -= skip;
-        if (in != nullptr)
+        // Descarta o começo (latência do plugin; entradas também a compensação). Mono: o writer de 1 canal
+        // ignora o segundo ponteiro.
+        const int skip = juce::jmin (recordSkipRemaining[i], numSamples);
+        recordSkipRemaining[i] -= skip;
+        if (l != nullptr)
         {
-            const float* channels[] = { in + skip };
-            activeInputWriters[k]->write (channels, 1, numSamples - skip);
+            const float* channels[] = { l + skip, r + skip };
+            w->write (channels, 2, numSamples - skip);
         }
         else
         {
-            activeInputWriters[k]->writeSilence (numSamples - skip); // sem o canal: mantém o alinhamento
+            w->writeSilence (numSamples - skip);   // sem a origem: mantém o alinhamento e o tamanho
         }
     }
 }
@@ -817,17 +822,25 @@ void AudioEngine::mixTracks (const float* const* inputs, int numInputs, int numS
 {
     float* mixL = mixBus.getWritePointer (0);
     float* mixR = mixBus.getWritePointer (1);
-
-    const auto inputAt = [&] (int ch) -> const float*
-    {
-        return (inputs != nullptr && ch >= 0 && ch < numInputs) ? inputs[ch] : nullptr;
-    };
+    const bool recording = getTransportState() == TransportState::recording;
 
     for (int i = 0; i < tl::maxTracks; ++i)
     {
         const auto& b = trackBlocks[i];
         auto& t = trackChannels[i];
+
+        // Origem ao vivo: soa com "ouvir"; o medidor a mostra antes do fader (o que vai para a gravação)
+        // quando ouvindo ou gravando esta faixa, se ela estiver disponível.
+        const bool recordingThis = recording && activeTrackWriters[i] != nullptr;
+        const float* l = nullptr;
+        const float* r = nullptr;
+        if (b.live || recordingThis)
+            liveSignal (recordingThis ? recordSources[i] : b.source, inputs, numInputs, l, r);
+        const bool meterLive = l != nullptr;
+
         float peak = 0.0f;
+        if (meterLive)
+            peak = juce::jmax (peakOf (l, numSamples), peakOf (r, numSamples));
 
         // Reprodução do slot (depois do fader).
         if (timelineRendered && b.gain > 0.0f)
@@ -836,37 +849,19 @@ void AudioEngine::mixTracks (const float* const* inputs, int numInputs, int numS
             const float* pr = slotBus.getReadPointer (2 * i + 1);
             juce::FloatVectorOperations::addWithMultiply (mixL, pl, b.gain, numSamples);
             juce::FloatVectorOperations::addWithMultiply (mixR, pr, b.gain, numSamples);
-            if (! b.live)
+            if (! meterLive)
                 peak = b.gain * juce::jmax (peakOf (pl, numSamples), peakOf (pr, numSamples));
         }
 
-        // Origem ao vivo com "ouvir" (o medidor mostra o nível antes do fader, que é o que vai para a gravação).
-        if (b.live)
+        if (b.live && b.gain > 0.0f)
         {
-            const float* l = nullptr;
-            const float* r = nullptr;
-            if (b.kind == tl::SourceKind::input)
+            const float* hl = nullptr;
+            const float* hr = nullptr;
+            liveSignal (b.source, inputs, numInputs, hl, hr);
+            if (hl != nullptr)
             {
-                l = inputAt (b.left);
-                r = l == nullptr ? nullptr : (b.right < 0 ? l : inputAt (b.right));   // mono: igual nos dois lados
-            }
-            else if (b.kind == tl::SourceKind::app && b.appSlot == 0)
-            {
-                l = chromeBuffer.getReadPointer (0);
-                r = chromeBuffer.getReadPointer (1);
-            }
-
-            if (l != nullptr)
-            {
-                peak = peakOf (l, numSamples);
-                if (b.gain > 0.0f)
-                    juce::FloatVectorOperations::addWithMultiply (mixL, l, b.gain, numSamples);
-            }
-            if (r != nullptr)
-            {
-                peak = juce::jmax (peak, peakOf (r, numSamples));
-                if (b.gain > 0.0f)
-                    juce::FloatVectorOperations::addWithMultiply (mixR, r, b.gain, numSamples);
+                juce::FloatVectorOperations::addWithMultiply (mixL, hl, b.gain, numSamples);
+                juce::FloatVectorOperations::addWithMultiply (mixR, hr, b.gain, numSamples);
             }
         }
 
@@ -896,21 +891,6 @@ void AudioEngine::processMaster (float* const* outputs, int numOutputs, int numS
     storePeak (masterPeakR, pr);
     if (pl >= 1.0f || pr >= 1.0f)
         masterClip.store (true, std::memory_order_relaxed);
-}
-
-void AudioEngine::recordDrumSilence (int numSamples) noexcept
-{
-    if (getTransportState() != TransportState::recording || activeWriter == nullptr)
-        return;
-
-    if (audioSkipRemaining > 0)
-    {
-        const int skip = juce::jmin (audioSkipRemaining, numSamples);
-        audioSkipRemaining -= skip;
-        numSamples -= skip;
-    }
-
-    activeWriter->writeSilence (numSamples);
 }
 
 } // namespace bb

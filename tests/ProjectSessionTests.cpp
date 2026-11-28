@@ -74,12 +74,20 @@ public:
             expect (session.nextTakeDir().getParentDirectory() == session.audioDir());
         }
 
-        beginTest ("addRecordedTake: bateria na faixa armada, entrada 1 numa faixa nova");
+        beginTest ("addRecordedTake: cada arquivo vai para a faixa do seu id");
         {
             ProjectEditor editor;
             ProjectSession session (editor);
             juce::String error;
             session.create (root.getChildFile ("Gravar"), sr, error);
+            juce::String drumsId, in1Id;
+            const int before = (int) editor.project().tracks.size();
+            editor.apply ("faixas", [&] (Project& p)
+            {
+                drumsId = addTrack (p, drumsSource(), "Bateria");
+                in1Id = addTrack (p, inputSource (0), "Entrada 1");
+                return true;
+            });
 
             const auto dir = session.nextTakeDir();
             dir.createDirectory();
@@ -89,14 +97,14 @@ public:
             Recorder::Take take;
             take.folder = dir;
             take.timelineStart = 4800;
-            take.files.emplace_back (drumsSource(), dir.getChildFile ("bateria.wav"));
-            take.files.emplace_back (inputSource (0), dir.getChildFile ("entrada-1.wav"));
+            take.files.emplace_back (drumsId, dir.getChildFile ("bateria.wav"));
+            take.files.emplace_back (in1Id, dir.getChildFile ("entrada-1.wav"));
             session.addRecordedTake (take);
 
             const auto& p = editor.project();
-            expectEquals ((int) p.tracks.size(), 2);
-            const auto* drums = trackByOrigin (p, drumsSource());
-            const auto* in1 = trackByOrigin (p, inputSource (0));
+            expectEquals ((int) p.tracks.size(), before + 2, L"nenhuma faixa nova");
+            const auto* drums = findTrack (p, drumsId);
+            const auto* in1 = findTrack (p, in1Id);
             expect (drums != nullptr && in1 != nullptr);
             if (drums != nullptr && in1 != nullptr)
             {
@@ -114,14 +122,13 @@ public:
                     expectEquals ((int) e.fileLength, 1200);
                     expect (e.file == "take-1/entrada-1.wav", e.file);
                 }
-                expect (in1->armed, "faixa nova fica armada");
             }
             expect (editor.canUndo(), "vira um passo de desfazer");
 
             Recorder::Take empty;
             empty.folder = dir;
             session.addRecordedTake (empty);
-            expectEquals ((int) editor.project().tracks.size(), 2, "take sem arquivos: nada muda");
+            expectEquals ((int) editor.project().tracks.size(), before + 2, "take sem arquivos: nada muda");
         }
 
         beginTest ("importOldTakeFolder: copia para audio/take-N e cria clipes em 0");
@@ -227,7 +234,7 @@ public:
             expect (! ProjectSession::copyOldTake (old, session.nextTakeDir(), 44100, none, rateError));
             expect (rateError.isNotEmpty());
 
-            // Enche até 16 faixas (nenhuma armada de entrada 1): o arquivo da entrada 1 fica fora e é contado.
+            // Enche até 16 faixas; arquivo de uma faixa que não existe fica fora e é contado.
             editor.apply ("encher", [] (Project& p)
             {
                 while (addTrack (p, Source(), "x").isNotEmpty()) {}
@@ -238,7 +245,7 @@ public:
             testing::writeConstantWav (dir.getChildFile ("entrada-1.wav"), 2, 300, 0.1f, 0.1f, sr);
             Recorder::Take take;
             take.folder = dir;
-            take.files.emplace_back (inputSource (0), dir.getChildFile ("entrada-1.wav"));
+            take.files.emplace_back ("faixa-que-nao-existe", dir.getChildFile ("entrada-1.wav"));
             expectEquals (session.addRecordedTake (take), 1);
             expectEquals ((int) editor.project().tracks.size(), maxTracks);
 
@@ -266,7 +273,7 @@ public:
                 Recorder::Take take;
                 take.folder = dir;
                 take.timelineStart = 100;
-                take.files.emplace_back (drumsSource(), dir.getChildFile ("bateria.wav"));
+                take.files.emplace_back (editor.project().tracks[0].id, dir.getChildFile ("bateria.wav"));   // Bateria criada com o projeto
                 session.addRecordedTake (take);
                 saved = editor.project();
                 expect (session.saveNow (error), error);

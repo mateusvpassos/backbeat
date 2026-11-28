@@ -166,7 +166,7 @@ public:
                 return;
 
             RecordTargets t;
-            t.drum = writer.get();
+            t.trackWriters[0] = writer.get();
             t.countInBeats = 4;
             expect (rig.engine.requestRecord (t));
 
@@ -214,7 +214,7 @@ public:
                 return;
 
             RecordTargets t;
-            t.drum = writer.get();
+            t.trackWriters[0] = writer.get();
             t.countInBeats = 8;
             expect (rig.engine.requestRecord (t));
             rig.run ((int) (spb * 2.5 / block));
