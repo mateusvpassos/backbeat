@@ -66,6 +66,11 @@ target_sources(Backbeat PRIVATE
     src/engine/PluginHost.cpp
     src/engine/PluginFiles.cpp
     src/engine/InstrumentRack.cpp
+    src/instruments/BuiltinInstrument.cpp
+    src/instruments/SynthPresets.cpp
+    src/instruments/SynthVoice.cpp
+    src/instruments/FxChain.cpp
+    src/instruments/SonsInstrument.cpp
     src/capture/ProcessLoopbackCapture.cpp
     src/capture/AppCaptures.cpp
     src/engine/MidiInputRouter.cpp
@@ -146,6 +151,12 @@ target_sources(BackbeatTests PRIVATE
     tests/AudioImporterTests.cpp
     tests/TimelineExporterTests.cpp
     tests/InstrumentRackTests.cpp
+    tests/BuiltinSynthTests.cpp
+    src/instruments/BuiltinInstrument.cpp
+    src/instruments/SynthPresets.cpp
+    src/instruments/SynthVoice.cpp
+    src/instruments/FxChain.cpp
+    src/instruments/SonsInstrument.cpp
     src/timeline/Project.cpp
     src/timeline/ProjectJson.cpp
     src/timeline/ProjectEditor.cpp
