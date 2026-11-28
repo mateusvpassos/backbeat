@@ -6,6 +6,7 @@
 
 #include "engine/AudioEngine.h"
 #include "rec/DiskWriter.h"
+#include "rec/Recorder.h"
 #include "rec/TakeFiles.h"
 #include "capture/AppCaptures.h"
 #include "capture/LoopbackStream.h"
@@ -892,6 +893,9 @@ public:
             expectWithinAbsoluteError (busyOut, 1.0f, 1.0e-6f, L"só o slot 1 soou");
             expect (one.receivedNotes == std::vector<int> { 38 });
             expect (three.receivedNotes.empty(), L"slot 3 ocupado: perde o bloco");
+            h.runBlock();
+            expectEquals (three.allNotesOff, 16, L"perdeu MIDI do seu dispositivo: CC123 no bloco seguinte");
+            expectEquals (one.allNotesOff, 0);
 
             auto old = h.engine.setTrackInstrument (3, std::make_unique<ImpulsePlugin> (0));
             expect (old.get() == &three, L"devolve o instrumento anterior");
@@ -919,6 +923,83 @@ public:
             expectEquals (idle.allNotesOff, 16);
             h.runBlock();
             expectEquals (a.allNotesOff, 16, L"uma vez só");
+        }
+
+        beginTest (L"trocar a entrada ou o mapeamento com nota segurada: CC123 no bloco seguinte");
+        {
+            Harness h (0);
+            auto& a = h.addInstrument (2, 0);
+            h.engine.setTrackMonitor (2, true);
+            h.engine.pushMidi (noteOn (38));
+            h.runBlock();
+            expectEquals (a.allNotesOff, 0);
+            h.engine.setTrackMidiInput (2, 1);   // mesmo valor: nada
+            h.engine.setTrackMapping (2, MappingTable::identity());
+            h.runBlock();
+            expectEquals (a.allNotesOff, 0, L"sem mudança, sem pânico");
+            h.engine.setTrackMidiInput (2, 2);
+            h.runBlock();
+            expectEquals (a.allNotesOff, 16, L"trocou o dispositivo");
+            h.engine.setTrackMapping (2, remap (36, 38));
+            h.runBlock();
+            expectEquals (a.allNotesOff, 32, L"trocou o mapeamento");
+        }
+
+        beginTest (L"dispositivo 0 não passa pelo mapeamento (pads e teclado já mandam a nota do instrumento)");
+        {
+            Harness h (0);
+            auto& pc = h.addInstrument (1, 0, 0);
+            h.engine.setTrackMapping (1, remap (45, 50));
+            h.engine.setTrackMonitor (1, true);
+            h.engine.pushUiMidi (noteOn (45));
+            h.runBlock();
+            expect (pc.receivedNotes == std::vector<int> { 45 });
+        }
+
+        beginTest (L"Recorder: dois instrumentos com latências diferentes");
+        {
+            Harness h (0);
+            h.addInstrument (2, 64);
+            h.engine.setTrackMapping (2, remap (38, 42));   // as notas do slot 2 ficam distinguíveis
+            const auto dir = juce::File::getSpecialLocation (juce::File::tempDirectory).getChildFile ("backbeat-rec-lat");
+            dir.deleteRecursively();
+
+            Recorder rec (h.engine);
+            Recorder::Metadata meta;
+            meta.tracks.push_back ({ "a", "a", 0, tl::instrumentSource() });
+            meta.tracks.push_back ({ "b", "b", 2, tl::instrumentSource() });
+            juce::String error;
+            expect (rec.startRecording (dir, meta, 0, error), error);
+            for (int block = 0; block < 12; ++block)
+            {
+                if (block == 2 || block == 7)
+                    h.engine.pushMidi (noteOn (38));
+                h.runBlock();
+            }
+            rec.stop();
+            h.runBlock();
+            for (int i = 0; i < 400 && rec.getState() != Recorder::State::idle; ++i)
+            {
+                rec.poll();
+                juce::Thread::sleep (5);
+            }
+            expect (rec.getState() == Recorder::State::idle);
+
+            const auto wavA = readWav (dir.getChildFile ("a.wav"));
+            const auto wavB = readWav (dir.getChildFile ("b.wav"));
+            expectEquals (wavA.getNumSamples(), 12 * testBlock);
+            expectEquals (wavB.getNumSamples(), wavA.getNumSamples(), L"latências diferentes, mesmo tamanho");
+
+            int total = 0;
+            const auto hitsB = impulsesInWav (dir.getChildFile ("b.wav"), total);
+            expect (hitsB == std::vector<int> { 2 * testBlock, 7 * testBlock }, L"slot 2 alinhado ao próprio MIDI");
+
+            std::vector<int> notes;
+            for (const auto& e : takefiles::readMidiFile (dir.getChildFile ("bateria.mid")))
+                if ((e.data[0] & 0xF0) == 0x90 && e.data[2] > 0)
+                    notes.push_back (e.data[1]);
+            expect (notes == std::vector<int> { 38, 38 }, L"bateria.mid só com a 1ª faixa de instrumento");
+            dir.deleteRecursively();
         }
 
         beginTest (L"latência por slot");

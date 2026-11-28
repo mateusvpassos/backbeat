@@ -84,7 +84,9 @@ public:
     // Dispositivo MIDI que o slot escuta (0 = teclado do PC e pads, 1..maxMidiInputs; -1 = nenhum).
     // O instrumento recebe MIDI com "ouvir" ligado ou armado (e gravando); soa só com "ouvir".
     void setTrackMidiInput (int slot, int device) noexcept;
-    // Mapeamento aplicado ao MIDI que chega ao instrumento do slot (SeqLock por slot).
+    // Mapeamento aplicado ao MIDI que chega ao instrumento do slot (SeqLock por slot). Não vale para o
+    // dispositivo 0: teclado do PC, pads e "testar" já mandam a nota do instrumento.
+    // Trocar a entrada ou o mapeamento manda CC120/123 ao instrumento (o note-off viria por outro caminho).
     void setTrackMapping (int slot, const MappingTable&) noexcept;
     int getTrackLatency (int slot) const noexcept;   // latência do instrumento do slot (0 sem instrumento)
 
@@ -251,6 +253,7 @@ private:
         int bufferChannels = 2;
         std::atomic<int> midiInput { -1 };
         SeqLock<MappingTable> mapping { MappingTable::identity() };
+        std::atomic<bool> panicRequest { false };   // entrada/mapeamento mudou: notas seguradas não fecham mais
         // Só a thread de áudio:
         bool panicPending = false;      // CC120/123 na próxima vez que o instrumento rodar
         bool wasActive = false;

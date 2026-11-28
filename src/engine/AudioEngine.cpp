@@ -4,6 +4,7 @@
 #include "rec/DiskWriter.h"
 
 #include <cmath>
+#include <cstring>
 #include <thread>
 #include <utility>
 
@@ -93,14 +94,25 @@ juce::AudioPluginInstance* AudioEngine::getTrackInstrument (int slot) const noex
 
 void AudioEngine::setTrackMidiInput (int slot, int device) noexcept
 {
-    if (juce::isPositiveAndBelow (slot, tl::maxTracks))
-        instruments[slot].midiInput.store (device >= 0 && device <= maxMidiInputs ? device : -1);
+    if (! juce::isPositiveAndBelow (slot, tl::maxTracks))
+        return;
+    auto& s = instruments[slot];
+    const int value = device >= 0 && device <= maxMidiInputs ? device : -1;
+    const int previous = s.midiInput.exchange (value);
+    if (previous >= 0 && previous != value)   // escutava algo: o note-off das notas seguradas não chega mais
+        s.panicRequest.store (true);
 }
 
 void AudioEngine::setTrackMapping (int slot, const MappingTable& table) noexcept
 {
-    if (juce::isPositiveAndBelow (slot, tl::maxTracks))
-        instruments[slot].mapping.store (table);   // SeqLock: um escritor (thread de mensagens)
+    if (! juce::isPositiveAndBelow (slot, tl::maxTracks))
+        return;
+    auto& s = instruments[slot];
+    const auto current = s.mapping.load();   // só esta thread escreve: leitura estável
+    if (std::memcmp (&current, &table, sizeof (MappingTable)) == 0)
+        return;
+    s.mapping.store (table);   // SeqLock: um escritor (thread de mensagens)
+    s.panicRequest.store (true);
 }
 
 int AudioEngine::getTrackLatency (int slot) const noexcept
@@ -385,15 +397,16 @@ void AudioEngine::renderInstruments (int numSamples) noexcept
     for (int i = 0; i < tl::maxTracks; ++i)
     {
         auto& slot = instruments[i];
-        const auto& t = trackChannels[i];
+        const auto& b = trackBlocks[i];
         slot.rendered = false;
+        if (slot.panicRequest.exchange (false))
+            slot.panicPending = true;
 
         // Roda com "ouvir" ou armado (ou gravando este slot); parado, perde o que estiver soando.
         const bool recordingThis = recording && activeTrackWriters[i] != nullptr
                                 && recordSources[i].kind == tl::SourceKind::instrument;
         const bool active = recordingThis
-                         || (trackBlocks[i].source.kind == tl::SourceKind::instrument
-                             && (t.monitor.load (std::memory_order_relaxed) || t.armed.load (std::memory_order_relaxed)));
+                         || (b.source.kind == tl::SourceKind::instrument && (b.live || b.armed));
         if (! active)
         {
             if (slot.wasActive)
@@ -403,10 +416,17 @@ void AudioEngine::renderInstruments (int numSamples) noexcept
         }
         slot.wasActive = true;
 
+        const int device = slot.midiInput.load (std::memory_order_relaxed);
         const juce::SpinLock::ScopedTryLockType lock (slot.lock);
         if (! lock.isLocked())
         {
             skippedBlocks.fetch_add (1, std::memory_order_relaxed);   // trocando o instrumento: silêncio
+            for (int k = 0; k < numBlockMidi; ++k)
+                if (blockMidi[k].device == device)
+                {
+                    slot.panicPending = true;   // perdeu MIDI (talvez um note-off) do seu dispositivo
+                    break;
+                }
             continue;
         }
         const int maxChunk = slot.buffer.getNumSamples();
@@ -424,7 +444,6 @@ void AudioEngine::renderInstruments (int numSamples) noexcept
             }
             slot.panicPending = false;
         }
-        const int device = slot.midiInput.load (std::memory_order_relaxed);
         if (device >= 0 && numBlockMidi > 0)
         {
             const auto mapping = slot.mapping.load();
@@ -435,9 +454,9 @@ void AudioEngine::renderInstruments (int numSamples) noexcept
                     continue;
                 MidiEvent e;
                 e.size = m.size;
-                for (int b = 0; b < 3; ++b)
-                    e.data[b] = m.data[b];
-                if (mapping.apply (e))
+                for (int j = 0; j < 3; ++j)
+                    e.data[j] = m.data[j];
+                if (device == 0 || mapping.apply (e))   // dispositivo 0 já vem com a nota do instrumento
                     midiBuffer.addEvent (e.data, (int) e.size, m.offset);
             }
         }
@@ -458,7 +477,11 @@ void AudioEngine::renderChunk (int slotIndex, int start, int len)
     // Mesmo lock que o AudioProcessorPlayer usa, mas sem esperar.
     const juce::ScopedTryLock processorLock (p.getCallbackLock());
     if (! processorLock.isLocked() || p.isSuspended())
+    {
+        if (! midiBuffer.isEmpty())
+            slot.panicPending = true;   // o MIDI deste bloco (talvez um note-off) se perdeu
         return;   // o slot segue em silêncio neste trecho
+    }
 
     chunkMidi.clear();
     chunkMidi.addEvents (midiBuffer, start, len, -start);
