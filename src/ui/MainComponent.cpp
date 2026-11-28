@@ -2038,9 +2038,11 @@ void MainComponent::openLastProject()
         return;
 
     juce::String error;
-    rack.forgetLiveStates();
     if (project.open (juce::File (path), error, legacyDrumSettings()))
+    {
+        rack.forgetLiveStates();   // só se abriu; antes do dispatch que sincroniza o rack com o projeto novo
         projectEditor.dispatchPendingMessages();
+    }
     else
         juce::Logger::writeToLog ("projeto: " + error);
     updateProjectLabels();
@@ -2067,12 +2069,12 @@ bool MainComponent::ensureProject()
         folder = dir.getChildFile (base + " (" + juce::String (n) + ")");
 
     juce::String error;
-    rack.forgetLiveStates();   // antes do reset do editor: estados de outro projeto não valem no novo
     if (! project.create (folder, juce::roundToInt (sr), error))
     {
         setStatus (error, true);
         return false;
     }
+    rack.forgetLiveStates();   // só se criou: estados de outro projeto não valem no novo
     projectOpened (folder, true);   // taxa, loop e plano já valem para esta gravação
     return true;
 }
@@ -2100,12 +2102,12 @@ bool MainComponent::openProject (const juce::File& folder)
     }
 
     juce::String error;
-    rack.forgetLiveStates();
     if (! project.open (folder, error, legacyDrumSettings()))
     {
         setStatus (error, true);
         return false;
     }
+    rack.forgetLiveStates();
     projectOpened (folder);
     setStatus (L"Projeto aberto: " + project.name());
     return true;
@@ -2208,6 +2210,11 @@ bool MainComponent::chooseAudioSourceItem (int id, const juce::StringArray& apps
                                            const std::function<void (const tl::Source&)>& onChosen)
 {
     using namespace sourceMenu;
+    if (! transportIdle())   // o menu pode ter sido aberto antes de tocar
+    {
+        setStatus (L"Pare a reprodução ou a gravação para trocar a origem.", true);
+        return true;
+    }
     if (id == none)                         onChosen (tl::Source{});
     else if (id == otherApp)                askOtherApp (onChosen);
     else if (id >= app && id < otherApp)    onChosen (tl::appSource (apps[id - app]));
@@ -2882,12 +2889,12 @@ void MainComponent::newProject()
         if (safe == nullptr || folder == juce::File())
             return;
         juce::String error;
-        safe->rack.forgetLiveStates();
         if (! safe->project.create (folder, juce::roundToInt (sr), error))
         {
             safe->setStatus (error, true);
             return;
         }
+        safe->rack.forgetLiveStates();
         safe->settings.set ("gravacao", "pasta", folder.getParentDirectory().getFullPathName());
         safe->projectOpened (folder, true);
         safe->setStatus (L"Projeto criado: " + safe->project.name());

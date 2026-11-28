@@ -14,7 +14,12 @@ Mudanças de cada versão do Backbeat. Formato baseado em [Keep a Changelog](htt
 - Volume master na barra de transporte; volume da bateria e metrônomo na página Bateria; canais de saída, ajuste fino e estado da captura no diálogo da engrenagem.
 - Modo captura: `--configuracoes` (com `--shot`) tira print do diálogo da engrenagem.
 
+- **Faixas de instrumento:** tipo de faixa Áudio ou Instrumento. A de instrumento tem entrada MIDI (dispositivo, Teclado do PC e pads ou nenhuma), plugin VST3 próprio (uma instância por faixa, estado salvo no projeto, **Trocar instrumento** com desfazer) e perfil de mapeamento próprio. Recebe MIDI armada ou com ouvir e só soa com ouvir. Até 8 dispositivos MIDI abertos ao mesmo tempo; a gravação gera WAV + `<nome da faixa>.mid` por faixa de instrumento armada.
+- Página Bateria com seletor de faixa: edita a entrada MIDI, o plugin, o perfil, o mapeamento, os pads e o teclado do PC da faixa escolhida.
+
 ### Alterado
+- Nada soa sem uma faixa configurada (só o metrônomo): projeto novo começa sem faixas e toda faixa nova nasce com ouvir desligado. Sai o barramento da bateria e o plugin único: a bateria virou faixa de instrumento.
+- `projeto.json` passa para a versão 3 (tipo da faixa, entrada MIDI, plugin, estado e perfil); projetos v1 e v2 migram na leitura (a faixa Bateria antiga vira faixa de instrumento com o plugin, estado, entrada e perfil das configurações, com ouvir ligado). `bateria.mid` dá lugar a `<nome da faixa>.mid`; sai `bateria.volumeDb` (o volume é o da faixa).
 - `projeto.json` passa para a versão 2 (origem da faixa); projetos v1 são migrados na leitura.
 - Sai o painel Mixer, o botão do Chrome e os canais fixos (Bateria, Chrome, Entrada 1/2): viraram faixas. **F5** deixa de ter função (antes mostrava o mixer). Durante tocar e gravar ficam bloqueados criar e apagar faixas, trocar a origem e desfazer/refazer; nome, volume, mudo, solo, ouvir e armar continuam livres.
 - Renomeado para **Backbeat Studio** (exe, instalação e atalhos; o `install.ps1` remove a instalação e os atalhos antigos "Backbeat"; seus dados em `%APPDATA%\Backbeat` continuam).

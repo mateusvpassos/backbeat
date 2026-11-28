@@ -1,37 +1,38 @@
 # Backbeat Studio
 
-Backbeat Studio: app de música para Windows: bateria, gravação e, nas próximas fases, teclado, looper e prática. A bateria (MIDI) toca um plugin de bateria VST3 (feito para o **Steven Slate Drums 5**, aceita qualquer VST3) pelo ASIO da sua interface, com o menor atraso possível. Junto, captura o áudio de programas (navegador, Spotify...) sem cabo virtual e grava tudo em faixas alinhadas amostra a amostra, prontas para abrir numa DAW.
+Backbeat Studio: app de música para Windows: bateria, gravação e, nas próximas fases, teclado, looper e prática. Faixas de instrumento (entrada MIDI + plugin VST3, feito para o **Steven Slate Drums 5** mas aceita qualquer VST3) tocam pelo ASIO da sua interface, com o menor atraso possível. Junto, captura o áudio de programas (navegador, Spotify...) sem cabo virtual e grava tudo em faixas alinhadas amostra a amostra, prontas para abrir numa DAW.
 
 C++20 / JUCE 8 / CMake. Interface em português do Brasil.
 
-*Electronic drum practice and recording host for Windows: e-drum MIDI into a VST3 drum plugin over ASIO, per-process browser audio capture, sample-accurate multitrack takes. The interface is in Brazilian Portuguese.*
+*Practice and recording host for Windows: per-track MIDI instruments (any VST3, e.g. e-drums into a drum plugin) over ASIO, per-process browser audio capture, sample-accurate multitrack takes. The interface is in Brazilian Portuguese.*
 
 ## Requisitos
 
 - Windows 10 2004 ou mais novo (a captura por processo usa o loopback do WASAPI dessa versão)
 - Interface de áudio com driver **ASIO**
-- Bateria eletrônica ou teclado com saída MIDI (USB)
-- Um plugin de bateria **VST3** (o SSD5 não acompanha o Backbeat)
+- Bateria eletrônica ou teclado com saída MIDI (USB), ou só o teclado do PC
+- Um plugin **VST3** de instrumento, por exemplo de bateria (o SSD5 não acompanha o Backbeat)
 
 ## Recursos
 
 - **Modos e transporte:** trilho lateral com os modos Tocar, Bateria, Gravar, Looper e Praticar (por enquanto só Bateria e Gravar funcionam); `Ctrl+1` a `Ctrl+5` trocam de modo. A barra de transporte (voltar, tocar, gravar, relógio, andamento, metrônomo, contagem, VU) fica fixa no rodapé em todos os modos.
-- **Plugin de bateria:** **Trocar plugin** lista os .vst3 instalados (`Common Files\VST3`, a pasta VST3 do usuário e as pastas que você adicionar em **Adicionar pasta de VST3...**) ou abre outro arquivo. Cada plugin guarda o seu estado (kit, mixer interno). Mostra latência, CPU, falhas e VU.
-- **Mapeamento** (janela **Mapeamento...**):
+- **Faixas de instrumento:** cada faixa de instrumento tem a sua entrada MIDI (um dispositivo, **Teclado do PC e pads** ou nenhuma), o seu próprio plugin VST3 (uma instância por faixa) e o seu perfil de mapeamento (**Nenhum** = as notas chegam como vieram; o teclado do PC nunca é mapeado). Recebe MIDI quando está armada ou com **ouvir**, e só soa com **ouvir**. Até 8 dispositivos MIDI abertos ao mesmo tempo, os das faixas. Nada soa sem uma faixa configurada (só o metrônomo): projeto novo começa sem faixas e toda faixa nova nasce com **ouvir** desligado. O estado de cada plugin fica no projeto. **Trocar instrumento** (menu da faixa ou página Bateria) lista os .vst3 instalados (`Common Files\VST3`, a pasta VST3 do usuário e as pastas que você adicionar em **Adicionar pasta de VST3...**) ou abre outro arquivo, e dá para desfazer. Mostra latência, CPU, falhas e VU.
+- **Página Bateria:** escolha a faixa de instrumento (seletor de faixa) e edite a entrada MIDI, o plugin, o perfil, o mapeamento, os pads e o teclado do PC dela; o volume é o da faixa. Entrada MIDI e plugin ficam travados enquanto toca ou grava.
+- **Mapeamento** (janela **Mapeamento...**, da faixa escolhida):
   - **Pads:** bata num pad e escolha a peça. Com o SSD5 a lista vem do próprio kit `.ssd5kit`; com outro plugin, da tabela General MIDI. Curva de força, força mínima e pedal do chimbal (CC, inverter, faixa, calibração).
   - **Teclado:** teclas do PC tocam peças ou disparam comandos (Gravar, Tocar, Parar, Pânico, Metrônomo). Comandos podem ser **globais** e funcionar com o navegador na frente.
   - **Perfis:** novo, duplicar, renomear, excluir. O perfil inicial "Nexus (General MIDI)" corrige o que difere entre GM e SSD5 (ex.: GM 50 é tom, no SSD5 é splash).
 - **Gravação:** **● Gravar** (F9), **▶ Tocar** (F10), **■ Parar** (F8). A gravação começa no cursor da timeline e cada take vira uma pasta `<projeto>\audio\take-N\` dentro do projeto aberto (projetos novos ficam em `Música\Backbeat`, pasta que pode ser trocada) com:
   - um WAV por faixa armada, com o nome da faixa (`Bateria.wav`, `Guitarra.wav`...), 24 bits, todos com o mesmo início e tamanho;
-  - `bateria.mid` (só quando uma faixa com origem Bateria está armada): as notas que o plugin recebeu (já mapeadas), com o CC4 do chimbal, o andamento e o compasso do metrônomo, alinhado amostra a amostra com o WAV da faixa Bateria;
+  - `<nome da faixa>.mid` (uma por faixa de instrumento armada): as notas que o plugin dela recebeu (já mapeadas), com o CC4 do chimbal, o andamento e o compasso do metrônomo, alinhado amostra a amostra com o WAV da faixa;
   - `sessao.json`: duração, taxa, perfil, kit, andamento e perdas (se o disco não deu conta).
 
-  **Tocar** toca o áudio gravado na timeline (não refaz a bateria pelo MIDI). Ao parar, o cursor volta para onde o tocar ou o gravar começou; tocar para sozinho no fim do projeto, exceto dentro do loop. Para gravar, prefira **Ritmo estável** em "Tempo das notas" (no modo **Menor latência** cada nota cai no início do bloco seguinte).
+  **Tocar** toca o áudio gravado na timeline (não refaz o instrumento pelo MIDI). Ao parar, o cursor volta para onde o tocar ou o gravar começou; tocar para sozinho no fim do projeto, exceto dentro do loop. Para gravar, prefira **Ritmo estável** em "Tempo das notas" (no modo **Menor latência** cada nota cai no início do bloco seguinte).
 - **Captura de programas sem cabo virtual nem Voicemeeter:** loopback por processo do WASAPI, até 4 programas ao mesmo tempo (cada um numa faixa com origem **Programa**: `chrome.exe`, `msedge.exe`, `spotify.exe`...). A captura volta sozinha se o programa reabrir. A diferença de relógio entre a interface e o Windows é corrigida por um resampler adaptativo: o atraso fica fixo em ~40 ms por horas.
   **Para não ouvir em dobro:** Configurações › Sistema › Som › Mixer de volume › Chrome › Dispositivo de saída = uma saída que você não usa. A captura pega o processo em qualquer saída.
-- **Faixas genéricas:** cada faixa da timeline é também um canal de mixagem. A origem da faixa é **Nenhuma**, **Bateria**, **Entrada** (mono ou estéreo, escolhendo os canais da interface) ou **Programa**. O cabeçalho da faixa tem nome (duplo clique para renomear), origem, armar, **ouvir** (monitorar a origem ao vivo), volume em dB, mudo, solo e VU. Volume, mudo e solo só mudam o que você ouve: a gravação é sempre antes do fader. O volume master fica na barra de transporte; o volume da bateria e o metrônomo ficam na página Bateria. Durante tocar e gravar ficam bloqueados criar e apagar faixas, trocar a origem e desfazer/refazer; nome, volume, mudo, solo, ouvir e armar continuam livres.
+- **Faixas genéricas:** cada faixa da timeline é também um canal de mixagem. O tipo da faixa é **Áudio** (origem **Entrada** mono ou estéreo, escolhendo os canais da interface, **Programa** ou **Nenhuma**) ou **Instrumento** (entrada MIDI + plugin + perfil); o menu do cabeçalho da faixa de instrumento tem **Áudio ▸** para voltar a uma faixa de áudio. O cabeçalho da faixa tem nome (duplo clique para renomear), origem, armar, **ouvir** (monitorar a origem ao vivo), volume em dB, mudo, solo e VU. Volume, mudo e solo só mudam o que você ouve: a gravação é sempre antes do fader. O volume master fica na barra de transporte; o metrônomo fica na página Bateria. Durante tocar e gravar ficam bloqueados criar e apagar faixas, trocar a origem e desfazer/refazer; nome, volume, mudo, solo, ouvir e armar continuam livres.
 
-- **Timeline (modo Gravar):** faixas e clipes com forma de onda. Grave no cursor ouvindo o que já foi gravado (a faixa armada decide o que entra), importe áudio (botão ou soltando arquivos na timeline), mova, apare e divida clipes com desfazer/refazer, marque um trecho de loop na régua e exporte a timeline em `mixagem.wav`. **Tocar** toca o áudio gravado, não refaz a bateria pelo MIDI. O projeto fica numa pasta com `projeto.json` e `audio/`.
+- **Timeline (modo Gravar):** faixas e clipes com forma de onda. Grave no cursor ouvindo o que já foi gravado (a faixa armada decide o que entra), importe áudio (botão ou soltando arquivos na timeline), mova, apare e divida clipes com desfazer/refazer, marque um trecho de loop na régua e exporte a timeline em `mixagem.wav`. **Tocar** toca o áudio gravado, não refaz o instrumento pelo MIDI. O projeto fica numa pasta com `projeto.json` e `audio/`.
 - **Teclas do modo Gravar:** `S` divide o clipe selecionado no cursor, `Delete` (ou `Backspace`) apaga o clipe selecionado, `Ctrl+Z` / `Ctrl+Y` (ou `Ctrl+Shift+Z`) desfazem e refazem, `Ctrl`+roda dá zoom, `Shift`+roda rola no tempo, `Alt` desliga o ímã (snap) enquanto arrasta. `S` e `Delete` agem no clipe selecionado e, nesse caso, têm prioridade sobre teclas de bateria mapeadas nas mesmas teclas.
 - **Entradas da interface** (mic/guitarra...): numa faixa com origem **Entrada**, ouvir pelo Backbeat e gravar armando a faixa. São gravadas adiantadas pela latência de entrada + saída (com ajuste fino), para ficarem no tempo de quem tocou junto.
 - **Metrônomo:** 30–300 BPM, **Tap**, compasso 2/4 a 7/4, volume próprio. Andamento e compasso ficam no projeto e definem a grade e o ímã da timeline. Nunca vai para a gravação. **Contagem** de 1 ou 2 compassos antes de gravar; o take começa exatamente no tempo 1.
@@ -79,7 +80,7 @@ Atalhos em `Área de Trabalho\Programs\` e no menu Iniciar. Não precisa de admi
 ## Dados e privacidade
 
 O Backbeat Studio funciona offline: não tem conta, não acessa a rede e não coleta dados de uso. Tudo fica em `%APPDATA%\Backbeat\`:
-- `settings.json`: dispositivo de áudio, plugin atual, pastas extras de VST3 e o estado de cada plugin usado, entrada MIDI, saída, ajuste fino de latência, volume master e da bateria e metrônomo (as faixas ficam no `projeto.json`);
+- `settings.json`: dispositivo de áudio, pastas extras de VST3, saída, ajuste fino de latência, volume master e metrônomo (as faixas, com entrada MIDI, plugin, estado do plugin e perfil, ficam no `projeto.json`; `plugin.*` e `midi.*` antigos só são lidos para migrar projetos antigos);
 - `perfis\*.json`: perfis de mapeamento (pads, força, chimbal, teclas);
 - `backbeat.log`: tempos de inicialização e erros de dispositivo/plugin.
 
