@@ -40,7 +40,7 @@ public:
 
     // Botão de origem do cabeçalho: texto, se está disponível (vermelho se não) e dica.
     struct SourceInfo { juce::String caption, tooltip; bool available = true; };
-    std::function<SourceInfo (const tl::Source&)> describeSource;
+    std::function<SourceInfo (int trackIndex, const tl::Source&)> describeSource;
     // Abre o menu de origem junto do botão; a escolha chega em onChosen (que passa por ProjectEditor::apply).
     std::function<void (juce::Component& target, const tl::Source& current,
                         std::function<void (const tl::Source&)> onChosen)> chooseSource;

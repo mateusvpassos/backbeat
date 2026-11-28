@@ -4,8 +4,8 @@
 namespace bb
 {
 
-PluginWindow::PluginWindow (juce::AudioProcessor& p)
-    : juce::DocumentWindow (p.getName(), juce::Colours::black, juce::DocumentWindow::closeButton)
+PluginWindow::PluginWindow (juce::AudioProcessor& p, const juce::String& title)
+    : juce::DocumentWindow (title.isNotEmpty() ? title : p.getName(), juce::Colours::black, juce::DocumentWindow::closeButton)
 {
     setUsingNativeTitleBar (true);
 

@@ -15,14 +15,22 @@ namespace
         bool undo() override    { restore (before); return true; }
 
     private:
-        // Tempo e compasso ficam fora do desfazer (setMeta): o instantâneo não os traz de volta.
+        // Tempo, compasso, perfil e estado do plugin ficam fora do desfazer: o instantâneo não os traz de volta
+        // (o estado só fica o atual se o plugin da faixa for o mesmo; desfazer a troca de plugin volta o antigo
+        // com o estado que ele tinha).
         void restore (const Project& state)
         {
-            const auto bpm = project.bpm;
-            const auto beatsPerBar = project.beatsPerBar;
+            const Project previous = project;
             project = state;
-            project.bpm = bpm;
-            project.beatsPerBar = beatsPerBar;
+            project.bpm = previous.bpm;
+            project.beatsPerBar = previous.beatsPerBar;
+            for (auto& t : project.tracks)
+                if (const auto* old = findTrack (previous, t.id))
+                {
+                    t.instrument.profile = old->instrument.profile;
+                    if (old->instrument.pluginPath == t.instrument.pluginPath)
+                        t.instrument.stateBase64 = old->instrument.stateBase64;
+                }
         }
 
         Project& project;
@@ -55,6 +63,25 @@ bool ProjectEditor::setMeta (double bpm, int beatsPerBar)
         return false;
     current.bpm = bpm;
     current.beatsPerBar = beatsPerBar;
+    sendChangeMessage();
+    return true;
+}
+
+bool ProjectEditor::setInstrumentState (const juce::String& trackId, const juce::String& stateBase64)
+{
+    auto* t = findTrack (current, trackId);
+    if (t == nullptr || t->instrument.stateBase64 == stateBase64)
+        return false;
+    t->instrument.stateBase64 = stateBase64;
+    return true;
+}
+
+bool ProjectEditor::setInstrumentProfile (const juce::String& trackId, const juce::String& profile)
+{
+    auto* t = findTrack (current, trackId);
+    if (t == nullptr || t->instrument.profile == profile)
+        return false;
+    t->instrument.profile = profile;
     sendChangeMessage();
     return true;
 }

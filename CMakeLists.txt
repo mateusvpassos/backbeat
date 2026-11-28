@@ -65,6 +65,7 @@ target_sources(Backbeat PRIVATE
     src/engine/TimelinePlayer.cpp
     src/engine/PluginHost.cpp
     src/engine/PluginFiles.cpp
+    src/engine/InstrumentRack.cpp
     src/capture/ProcessLoopbackCapture.cpp
     src/capture/AppCaptures.cpp
     src/engine/MidiInputRouter.cpp
@@ -144,6 +145,7 @@ target_sources(BackbeatTests PRIVATE
     tests/ProjectSessionTests.cpp
     tests/AudioImporterTests.cpp
     tests/TimelineExporterTests.cpp
+    tests/InstrumentRackTests.cpp
     src/timeline/Project.cpp
     src/timeline/ProjectJson.cpp
     src/timeline/ProjectEditor.cpp
@@ -155,6 +157,9 @@ target_sources(BackbeatTests PRIVATE
     src/engine/DriftResampler.cpp
     src/engine/TimelinePlayer.cpp
     src/engine/PluginFiles.cpp
+    src/engine/InstrumentRack.cpp
+    src/ui/PluginWindow.cpp
+    src/ui/WindowChrome.cpp
     src/input/GlobalHotkeys.cpp
     src/ui/ShellModel.cpp
     src/mapping/DrumCatalog.cpp

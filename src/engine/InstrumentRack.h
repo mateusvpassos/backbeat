@@ -1,0 +1,104 @@
+#pragma once
+
+#include <juce_audio_processors/juce_audio_processors.h>
+
+#include "engine/AudioEngine.h"
+#include "engine/PluginHost.h"
+#include "mapping/DrumCatalog.h"
+#include "mapping/MappingTable.h"
+#include "mapping/ProfileManager.h"
+#include "timeline/ProjectEditor.h"
+
+#include <array>
+#include <functional>
+#include <map>
+#include <memory>
+
+namespace bb
+{
+
+class PluginWindow;
+
+// Instrumentos das faixas (thread de mensagens): um plugin VST3 por faixa de instrumento, no slot da faixa
+// (slot i = faixa i). sync() segue o projeto: descarrega o que saiu, move o plugin de uma faixa que mudou de
+// posição e enfileira o que falta carregar (um por volta do laço de mensagens, para a interface não travar).
+// Janelas dos plugins por faixa, sempre destruídas antes do plugin.
+class InstrumentRack final : private juce::Timer
+{
+public:
+    // Cria o plugin a partir do .vst3 (nullptr + error se falhar). Injetável nos testes.
+    using Factory = std::function<std::unique_ptr<juce::AudioPluginInstance> (const juce::File&, juce::String& error)>;
+
+    // Plugins VST3 de verdade, abertos pelo PluginHost na taxa/bloco atuais do motor.
+    InstrumentRack (AudioEngine& e, PluginHost& host, ProfileManager& p)
+        : InstrumentRack (e, p, [&e, &host] (const juce::File& file, juce::String& error)
+          {
+              const double sr = e.getSampleRate() > 0.0 ? e.getSampleRate() : 44100.0;
+              const int bs = e.getBlockSize() > 0 ? e.getBlockSize() : 256;
+              const auto start = juce::Time::getMillisecondCounterHiRes();
+              auto result = host.loadVst3 (file, sr, bs);
+              juce::Logger::writeToLog ("plugin " + file.getFileName() + ": "
+                                        + (result.instance != nullptr ? juce::String ("ok") : "erro: " + result.error)
+                                        + " em " + juce::String (juce::roundToInt (juce::Time::getMillisecondCounterHiRes() - start)) + " ms");
+              error = result.error;
+              return std::move (result.instance);
+          }) {}
+
+    InstrumentRack (AudioEngine&, ProfileManager&, Factory);
+    ~InstrumentRack() override;   // fecha as janelas e descarrega tudo
+
+    // Carrega/descarrega por slot conforme pluginPath das faixas de instrumento. Nunca recarrega se o caminho
+    // da faixa não mudou (nem depois de um erro); o estado salvo (stateBase64) vale ao carregar.
+    void sync (const tl::Project&);
+    bool loadNext();                         // carrega o próximo pendente (false = nada pendente)
+    void loadAllPending();                   // tudo de uma vez (testes)
+    bool isLoading() const;
+    juce::String loadingName() const;        // nome do próximo plugin a carregar
+
+    juce::String captureState (int slot);    // estado atual do plugin do slot ("" sem plugin)
+    void captureStates (tl::ProjectEditor&); // estado de cada plugin carregado -> projeto (sem desfazer)
+
+    bool isLoaded (int slot) const;
+    juce::String loadError (int slot) const;
+    juce::String pluginName (int slot) const;   // nome do plugin carregado, ou do arquivo; "" sem plugin
+
+    void openWindow (int slot);              // abre (ou traz para a frente) a janela do plugin do slot
+    void closeWindow (int slot);
+    void closeAllWindows();
+    std::function<void (int slot)> onWindowClosed;   // usuário fechou a janela (salvar o estado)
+
+    void setSsd5Catalog (const DrumCatalog& c) { ssd5Catalog = c; }
+    // Peças do plugin: SSD5 = .ssd5kit do kit carregado; outros = General MIDI. Pelo caminho (vale sem carregar).
+    DrumCatalog catalogFor (const juce::String& pluginPath) const;
+    // Perfil (pelo nome) compilado; vazio ou inexistente = identidade. Em cache até profilesChanged().
+    MappingTable mappingFor (int slot, const juce::String& profile) const;
+    void profilesChanged() { tableCache.clear(); }
+
+    void unloadAll();
+
+    std::function<void()> onChanged;          // carregou, descarregou ou falhou
+
+private:
+    struct Slot
+    {
+        juce::String trackId, trackName, path, state, error;
+        bool pending = false;
+    };
+
+    void timerCallback() override;
+    int slotOf (const juce::String& trackId) const;
+    void notify() { if (onChanged) onChanged(); }
+
+    AudioEngine& engine;
+    ProfileManager& profiles;
+    Factory factory;
+    std::array<Slot, tl::maxTracks> slots;
+    std::map<juce::String, std::unique_ptr<PluginWindow>> windows;   // por id da faixa
+    DrumCatalog ssd5Catalog = DrumCatalog::builtInSsd5();
+    mutable std::map<juce::String, MappingTable> tableCache;
+
+    JUCE_DECLARE_WEAK_REFERENCEABLE (InstrumentRack)
+    JUCE_DECLARE_NON_COPYABLE (InstrumentRack)
+};
+
+} // namespace bb

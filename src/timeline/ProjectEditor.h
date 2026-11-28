@@ -17,6 +17,10 @@ public:
     void reset (Project);                                                   // limpa o histórico
     bool apply (const juce::String& actionName, std::function<bool (Project&)> edit);   // false = nada mudou
     bool setMeta (double bpm, int beatsPerBar);   // tempo/compasso: muda o projeto sem entrar no desfazer
+    // Estado do plugin da faixa (sem desfazer e sem aviso de mudança: só vai para o próximo salvamento).
+    bool setInstrumentState (const juce::String& trackId, const juce::String& stateBase64);
+    // Perfil de mapeamento da faixa (sem desfazer, avisa).
+    bool setInstrumentProfile (const juce::String& trackId, const juce::String& profile);
     bool undo();
     bool redo();
     bool canUndo() const { return history.canUndo(); }

@@ -1,6 +1,7 @@
 #include "engine/PluginHost.h"
 
-// Busca de arquivos .vst3 (sem abrir plugins): compilada também nos testes, que não têm suporte a VST3.
+// Busca de arquivos .vst3 e estado dos plugins (sem abrir plugins): compilada também nos testes, que não têm
+// suporte a VST3.
 
 namespace bb
 {
@@ -69,6 +70,26 @@ juce::Array<juce::File> PluginHost::findInstalledVst3 (const juce::StringArray& 
 bool PluginHost::isSsd5 (const juce::File& pluginFile)
 {
     return pluginFile.getFileNameWithoutExtension().startsWithIgnoreCase ("SSDSampler");
+}
+
+juce::String PluginHost::getStateBase64 (juce::AudioPluginInstance& plugin)
+{
+    juce::MemoryBlock block;
+    plugin.getStateInformation (block);
+    return block.toBase64Encoding();
+}
+
+bool PluginHost::setStateBase64 (juce::AudioPluginInstance& plugin, const juce::String& base64)
+{
+    if (base64.isEmpty())
+        return false;
+
+    juce::MemoryBlock block;
+    if (! block.fromBase64Encoding (base64) || block.getSize() == 0)
+        return false;
+
+    plugin.setStateInformation (block.getData(), (int) block.getSize());
+    return true;
 }
 
 } // namespace bb

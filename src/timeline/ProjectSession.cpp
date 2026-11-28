@@ -78,7 +78,7 @@ juce::File ProjectSession::audioDir() const
     return isOpen() ? projectFolder.getChildFile ("audio") : juce::File();
 }
 
-bool ProjectSession::create (const juce::File& folder, int sampleRate, juce::String& error)
+bool ProjectSession::create (const juce::File& folder, int sampleRate, juce::String& error, const juce::String& pluginPath)
 {
     if (folder.getChildFile (projectFileName).exists())
     {
@@ -95,11 +95,12 @@ bool ProjectSession::create (const juce::File& folder, int sampleRate, juce::Str
     p.sampleRate = sampleRate;
     const auto drums = addTrack (p, instrumentSource(), sourceDefaultName (instrumentSource()));
     findTrack (p, drums)->armed = true;
+    findTrack (p, drums)->instrument.pluginPath = pluginPath;
 
     if (! saveProject (p, folder.getChildFile (projectFileName), error))
         return false;
 
-    if (savePending)          // o projeto anterior ainda tinha mudanças por salvar
+    if (isOpen() && (savePending || beforeSave))   // o projeto anterior: mudanças por salvar ou estado dos plugins
     {
         juce::String ignored;
         saveNow (ignored);
@@ -119,7 +120,7 @@ bool ProjectSession::open (const juce::File& folder, juce::String& error, const 
         return false;
     }
 
-    if (savePending)
+    if (isOpen() && (savePending || beforeSave))
     {
         juce::String ignored;
         saveNow (ignored);
@@ -359,6 +360,8 @@ bool ProjectSession::saveNow (juce::String& error)
         error = L"Nenhum projeto aberto.";
         return false;
     }
+    if (beforeSave)
+        beforeSave();
     return saveProject (editor.project(), projectFolder.getChildFile (projectFileName), error);
 }
 

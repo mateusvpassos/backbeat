@@ -19,9 +19,9 @@ public:
     explicit ProjectSession (ProjectEditor&);
     ~ProjectSession() override;                 // salva o que estiver pendente
 
-    // Cria pasta, audio/, projeto.json e 1 faixa "Bateria" (origem bateria, armada). Recusa pasta que já
-    // tenha projeto.json.
-    bool create (const juce::File& folder, int sampleRate, juce::String& error);
+    // Cria pasta, audio/, projeto.json e 1 faixa "Bateria" (origem bateria, armada; plugin = pluginPath). Recusa
+    // pasta que já tenha projeto.json.
+    bool create (const juce::File& folder, int sampleRate, juce::String& error, const juce::String& pluginPath = {});
     // legacy: ajustes antigos que viram o instrumento da faixa Bateria de projetos v1/v2.
     bool open (const juce::File& folder, juce::String& error, const LegacyDrumSettings& legacy = {});
 
@@ -57,6 +57,9 @@ public:
     bool saveNow (juce::String& error);         // salva já (cancela o pendente)
 
     std::function<void (const juce::String& error)> onSaveError;
+    // Logo antes de cada salvamento (thread de mensagens): pôr no projeto o que mora fora dele (estado dos plugins).
+    // Com ele definido, create/open sempre salvam o projeto anterior (o estado pode ter mudado sem aviso).
+    std::function<void()> beforeSave;
 
 private:
     void timerCallback() override;

@@ -3,6 +3,7 @@
 #include <juce_audio_utils/juce_audio_utils.h>
 
 #include "engine/AudioEngine.h"
+#include "engine/InstrumentRack.h"
 #include "engine/MidiInputRouter.h"
 #include "engine/PluginHost.h"
 #include "engine/TimelinePlayer.h"
@@ -91,10 +92,10 @@ private:
     void updateInputCaptions();
     void syncEngineTracks();                // faixas da timeline -> canais de faixa do motor (slot i = faixa i)
     void applyInstrumentRouting (bool retryMidi = false);        // entrada MIDI e mapeamento das faixas de instrumento
-    int firstInstrumentSlot() const;
-    juce::AudioPluginInstance* drumPlugin() const;   // plugin da página Bateria (no slot da 1ª faixa de instrumento)
-    std::unique_ptr<juce::AudioPluginInstance> takeDrumPlugin();
-    void setDrumPlugin (std::unique_ptr<juce::AudioPluginInstance>);
+    int firstInstrumentSlot() const;        // faixa de instrumento que a página Bateria edita (por enquanto, a 1ª)
+    const tl::Track* editedTrack() const;   // essa faixa (nullptr sem faixa de instrumento)
+    juce::String editedPluginName() const;  // nome do plugin dela ("sem plugin")
+    void syncEditedTrack();                 // perfil, botões e catálogo da página Bateria seguem a faixa
     void updateCompensationInfo();
     int inputCompensationSamples() const;
     juce::File recordingsDirectory() const;
@@ -111,7 +112,7 @@ private:
     void updateProjectLabels();
     bool transportIdle() const;             // nem tocando nem gravando
     void seekTo (tl::SamplePos);            // clique na régua/timeline (tocando: para e volta a tocar dali)
-    TimelineView::SourceInfo describeSource (const tl::Source&) const;
+    TimelineView::SourceInfo describeSource (int trackIndex, const tl::Source&) const;
     // Menu de origem (cabeçalho da faixa e "Faixa"): Nenhuma / Bateria / Entrada ▸ / Programa ▸.
     void showSourceMenu (juce::Component& target, const std::optional<tl::Source>& current,
                          std::function<void (const tl::Source&)> onChosen);
@@ -147,28 +148,29 @@ private:
     void applyPreferredAsioSetup();
     void openMidiInput (const juce::String& identifier);
     void updateMidiCombo();
-    void loadDrumPlugin (const juce::File& file);
+    void changeInstrument (const juce::File& file);   // plugin da faixa editada ("Trocar instrumento", com desfazer)
+    juce::String defaultInstrumentPath() const;       // plugin da faixa Bateria de projeto novo
 
     // Persistência
     void saveDeviceState();
     bool audioFallback = false; // ASIO ocupado na abertura: WASAPI provisório, não salvo
     juce::Component::SafePointer<juce::DialogWindow> settingsDialog;
-    void savePluginState();
+    void captureInstrumentStates();               // estado dos plugins -> projeto (sem desfazer)
 
     // Interface
     void showAudioSettings();
-    void togglePluginWindow();
-    void closePluginWindow();
     void choosePluginFile();
     void showPluginMenu();                        // VST3 instalados + "Outro arquivo..." + pastas extras
     void addPluginFolder();
     juce::StringArray extraPluginFolders() const; // settings "plugin.pastas"
     void setExtraPluginFolders (const juce::StringArray& folders);
+    // plugin.caminho/estados (e o formato antigo estadoDe/estado) só são lidos aqui, para migrar projetos v1/v2.
     tl::LegacyDrumSettings legacyDrumSettings() const;
     juce::String storedStateFor (const juce::File& file) const;
-    void storeStateFor (const juce::File& file, const juce::String& base64);
-    void updatePluginLabels();                    // textos com o nome do plugin carregado
-    void updateCatalogForPlugin();                // SSD5 = peças do .ssd5kit; outros = General MIDI
+    void onRackChanged();                         // plugin carregou/falhou/saiu: status, botões, cabeçalhos
+    void updatePluginControls();                  // botões do painel Plugin pela faixa editada
+    void updateCatalog (bool force = false);      // peças do plugin da faixa editada (SSD5 = .ssd5kit; outros = GM)
+    static constexpr int noProfileId = 10000;     // item "Nenhum" do combo de perfil
     void refreshMidiDevices();
     void refreshOutputPairs();
     void updateDeviceStatus();
@@ -200,15 +202,12 @@ private:
     AppCaptures appCaptures { engine };     // capturas dos programas usados pelas faixas
     MidiInputRouter midiRouter { engine };
     PluginHost pluginHost;
-    std::unique_ptr<PluginWindow> pluginWindow;
-    std::unique_ptr<juce::AudioPluginInstance> parkedPlugin;   // sem faixa de instrumento (pluginSlot = -1)
-    int pluginSlot = -1;                                       // slot do motor com o plugin da página Bateria
-    juce::File pluginFile;
-    juce::String pluginName { "sem plugin" };
     std::unique_ptr<juce::FileChooser> fileChooser;
 
     DrumCatalog catalog = DrumCatalog::builtInSsd5();
     ProfileManager profiles { settings.getDataDirectory() };
+    InstrumentRack rack { engine, pluginHost, profiles };   // plugins das faixas de instrumento e janelas deles
+    bool rackWasLoading = false;
     MappingContext mappingContext { profiles, catalog, engine, [this] { chooseKitFile(); } };
     std::unique_ptr<MappingWindow> mappingWindow;
     GlobalHotkeys hotkeys;

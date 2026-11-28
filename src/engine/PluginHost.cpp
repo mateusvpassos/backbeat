@@ -78,24 +78,4 @@ void PluginHost::useStereoMainOutput (juce::AudioPluginInstance& plugin)
     }
 }
 
-juce::String PluginHost::getStateBase64 (juce::AudioPluginInstance& plugin)
-{
-    juce::MemoryBlock block;
-    plugin.getStateInformation (block);
-    return block.toBase64Encoding();
-}
-
-bool PluginHost::setStateBase64 (juce::AudioPluginInstance& plugin, const juce::String& base64)
-{
-    if (base64.isEmpty())
-        return false;
-
-    juce::MemoryBlock block;
-    if (! block.fromBase64Encoding (base64) || block.getSize() == 0)
-        return false;
-
-    plugin.setStateInformation (block.getData(), (int) block.getSize());
-    return true;
-}
-
 } // namespace bb

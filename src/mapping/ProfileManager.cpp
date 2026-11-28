@@ -32,6 +32,14 @@ bool ProfileManager::load (const juce::File& f, MappingProfile& out)
     return true;
 }
 
+std::optional<MappingProfile> ProfileManager::find (const juce::String& name) const
+{
+    MappingProfile p;
+    if (name.trim().isEmpty() || ! load (fileFor (name), p))
+        return std::nullopt;
+    return p;
+}
+
 juce::StringArray ProfileManager::names() const
 {
     juce::StringArray result;

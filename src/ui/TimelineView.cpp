@@ -316,7 +316,7 @@ void TimelineView::syncHeaders()
     for (size_t i = 0; i < n; ++i)
     {
         const auto& t = p.tracks[i];
-        const auto info = describeSource ? describeSource (t.source) : SourceInfo { tl::sourceDefaultName (t.source) };
+        const auto info = describeSource ? describeSource ((int) i, t.source) : SourceInfo { tl::sourceDefaultName (t.source) };
         headers[i]->update (t, t.id == selectedTrackId, info, editLocked);
     }
     layoutHeaders();

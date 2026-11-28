@@ -11,7 +11,8 @@ namespace bb
 class PluginWindow final : public juce::DocumentWindow
 {
 public:
-    explicit PluginWindow (juce::AudioProcessor& processor);
+    // title vazio = nome do plugin.
+    explicit PluginWindow (juce::AudioProcessor& processor, const juce::String& title = {});
     ~PluginWindow() override;
 
     std::function<void()> onClose;

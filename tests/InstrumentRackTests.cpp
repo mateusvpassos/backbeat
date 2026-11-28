@@ -1,0 +1,341 @@
+// InstrumentRack sem VST3: fábrica falsa conta os plugins abertos e destruídos.
+
+#include <juce_core/juce_core.h>
+
+#include "engine/InstrumentRack.h"
+#include "timeline/ProjectEditor.h"
+#include "timeline/ProjectJson.h"
+#include "timeline/ProjectSession.h"
+
+namespace bb
+{
+
+namespace
+{
+    using namespace tl;
+
+    struct Counters
+    {
+        int created = 0, destroyed = 0;
+        juce::StringArray opened;      // caminhos pedidos à fábrica
+        juce::String lastStateSet;     // estado aplicado ao abrir
+    };
+
+    class FakeInstrument final : public juce::AudioPluginInstance
+    {
+    public:
+        FakeInstrument (Counters& c, const juce::String& n)
+            : juce::AudioPluginInstance (BusesProperties().withOutput ("Saida", juce::AudioChannelSet::stereo(), true)),
+              counters (c), name (n)
+        {
+            ++counters.created;
+        }
+        ~FakeInstrument() override { ++counters.destroyed; }
+
+        void fillInPluginDescription (juce::PluginDescription& d) const override { d.name = name; d.isInstrument = true; }
+        const juce::String getName() const override { return name; }
+        void prepareToPlay (double, int) override {}
+        void releaseResources() override {}
+        void processBlock (juce::AudioBuffer<float>& b, juce::MidiBuffer&) override { b.clear(); }
+        double getTailLengthSeconds() const override { return 0.0; }
+        bool acceptsMidi() const override { return true; }
+        bool producesMidi() const override { return false; }
+        juce::AudioProcessorEditor* createEditor() override { return nullptr; }
+        bool hasEditor() const override { return false; }
+        int getNumPrograms() override { return 1; }
+        int getCurrentProgram() override { return 0; }
+        void setCurrentProgram (int) override {}
+        const juce::String getProgramName (int) override { return {}; }
+        void changeProgramName (int, const juce::String&) override {}
+        void getStateInformation (juce::MemoryBlock& m) override { m.append (state.toRawUTF8(), state.getNumBytesAsUTF8()); }
+        void setStateInformation (const void* data, int size) override
+        {
+            state = juce::String::fromUTF8 ((const char*) data, size);
+            counters.lastStateSet = state;
+        }
+
+        juce::String state;
+
+    private:
+        Counters& counters;
+        juce::String name;
+    };
+
+    InstrumentRack::Factory fakeFactory (Counters& c)
+    {
+        return [&c] (const juce::File& f, juce::String& error) -> std::unique_ptr<juce::AudioPluginInstance>
+        {
+            c.opened.add (f.getFullPathName());
+            if (f.getFileName().startsWith ("quebrado"))
+            {
+                error = "falhou";
+                return nullptr;
+            }
+            return std::make_unique<FakeInstrument> (c, f.getFileNameWithoutExtension());
+        };
+    }
+
+    juce::String base64Of (const juce::String& text)
+    {
+        juce::MemoryBlock m (text.toRawUTF8(), text.getNumBytesAsUTF8());
+        return m.toBase64Encoding();
+    }
+
+    juce::String pluginPath (const char* name)
+    {
+        return juce::File::getSpecialLocation (juce::File::tempDirectory).getChildFile (name).getFullPathName();
+    }
+
+    Project withInstrument (const juce::String& path, juce::String* id = nullptr)
+    {
+        Project p;
+        const auto t = addTrack (p, instrumentSource ("pc"), "Bateria");
+        findTrack (p, t)->instrument.pluginPath = path;
+        if (id != nullptr)
+            *id = t;
+        return p;
+    }
+}
+
+class InstrumentRackTests final : public juce::UnitTest
+{
+public:
+    InstrumentRackTests() : juce::UnitTest ("Instrumentos (rack)", "engine") {}
+
+    void runTest() override
+    {
+        const auto data = juce::File::createTempFile ("bb-rack");
+        data.createDirectory();
+
+        beginTest ("faixa sem plugin: nada carrega e nada falha");
+        {
+            AudioEngine engine;
+            ProfileManager profiles (data);
+            Counters c;
+            InstrumentRack rack (engine, profiles, fakeFactory (c));
+            rack.sync (withInstrument ({}));
+            rack.loadAllPending();
+            expectEquals (c.opened.size(), 0);
+            expect (! rack.isLoaded (0));
+            expect (rack.loadError (0).isEmpty());
+            expect (! rack.isLoading());
+        }
+
+        beginTest ("mesmo caminho em duas chamadas: carrega uma vez, com o estado salvo");
+        {
+            AudioEngine engine;
+            ProfileManager profiles (data);
+            Counters c;
+            InstrumentRack rack (engine, profiles, fakeFactory (c));
+            auto p = withInstrument (pluginPath ("Kit.vst3"));
+            p.tracks[0].instrument.stateBase64 = base64Of ("kit 1");
+
+            rack.sync (p);
+            expect (rack.isLoading());
+            expectEquals (rack.loadingName(), juce::String ("Kit"));
+            expect (! rack.isLoaded (0), "carrega so no loadNext");
+            rack.loadAllPending();
+            rack.sync (p);
+            rack.loadAllPending();
+
+            expectEquals (c.opened.size(), 1);
+            expect (rack.isLoaded (0));
+            expectEquals (rack.pluginName (0), juce::String ("Kit"));
+            expectEquals (c.lastStateSet, juce::String ("kit 1"));
+            expectEquals (rack.captureState (0), base64Of ("kit 1"));
+        }
+
+        beginTest ("trocar o caminho descarrega o antigo fora do audio e carrega o novo");
+        {
+            AudioEngine engine;
+            ProfileManager profiles (data);
+            Counters c;
+            InstrumentRack rack (engine, profiles, fakeFactory (c));
+            auto p = withInstrument (pluginPath ("A.vst3"));
+            rack.sync (p);
+            rack.loadAllPending();
+
+            p.tracks[0].instrument.pluginPath = pluginPath ("B.vst3");
+            rack.sync (p);
+            expectEquals (c.destroyed, 1, "antigo destruido no sync");
+            expect (engine.getTrackInstrument (0) == nullptr);
+            rack.loadAllPending();
+            expect (engine.getTrackInstrument (0) != nullptr);   // o novo (o endereco pode repetir o do antigo)
+            expectEquals (rack.pluginName (0), juce::String ("B"));
+            expectEquals (c.opened.size(), 2);
+        }
+
+        beginTest ("apagar a faixa descarrega; mudar de lugar nao recarrega");
+        {
+            AudioEngine engine;
+            ProfileManager profiles (data);
+            Counters c;
+            InstrumentRack rack (engine, profiles, fakeFactory (c));
+            Project p;
+            const auto a = addTrack (p, instrumentSource ("pc"), "A");
+            const auto b = addTrack (p, instrumentSource ("pc"), "B");
+            findTrack (p, a)->instrument.pluginPath = pluginPath ("A.vst3");
+            findTrack (p, b)->instrument.pluginPath = pluginPath ("B.vst3");
+            rack.sync (p);
+            rack.loadAllPending();
+            auto* pluginB = engine.getTrackInstrument (1);
+            expectEquals (c.created, 2);
+
+            removeTrack (p, a);   // B vai para o slot 0
+            rack.sync (p);
+            rack.loadAllPending();
+            expectEquals (c.created, 2, "B nao reabre");
+            expectEquals (c.destroyed, 1);
+            expect (engine.getTrackInstrument (0) == pluginB);
+            expect (engine.getTrackInstrument (1) == nullptr);
+
+            removeTrack (p, b);
+            rack.sync (p);
+            expectEquals (c.destroyed, 2);
+            expect (! rack.isLoaded (0));
+        }
+
+        beginTest ("falha ao abrir: erro por slot e sem nova tentativa para o mesmo caminho");
+        {
+            AudioEngine engine;
+            ProfileManager profiles (data);
+            Counters c;
+            InstrumentRack rack (engine, profiles, fakeFactory (c));
+            const auto p = withInstrument (pluginPath ("quebrado.vst3"));
+            rack.sync (p);
+            rack.loadAllPending();
+            rack.sync (p);
+            rack.loadAllPending();
+            expectEquals (c.opened.size(), 1);
+            expect (! rack.isLoaded (0));
+            expectEquals (rack.loadError (0), juce::String ("falhou"));
+        }
+
+        beginTest ("captureStates poe o estado no projeto sem desfazer");
+        {
+            AudioEngine engine;
+            ProfileManager profiles (data);
+            Counters c;
+            InstrumentRack rack (engine, profiles, fakeFactory (c));
+            juce::String id;
+            ProjectEditor ed;
+            ed.reset (withInstrument (pluginPath ("Kit.vst3"), &id));
+            rack.sync (ed.project());
+            rack.loadAllPending();
+            auto* fake = dynamic_cast<FakeInstrument*> (engine.getTrackInstrument (0));
+            expect (fake != nullptr);
+            if (fake != nullptr)
+                fake->state = "kit novo";
+
+            rack.captureStates (ed);
+            expectEquals (ed.project().tracks[0].instrument.stateBase64, base64Of ("kit novo"));
+            expect (! ed.canUndo());
+        }
+
+        beginTest ("mappingFor: perfil vazio ou inexistente = identidade; perfil pelo nome");
+        {
+            AudioEngine engine;
+            ProfileManager profiles (data);
+            profiles.loadOrCreate ({});   // cria o perfil padrao (Nexus GM)
+            Counters c;
+            InstrumentRack rack (engine, profiles, fakeFactory (c));
+            const auto identity = MappingTable::identity();
+            const auto same = [] (const MappingTable& x, const MappingTable& y) { return std::memcmp (&x, &y, sizeof (x)) == 0; };
+            expect (same (rack.mappingFor (0, {}), identity));
+            expect (same (rack.mappingFor (0, "nao existe"), identity));
+            const auto profileName = MappingProfile::defaultNexusGm().name;
+            expect (same (rack.mappingFor (0, profileName), MappingProfile::defaultNexusGm().compile()));
+        }
+
+        beginTest ("catalogFor: SSD5 usa o kit; outros plugins, General MIDI");
+        {
+            AudioEngine engine;
+            ProfileManager profiles (data);
+            Counters c;
+            InstrumentRack rack (engine, profiles, fakeFactory (c));
+            expect (rack.catalogFor (pluginPath ("SSDSampler5.vst3")).isSsd5);
+            expect (! rack.catalogFor (pluginPath ("Outro.vst3")).isSsd5);
+            expect (! rack.catalogFor ({}).isSsd5);
+        }
+
+        data.deleteRecursively();
+    }
+};
+
+static InstrumentRackTests instrumentRackTests;
+
+class InstrumentUndoTests final : public juce::UnitTest
+{
+public:
+    InstrumentUndoTests() : juce::UnitTest ("Instrumento no desfazer", "timeline") {}
+
+    void runTest() override
+    {
+        beginTest ("perfil e estado ficam fora do desfazer; desfazer a troca de plugin volta o estado antigo");
+        {
+            Project p;
+            const auto t = addTrack (p, instrumentSource ("pc"), "Bateria");
+            findTrack (p, t)->instrument = { "A.vst3", "estadoA", "perfil1" };
+            ProjectEditor ed;
+            ed.reset (p);
+
+            expect (ed.setInstrumentProfile (t, "perfil2"));
+            expect (! ed.setInstrumentProfile (t, "perfil2"));
+            expect (ed.setInstrumentState (t, "estadoA2"));
+            expect (! ed.canUndo());
+
+            expect (ed.apply ("renomear", [&] (Project& pr) { findTrack (pr, t)->name = "X"; return true; }));
+            expect (ed.setInstrumentState (t, "estadoA3"));
+            expect (ed.setInstrumentProfile (t, "perfil3"));
+            expect (ed.undo());
+            expectEquals (ed.project().tracks[0].name, juce::String ("Bateria"));
+            expectEquals (ed.project().tracks[0].instrument.stateBase64, juce::String ("estadoA3"));
+            expectEquals (ed.project().tracks[0].instrument.profile, juce::String ("perfil3"));
+
+            expect (ed.apply ("Trocar instrumento", [&] (Project& pr)
+            {
+                findTrack (pr, t)->instrument.pluginPath = "B.vst3";
+                findTrack (pr, t)->instrument.stateBase64 = {};
+                return true;
+            }));
+            expect (ed.setInstrumentState (t, "estadoB"));
+            expect (ed.undo());
+            expectEquals (ed.project().tracks[0].instrument.pluginPath, juce::String ("A.vst3"));
+            expectEquals (ed.project().tracks[0].instrument.stateBase64, juce::String ("estadoA3"));
+            expectEquals (ed.project().tracks[0].instrument.profile, juce::String ("perfil3"));
+        }
+
+        beginTest ("ProjectSession: plugin da faixa Bateria no create; beforeSave antes de salvar e ao trocar de projeto");
+        {
+            const auto dir = juce::File::createTempFile ("bb-rack-sessao");
+            const auto dir2 = juce::File::createTempFile ("bb-rack-sessao2");
+            ProjectEditor ed;
+            juce::String error;
+            {
+                ProjectSession session (ed);
+                expect (session.create (dir, 48000, error, "C:/x/Kit.vst3"), error);
+                expectEquals (ed.project().tracks[0].instrument.pluginPath, juce::String ("C:/x/Kit.vst3"));
+                const auto id = ed.project().tracks[0].id;
+                int calls = 0;
+                session.beforeSave = [&] { ++calls; ed.setInstrumentState (id, "salvo"); };
+                expect (session.saveNow (error), error);
+                expectEquals (calls, 1);
+
+                // Trocar de projeto salva o anterior mesmo sem mudança pendente (o estado do plugin pode ter mudado).
+                session.beforeSave = [&] { ++calls; ed.setInstrumentState (id, "ao trocar"); };
+                expect (session.create (dir2, 48000, error), error);
+                expectEquals (calls, 2);
+                session.beforeSave = nullptr;
+            }
+            Project loaded;
+            expect (loadProject (dir.getChildFile ("projeto.json"), loaded, error), error);
+            expectEquals (loaded.tracks[0].instrument.stateBase64, juce::String ("ao trocar"));
+            dir.deleteRecursively();
+            dir2.deleteRecursively();
+        }
+    }
+};
+
+static InstrumentUndoTests instrumentUndoTests;
+
+} // namespace bb

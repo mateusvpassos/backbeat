@@ -5,6 +5,7 @@
 #include "mapping/MappingProfile.h"
 
 #include <functional>
+#include <optional>
 
 namespace bb
 {
@@ -26,6 +27,7 @@ public:
     void commit();                                      // salva + avisa
 
     bool select (const juce::String& name);
+    std::optional<MappingProfile> find (const juce::String& name) const;   // lê do disco sem trocar o ativo
     void createNew (const juce::String& baseName, bool copyCurrent);
     bool rename (const juce::String& newName);
     bool removeCurrent(); // manda para a Lixeira; sempre sobra pelo menos um perfil
