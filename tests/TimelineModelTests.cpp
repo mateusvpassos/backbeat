@@ -37,7 +37,7 @@ public:
         beginTest ("placeClip numa faixa vazia");
         {
             Project p;
-            const auto t = addTrack (p, drumsSource(), "Bateria");
+            const auto t = addTrack (p, instrumentSource(), "Bateria");
             expect (placeClip (p, t, c ("a.wav", 0, 300)));
             expectEquals ((int) findTrack (p, t)->clips.size(), 1);
         }
@@ -45,7 +45,7 @@ public:
         beginTest ("placeClip no meio de outro divide em tres");
         {
             Project p;
-            const auto t = addTrack (p, drumsSource(), "B");
+            const auto t = addTrack (p, instrumentSource(), "B");
             placeClip (p, t, c ("a.wav", 0, 300));
             placeClip (p, t, c ("b.wav", 100, 100));
             const auto& v = findTrack (p, t)->clips;
@@ -62,7 +62,7 @@ public:
         beginTest ("placeClip corta o fim do antigo");
         {
             Project p;
-            const auto t = addTrack (p, drumsSource(), "B");
+            const auto t = addTrack (p, instrumentSource(), "B");
             placeClip (p, t, c ("a.wav", 0, 300));
             placeClip (p, t, c ("b.wav", 250, 150));
             const auto& v = findTrack (p, t)->clips;
@@ -74,7 +74,7 @@ public:
         beginTest ("placeClip que cobre o antigo apaga");
         {
             Project p;
-            const auto t = addTrack (p, drumsSource(), "B");
+            const auto t = addTrack (p, instrumentSource(), "B");
             placeClip (p, t, c ("a.wav", 100, 100));
             placeClip (p, t, c ("b.wav", 50, 300));
             const auto& v = findTrack (p, t)->clips;
@@ -85,7 +85,7 @@ public:
         beginTest ("placeClip mantem ordenado");
         {
             Project p;
-            const auto t = addTrack (p, drumsSource(), "B");
+            const auto t = addTrack (p, instrumentSource(), "B");
             placeClip (p, t, c ("a.wav", 500, 100));
             placeClip (p, t, c ("b.wav", 0, 100));
             placeClip (p, t, c ("c.wav", 200, 100));
@@ -97,7 +97,7 @@ public:
         beginTest ("moveClip");
         {
             Project p;
-            const auto t1 = addTrack (p, drumsSource(), "B");
+            const auto t1 = addTrack (p, instrumentSource(), "B");
             const auto t2 = addTrack (p, appSource ("chrome.exe"), "C");
             auto clip = c ("a.wav", 0, 100);
             placeClip (p, t1, clip);
@@ -112,7 +112,7 @@ public:
         beginTest ("trimClipStart");
         {
             Project p;
-            const auto t = addTrack (p, drumsSource(), "B");
+            const auto t = addTrack (p, instrumentSource(), "B");
             auto clip = c ("a.wav", 0, 300);
             placeClip (p, t, clip);
             expect (trimClipStart (p, clip.id, 50));
@@ -130,7 +130,7 @@ public:
         beginTest ("trimClipEnd");
         {
             Project p;
-            const auto t = addTrack (p, drumsSource(), "B");
+            const auto t = addTrack (p, instrumentSource(), "B");
             auto clip = c ("a.wav", 0, 300);
             placeClip (p, t, clip);
             expect (trimClipEnd (p, clip.id, 200));
@@ -144,7 +144,7 @@ public:
         beginTest ("splitClip");
         {
             Project p;
-            const auto t = addTrack (p, drumsSource(), "B");
+            const auto t = addTrack (p, instrumentSource(), "B");
             auto clip = c ("a.wav", 0, 300);
             placeClip (p, t, clip);
             expect (! splitClip (p, clip.id, 0));
@@ -207,7 +207,7 @@ public:
             }
 
             auto v = toVar (p);
-            v.getDynamicObject()->setProperty ("versao", 3);
+            v.getDynamicObject()->setProperty ("versao", 4);
             expect (! fromVar (v, q, err));
             expect (err.isNotEmpty());
         }
@@ -217,7 +217,7 @@ public:
             Project p;
             const auto app = addTrack (p, appSource ("Chrome.exe"), "x");
             const auto in = addTrack (p, inputSource (0), "y");
-            expect (findTrack (p, app)->monitor);
+            expect (! findTrack (p, app)->monitor, "ouvir desligado em toda faixa nova");
             expect (findTrack (p, app)->source.appExe == "chrome.exe");
             expect (! findTrack (p, in)->monitor);
 
@@ -225,17 +225,81 @@ public:
             expect (setTrackSource (p, in, Source{}));
             expect (! findTrack (p, in)->armed);
             expect (setTrackSource (p, in, appSource ("spotify.exe")));
-            expect (findTrack (p, in)->monitor);
+            expect (! findTrack (p, in)->monitor);
+            const auto ins = addTrack (p, instrumentSource ("edrum-id", "EDRUM"), "z");
+            expect (! findTrack (p, ins)->monitor);
             expect (! setTrackSource (p, "nao-existe", Source{}));
 
             expect (sourceDefaultName (inputSource (0, 1)) == L"Entrada 1+2");
             expect (sourceDefaultName (inputSource (2)) == L"Entrada 3");
             expect (sourceDefaultName (appSource ("spotify.exe")) == L"spotify");
-            expect (sourceDefaultName (drumsSource()) == L"Bateria");
+            expect (sourceDefaultName (instrumentSource()) == L"Instrumento");
+            expectEquals (instrumentDefaultName ("C:/x/SSD5.vst3"), juce::String ("SSD5"));
+            expectEquals (instrumentDefaultName ({}), juce::String ("Instrumento"));
+            expect (sourceColour (SourceKind::instrument) == 0xffff8a3c);
+            expect (instrumentSource ("a", "X") == instrumentSource ("a", "Y") && ! (instrumentSource ("a") == instrumentSource ("b")));
             expect (sourceDefaultName (Source{}) == L"Faixa");
-            expect (inputSource (0, 1).isStereo() && ! inputSource (0).isStereo() && drumsSource().isStereo());
-            expect (! Source{}.canRecord() && drumsSource().canRecord());
-            expect (! drumsSource().canMonitor() && inputSource (0).canMonitor() && appSource ("a.exe").canMonitor());
+            expect (inputSource (0, 1).isStereo() && ! inputSource (0).isStereo() && instrumentSource().isStereo());
+            expect (! Source{}.canRecord() && instrumentSource().canRecord());
+            expect (instrumentSource().canMonitor() && inputSource (0).canMonitor() && appSource ("a.exe").canMonitor());
+        }
+
+        beginTest ("JSON v3: faixa de instrumento ida e volta");
+        {
+            Project p;
+            const auto id = addTrack (p, instrumentSource ("edrum-id", "EDRUM"), "Bateria");
+            findTrack (p, id)->instrument = { "C:/x/SSD5.vst3", "QUJD", "Nexus" };
+            const auto v = toVar (p);
+            expectEquals ((int) v.getProperty ("versao", 0), 3);
+            Project q;
+            juce::String err;
+            expect (fromVar (juce::JSON::parse (juce::JSON::toString (v)), q, err), err);
+            expectEquals ((int) q.tracks.size(), 1);
+            if (q.tracks.size() == 1)
+            {
+                const auto& a = q.tracks[0];
+                expect (a.source == instrumentSource ("edrum-id"));
+                expect (a.source.midiInputName == "EDRUM");
+                expect (a.instrument.pluginPath == "C:/x/SSD5.vst3" && a.instrument.stateBase64 == "QUJD"
+                        && a.instrument.profile == "Nexus");
+                expect (! a.monitor);
+            }
+        }
+
+        beginTest ("JSON v2/v1: bateria vira instrumento com LegacyDrumSettings");
+        {
+            const auto text = [] (int version)
+            {
+                return juce::String ("{\"versao\":") + juce::String (version)
+                     + ",\"taxa\":48000,\"bpm\":120,\"compasso\":4,\"loop\":{},\"faixas\":[{\"id\":\"a\",\"nome\":\"Bateria\","
+                       "\"origem\":" + (version == 1 ? "\"bateria\"" : "{\"tipo\":\"bateria\"}")
+                     + ",\"ganhoDb\":0,\"ouvir\":false,\"clipes\":[]}]}";
+            };
+            const LegacyDrumSettings legacy { "edrum-id", "EDRUM", "C:/x/SSD5.vst3", "QUJD", "Nexus" };
+            for (int version : { 2, 1 })
+            {
+                Project p;
+                juce::String err;
+                expect (fromVar (juce::JSON::parse (text (version)), p, err, legacy), err);
+                expectEquals ((int) p.tracks.size(), 1);
+                if (p.tracks.size() == 1)
+                {
+                    const auto& a = p.tracks[0];
+                    expect (a.source == instrumentSource ("edrum-id") && a.source.midiInputName == "EDRUM");
+                    expect (a.instrument.pluginPath == "C:/x/SSD5.vst3" && a.instrument.stateBase64 == "QUJD"
+                            && a.instrument.profile == "Nexus");
+                    expect (a.monitor, "continua soando como antes");
+                }
+
+                Project q;   // legado vazio: instrumento sem plugin, sem erro
+                expect (fromVar (juce::JSON::parse (text (version)), q, err), err);
+                expectEquals ((int) q.tracks.size(), 1);
+                if (q.tracks.size() == 1)
+                {
+                    expect (q.tracks[0].source == instrumentSource());
+                    expect (q.tracks[0].instrument.pluginPath.isEmpty());
+                }
+            }
         }
 
         beginTest ("JSON v2: origem estereo, ouvir, ganho e versao");
@@ -246,7 +310,7 @@ public:
             tr->monitor = true; tr->gainDb = -6.0f; tr->solo = true;
 
             const auto v = toVar (p);
-            expectEquals ((int) v.getProperty ("versao", 0), 2);
+            expectEquals ((int) v.getProperty ("versao", 0), 3);
             Project q;
             juce::String err;
             expect (fromVar (juce::JSON::parse (juce::JSON::toString (v)), q, err), err);
@@ -308,8 +372,8 @@ public:
             expectEquals ((int) p.tracks.size(), 5);
             if (p.tracks.size() == 5)
             {
-                expect (p.tracks[0].source == drumsSource());
-                expect (p.tracks[1].source == appSource ("chrome.exe") && p.tracks[1].monitor);
+                expect (p.tracks[0].source == instrumentSource());
+                expect (p.tracks[0].monitor && p.tracks[1].source == appSource ("chrome.exe") && p.tracks[1].monitor);
                 expect (p.tracks[2].source == inputSource (0) && ! p.tracks[2].monitor);
                 expect (p.tracks[3].source == inputSource (1));
                 expect (p.tracks[4].source == Source{});
@@ -317,7 +381,7 @@ public:
 
             Project q;
             expect (fromVar (juce::JSON::parse (juce::JSON::toString (toVar (p))), q, err), err);
-            expectEquals ((int) toVar (p).getProperty ("versao", 0), 2);
+            expectEquals ((int) toVar (p).getProperty ("versao", 0), 3);
             expectEquals ((int) q.tracks.size(), 5);
             if (q.tracks.size() == 5)
                 for (size_t i = 0; i < 5; ++i)
@@ -338,7 +402,7 @@ public:
             dir.getChildFile ("audio/existe.wav").create();
 
             Project p;
-            const auto t = addTrack (p, drumsSource(), "B");
+            const auto t = addTrack (p, instrumentSource(), "B");
             placeClip (p, t, c ("existe.wav", 0, 100));
             placeClip (p, t, c ("sumiu.wav", 200, 100));
             juce::String err;
@@ -357,7 +421,7 @@ public:
         beginTest ("ProjectEditor desfazer e refazer");
         {
             Project p;
-            const auto t = addTrack (p, drumsSource(), "B");
+            const auto t = addTrack (p, instrumentSource(), "B");
             auto clip = c ("a.wav", 0, 100);
             placeClip (p, t, clip);
 
@@ -380,7 +444,7 @@ public:
         beginTest ("ProjectEditor setMeta muda tempo sem entrar no desfazer");
         {
             Project p;
-            const auto t = addTrack (p, drumsSource(), "B");
+            const auto t = addTrack (p, instrumentSource(), "B");
             auto clip = c ("a.wav", 0, 100);
             placeClip (p, t, clip);
 

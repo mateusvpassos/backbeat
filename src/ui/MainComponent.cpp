@@ -838,6 +838,18 @@ void MainComponent::savePluginState()
     }
 }
 
+tl::LegacyDrumSettings MainComponent::legacyDrumSettings() const
+{
+    tl::LegacyDrumSettings l;
+    l.midiInput = settings.get ("midi", "entrada").toString();
+    l.midiInputName = settings.get ("midi", "entradaNome").toString();
+    l.pluginPath = settings.get ("plugin", "caminho").toString();
+    if (l.pluginPath.isNotEmpty())
+        l.stateBase64 = storedStateFor (juce::File (l.pluginPath));
+    l.profile = settings.get ("midi", "perfil").toString();
+    return l;
+}
+
 juce::String MainComponent::storedStateFor (const juce::File& file) const
 {
     const auto path = file.getFullPathName();
@@ -1897,7 +1909,7 @@ void MainComponent::openLastProject()
         return;
 
     juce::String error;
-    if (project.open (juce::File (path), error))
+    if (project.open (juce::File (path), error, legacyDrumSettings()))
         projectEditor.dispatchPendingMessages();
     else
         juce::Logger::writeToLog ("projeto: " + error);
@@ -1956,7 +1968,7 @@ bool MainComponent::openProject (const juce::File& folder)
     }
 
     juce::String error;
-    if (! project.open (folder, error))
+    if (! project.open (folder, error, legacyDrumSettings()))
     {
         setStatus (error, true);
         return false;
@@ -1997,7 +2009,7 @@ TimelineView::SourceInfo MainComponent::describeSource (const tl::Source& s) con
     info.available = sourceAvailable (s, names, capturing, hasPlugin);
     if (s.kind == tl::SourceKind::app)
         info.tooltip = preview ? juce::String (L"Prévia: sem captura") : appCaptures.statusFor (s.appExe);
-    else if (s.kind == tl::SourceKind::drums && ! info.available)
+    else if (s.kind == tl::SourceKind::instrument && ! info.available)
         info.tooltip = L"Nenhum plugin de bateria carregado (Trocar plugin, na página Bateria)";
 
     else if (! info.available)
@@ -2013,7 +2025,7 @@ void MainComponent::showSourceMenu (juce::Component& target, const std::optional
 
     juce::PopupMenu menu;
     menu.addItem (idNone, L"Nenhuma", true, current.has_value() && current->kind == tl::SourceKind::none);
-    menu.addItem (idDrums, L"Bateria · " + pluginName, true, current.has_value() && current->kind == tl::SourceKind::drums);
+    menu.addItem (idDrums, L"Bateria · " + pluginName, true, current.has_value() && current->kind == tl::SourceKind::instrument);
 
     // Entrada: cada canal ativo (mono) pelo nome, depois os pares consecutivos 1+2, 3+4... com os dois ativos.
     const auto names = inputChannelNames();
@@ -2053,7 +2065,7 @@ void MainComponent::showSourceMenu (juce::Component& target, const std::optional
         if (safe == nullptr || id <= 0)
             return;
         if (id == idNone)               onChosen (tl::Source{});
-        else if (id == idDrums)         onChosen (tl::drumsSource());
+        else if (id == idDrums)         onChosen (tl::instrumentSource());
         else if (id == idOtherApp)      safe->askOtherApp (onChosen);
         else if (id >= idApp)           onChosen (tl::appSource (apps[id - idApp]));
         else if (id >= idPair)          onChosen (tl::inputSource (id - idPair, id - idPair + 1));

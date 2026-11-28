@@ -133,7 +133,7 @@ namespace
             engine.setPlugin (std::make_unique<ImpulsePlugin> (pluginLatency));
             engine.setMidiTiming (AudioEngine::MidiTiming::lowestLatency); // nota no início do bloco seguinte
             engine.audioDeviceAboutToStart (&device);
-            engine.setTrackSource (0, { tl::SourceKind::drums });
+            engine.setTrackSource (0, { tl::SourceKind::instrument });
             out.setSize (2, testBlock);
         }
 
@@ -195,7 +195,7 @@ public:
             beginTest (L"MIDI x WAV alinhados (duas faixas de bateria, slots 0 e 4), latência do plugin " + juce::String (latency));
 
             Harness h (latency);
-            h.engine.setTrackSource (4, { tl::SourceKind::drums });
+            h.engine.setTrackSource (4, { tl::SourceKind::instrument });
             const auto dir = juce::File::getSpecialLocation (juce::File::tempDirectory);
             const auto file = dir.getChildFile ("backbeat-sync-" + juce::String (latency) + ".wav");
             const auto file2 = dir.getChildFile ("backbeat-sync-" + juce::String (latency) + "-b.wav");
@@ -533,7 +533,7 @@ public:
             h.runBlockWithInputs (twoInputs, 2);
             expectEquals (h.engine.takeTrackPeak (2), 0.0f, L"desarmada: sem medidor");
 
-            h.engine.setTrackSource (1, { tl::SourceKind::drums, -1, -1 });   // Bateria armada
+            h.engine.setTrackSource (1, { tl::SourceKind::instrument, -1, -1 });   // Bateria armada
             h.engine.setTrackArmed (1, true);
             h.engine.setDrumBusGain (0.0f);
             h.engine.pushMidi (noteOn (38));

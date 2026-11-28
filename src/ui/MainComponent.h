@@ -158,6 +158,7 @@ private:
     void addPluginFolder();
     juce::StringArray extraPluginFolders() const; // settings "plugin.pastas"
     void setExtraPluginFolders (const juce::StringArray& folders);
+    tl::LegacyDrumSettings legacyDrumSettings() const;
     juce::String storedStateFor (const juce::File& file) const;
     void storeStateFor (const juce::File& file, const juce::String& base64);
     void updatePluginLabels();                    // textos com o nome do plugin carregado

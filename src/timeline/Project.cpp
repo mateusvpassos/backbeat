@@ -6,7 +6,14 @@
 namespace bb::tl
 {
 
-Source drumsSource() { Source s; s.kind = SourceKind::drums; return s; }
+Source instrumentSource (const juce::String& midiInput, const juce::String& midiInputName)
+{
+    Source s;
+    s.kind = SourceKind::instrument;
+    s.midiInput = midiInput;
+    s.midiInputName = midiInputName;
+    return s;
+}
 
 Source inputSource (int left, int right)
 {
@@ -29,7 +36,7 @@ juce::String sourceDefaultName (const Source& s)
 {
     switch (s.kind)
     {
-        case SourceKind::drums: return L"Bateria";
+        case SourceKind::instrument: return L"Instrumento";
         case SourceKind::input:
             if (s.inputRight >= 0)
                 return L"Entrada " + juce::String (s.inputLeft + 1) + "+" + juce::String (s.inputRight + 1);
@@ -40,11 +47,19 @@ juce::String sourceDefaultName (const Source& s)
     return L"Faixa";
 }
 
+juce::String instrumentDefaultName (const juce::String& pluginPath)
+{
+    auto name = pluginPath.replaceCharacter ('\\', '/').fromLastOccurrenceOf ("/", false, false);
+    if (name.containsChar ('.'))
+        name = name.upToLastOccurrenceOf (".", false, false);
+    return name.isNotEmpty() ? name : juce::String (L"Instrumento");
+}
+
 std::uint32_t sourceColour (SourceKind k)
 {
     switch (k)
     {
-        case SourceKind::drums: return 0xffff8a3c;
+        case SourceKind::instrument: return 0xffff8a3c;
         case SourceKind::app:   return 0xff8b90a4;
         case SourceKind::input: return 0xff2dd4bf;
         case SourceKind::none:  break;
@@ -97,7 +112,7 @@ juce::String addTrack (Project& p, const Source& source, const juce::String& nam
     t.id = newId();
     t.name = name;
     t.source = source;
-    t.monitor = source.kind == SourceKind::app;
+    t.monitor = false;
     p.tracks.push_back (std::move (t));
     return p.tracks.back().id;
 }
@@ -108,7 +123,7 @@ bool setTrackSource (Project& p, const juce::String& trackId, const Source& sour
     if (t == nullptr)
         return false;
     t->source = source;
-    t->monitor = source.kind == SourceKind::app;
+    t->monitor = false;
     if (source.kind == SourceKind::none)
         t->armed = false;
     return true;

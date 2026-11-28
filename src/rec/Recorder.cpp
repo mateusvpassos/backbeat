@@ -13,7 +13,7 @@ namespace
     {
         switch (k)
         {
-            case tl::SourceKind::drums: return "bateria";
+            case tl::SourceKind::instrument: return "bateria";
             case tl::SourceKind::input: return "entrada";
             case tl::SourceKind::app:   return "programa";
             case tl::SourceKind::none:  break;
@@ -262,7 +262,7 @@ void Recorder::finishRecording()
     for (const auto& spec : currentMeta.tracks)
     {
         take->files.emplace_back (spec.trackId, currentFolder.getChildFile (spec.fileStem + ".wav"));
-        hasDrums = hasDrums || spec.source.kind == tl::SourceKind::drums;
+        hasDrums = hasDrums || spec.source.kind == tl::SourceKind::instrument;
     }
 
     for (const auto& r : recorded)
@@ -331,7 +331,7 @@ void Recorder::finishRecording()
                 t->setProperty ("processo", spec.source.appExe);
                 t->setProperty ("latenciaPluginCompensadaAmostras", currentMeta.pluginLatencySamples);
                 break;
-            case tl::SourceKind::drums:
+            case tl::SourceKind::instrument:
                 t->setProperty ("plugin", currentMeta.plugin);
                 t->setProperty ("latenciaPluginCompensadaAmostras", currentMeta.pluginLatencySamples);
                 break;

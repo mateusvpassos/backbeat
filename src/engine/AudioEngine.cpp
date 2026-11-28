@@ -777,7 +777,7 @@ void AudioEngine::liveSignal (const LiveSource& src, const float* const* inputs,
                 right = appBuffer.getReadPointer (2 * src.appSlot + 1);
             }
             break;
-        case tl::SourceKind::drums:
+        case tl::SourceKind::instrument:
             left = drumBuffer.getReadPointer (0);
             right = drumBuffer.getReadPointer (1);
             break;

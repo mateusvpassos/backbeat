@@ -10,7 +10,7 @@ namespace
     // v1: a origem era um texto fixo.
     Source sourceFromV1 (const juce::String& s)
     {
-        if (s == "bateria")  return drumsSource();
+        if (s == "bateria")  return instrumentSource();
         if (s == "chrome")   return appSource ("chrome.exe");
         if (s == "entrada1") return inputSource (0);
         if (s == "entrada2") return inputSource (1);
@@ -20,7 +20,9 @@ namespace
     Source sourceFromVar (const juce::var& v)
     {
         const auto kind = v.getProperty ("tipo", {}).toString();
-        if (kind == "bateria")  return drumsSource();
+        if (kind == "bateria")  return instrumentSource();   // v1/v2; o instrumento vem de LegacyDrumSettings
+        if (kind == "instrumento")
+            return instrumentSource (v.getProperty ("midi", {}).toString(), v.getProperty ("midiNome", {}).toString());
         if (kind == "entrada")
         {
             const int left = (int) v.getProperty ("esq", 0);
@@ -38,7 +40,11 @@ namespace
         auto* o = new juce::DynamicObject();
         switch (s.kind)
         {
-            case SourceKind::drums: o->setProperty ("tipo", "bateria"); break;
+            case SourceKind::instrument:
+                o->setProperty ("tipo", "instrumento");
+                o->setProperty ("midi", s.midiInput);
+                o->setProperty ("midiNome", s.midiInputName);
+                break;
             case SourceKind::input:
                 o->setProperty ("tipo", "entrada");
                 o->setProperty ("esq", s.inputLeft);
@@ -59,7 +65,7 @@ namespace
 juce::var toVar (const Project& p)
 {
     auto* root = new juce::DynamicObject();
-    root->setProperty ("versao", 2);
+    root->setProperty ("versao", 3);
     root->setProperty ("taxa", p.sampleRate);
     root->setProperty ("bpm", p.bpm);
     root->setProperty ("compasso", p.beatsPerBar);
@@ -82,6 +88,14 @@ juce::var toVar (const Project& p)
         to->setProperty ("solo", t.solo);
         to->setProperty ("armada", t.armed);
         to->setProperty ("ouvir", t.monitor);
+        if (t.source.kind == SourceKind::instrument)
+        {
+            auto* io = new juce::DynamicObject();
+            io->setProperty ("plugin", t.instrument.pluginPath);
+            io->setProperty ("estado", t.instrument.stateBase64);
+            io->setProperty ("perfil", t.instrument.profile);
+            to->setProperty ("instrumento", obj (io));
+        }
 
         juce::Array<juce::var> clips;
         for (const auto& c : t.clips)
@@ -102,7 +116,7 @@ juce::var toVar (const Project& p)
     return obj (root);
 }
 
-bool fromVar (const juce::var& v, Project& out, juce::String& error)
+bool fromVar (const juce::var& v, Project& out, juce::String& error, const LegacyDrumSettings& legacy)
 {
     if (! v.isObject())
     {
@@ -110,7 +124,7 @@ bool fromVar (const juce::var& v, Project& out, juce::String& error)
         return false;
     }
     const int version = (int) v.getProperty ("versao", 0);
-    if (version != 1 && version != 2)
+    if (version < 1 || version > 3)
     {
         error = L"Versão de projeto não suportada: " + v.getProperty ("versao", 0).toString();
         return false;
@@ -138,6 +152,19 @@ bool fromVar (const juce::var& v, Project& out, juce::String& error)
             const auto origem = tv.getProperty ("origem", {});
             t.source = version == 1 ? sourceFromV1 (origem.toString()) : sourceFromVar (origem);
             t.monitor = version == 1 ? t.source.kind == SourceKind::app : (bool) tv.getProperty ("ouvir", false);
+            if (version < 3 && t.source.kind == SourceKind::instrument)
+            {
+                // Antiga faixa Bateria: leva os ajustes únicos de antes e segue soando como antes.
+                t.source = instrumentSource (legacy.midiInput, legacy.midiInputName);
+                t.instrument = { legacy.pluginPath, legacy.stateBase64, legacy.profile };
+                t.monitor = true;
+            }
+            else if (const auto inst = tv.getProperty ("instrumento", {}); inst.isObject())
+            {
+                t.instrument.pluginPath = inst.getProperty ("plugin", {}).toString();
+                t.instrument.stateBase64 = inst.getProperty ("estado", {}).toString();
+                t.instrument.profile = inst.getProperty ("perfil", {}).toString();
+            }
             t.gainDb = (float) (double) tv.getProperty ("ganhoDb", 0.0);
             t.mute = (bool) tv.getProperty ("mudo", false);
             t.solo = (bool) tv.getProperty ("solo", false);
@@ -184,7 +211,7 @@ bool saveProject (const Project& p, const juce::File& projectJson, juce::String&
     return true;
 }
 
-bool loadProject (const juce::File& projectJson, Project& out, juce::String& error)
+bool loadProject (const juce::File& projectJson, Project& out, juce::String& error, const LegacyDrumSettings& legacy)
 {
     // Sem projeto.json mas com o .tmp (queda no meio de um salvamento): carrega o .tmp.
     auto source = projectJson;
@@ -204,7 +231,7 @@ bool loadProject (const juce::File& projectJson, Project& out, juce::String& err
     }
 
     Project p;
-    if (! fromVar (parsed, p, error))
+    if (! fromVar (parsed, p, error, legacy))
         return false;
 
     const auto audio = projectJson.getSiblingFile ("audio");

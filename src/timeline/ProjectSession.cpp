@@ -14,9 +14,15 @@ namespace
 
     // Arquivos de um take no layout de sempre, com a origem de cada WAV.
     const std::pair<Source, const char*> takeWavs[] {
-        { drumsSource(), "bateria.wav" }, { appSource ("chrome.exe"), "chrome.wav" },
+        { instrumentSource(), "bateria.wav" }, { appSource ("chrome.exe"), "chrome.wav" },
         { inputSource (0), "entrada-1.wav" }, { inputSource (1), "entrada-2.wav" } };
     const char* const takeExtras[] { "bateria.mid", "sessao.json" };
+
+    // Take antigo traz a origem sem dispositivo MIDI: instrumento casa por tipo.
+    bool sameOrigin (const Source& track, const Source& file)
+    {
+        return track.kind == SourceKind::instrument ? file.kind == SourceKind::instrument : track == file;
+    }
 
     struct WavInfo { SamplePos length = 0; double sampleRate = 0; };
 
@@ -87,7 +93,7 @@ bool ProjectSession::create (const juce::File& folder, int sampleRate, juce::Str
 
     Project p;
     p.sampleRate = sampleRate;
-    const auto drums = addTrack (p, drumsSource(), sourceDefaultName (drumsSource()));
+    const auto drums = addTrack (p, instrumentSource(), sourceDefaultName (instrumentSource()));
     findTrack (p, drums)->armed = true;
 
     if (! saveProject (p, folder.getChildFile (projectFileName), error))
@@ -103,10 +109,10 @@ bool ProjectSession::create (const juce::File& folder, int sampleRate, juce::Str
     return true;
 }
 
-bool ProjectSession::open (const juce::File& folder, juce::String& error)
+bool ProjectSession::open (const juce::File& folder, juce::String& error, const LegacyDrumSettings& legacy)
 {
     Project p;
-    if (! loadProject (folder.getChildFile (projectFileName), p, error))
+    if (! loadProject (folder.getChildFile (projectFileName), p, error, legacy))
     {
         if (error.isEmpty())
             error = L"Não foi possível abrir o projeto em " + folder.getFullPathName();
@@ -154,7 +160,7 @@ bool ProjectSession::placeTakeFiles (const juce::String& actionName, const TakeF
             const auto& source = nc.key;
             juce::String trackId;
             for (const auto& t : p.tracks)
-                if (t.armed && t.source == source)
+                if (t.armed && sameOrigin (t.source, source))
                 {
                     trackId = t.id;
                     break;

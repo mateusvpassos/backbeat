@@ -37,7 +37,7 @@ public:
         beginTest (L"texto da origem da faixa");
         {
             const juce::StringArray names { "In 1", "In 2", "", "In 4" };   // canal 3 inativo
-            expectEquals (sourceCaption (tl::drumsSource(), names, "SSD5"), juce::String (L"Bateria · SSD5"));
+            expectEquals (sourceCaption (tl::instrumentSource(), names, "SSD5"), juce::String (L"Bateria · SSD5"));
             expectEquals (sourceCaption (tl::inputSource (0, 1), names, {}), juce::String (L"Entrada 1+2 · In 1 / In 2"));
             expectEquals (sourceCaption (tl::inputSource (3), names, {}), juce::String (L"Entrada 4 · In 4"));
             expectEquals (sourceCaption (tl::appSource ("chrome.exe"), names, {}), juce::String ("chrome.exe"));
@@ -51,8 +51,8 @@ public:
             expect (! sourceAvailable (tl::inputSource (9), names, true, true));
             expect (sourceAvailable (tl::appSource ("chrome.exe"), names, true, true));
             expect (! sourceAvailable (tl::appSource ("chrome.exe"), names, false, true));
-            expect (sourceAvailable (tl::drumsSource(), {}, false, true));
-            expect (! sourceAvailable (tl::drumsSource(), {}, false, false), L"Bateria sem plugin: indisponível");
+            expect (sourceAvailable (tl::instrumentSource(), {}, false, true));
+            expect (! sourceAvailable (tl::instrumentSource(), {}, false, false), L"Bateria sem plugin: indisponível");
             expect (sourceAvailable (tl::Source{}, {}, false, true));
         }
 

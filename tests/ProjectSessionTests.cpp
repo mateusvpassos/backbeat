@@ -50,9 +50,10 @@ public:
             expectEquals ((int) p.tracks.size(), 1);
             if (p.tracks.size() == 1)
             {
-                expect (p.tracks[0].source == drumsSource());
+                expect (p.tracks[0].source == instrumentSource());
                 expect (p.tracks[0].armed);
-                expect (p.tracks[0].name == "Bateria");
+                expect (p.tracks[0].name == "Instrumento");
+                expect (! p.tracks[0].monitor);
             }
 
             juce::String error2;
@@ -84,7 +85,7 @@ public:
             const int before = (int) editor.project().tracks.size();
             editor.apply ("faixas", [&] (Project& p)
             {
-                drumsId = addTrack (p, drumsSource(), "Bateria");
+                drumsId = addTrack (p, instrumentSource(), "Bateria");
                 in1Id = addTrack (p, inputSource (0), "Entrada 1");
                 return true;
             });
@@ -193,7 +194,7 @@ public:
             expect (old.getChildFile ("bateria.wav").existsAsFile(), "original fica");
 
             const auto& p = editor.project();
-            const auto* drums = trackByOrigin (p, drumsSource());
+            const auto* drums = trackByOrigin (p, instrumentSource());
             const auto* chrome = trackByOrigin (p, appSource ("chrome.exe"));
             expect (drums != nullptr && chrome != nullptr);
             if (drums != nullptr && chrome != nullptr && drums->clips.size() == 1 && chrome->clips.size() == 1)
@@ -297,6 +298,44 @@ public:
             expect (ProjectSession::copyOldTake (old, dest3, sr, again, limitError), limitError);
             expect (! session.placeCopiedTake (again, limitError), "chrome sem faixa: recusa com aviso");
             expect (limitError.contains ("16"), limitError);
+        }
+
+        beginTest ("open v2 com LegacyDrumSettings: bateria vira instrumento");
+        {
+            const auto folder = root.getChildFile ("AbrirV2");
+            folder.createDirectory();
+            folder.getChildFile ("projeto.json").replaceWithText (
+                "{\"versao\":2,\"taxa\":48000,\"bpm\":120,\"compasso\":4,\"loop\":{},\"faixas\":[{\"id\":\"a\","
+                "\"nome\":\"Bateria\",\"origem\":{\"tipo\":\"bateria\"},\"clipes\":[]}]}");
+            ProjectEditor editor;
+            ProjectSession session (editor);
+            juce::String error;
+            expect (session.open (folder, error, { "edrum-id", "EDRUM", "C:/x/SSD5.vst3", "QUJD", "Nexus" }), error);
+            const auto& p = editor.project();
+            expectEquals ((int) p.tracks.size(), 1);
+            if (p.tracks.size() == 1)
+            {
+                expect (p.tracks[0].source == instrumentSource ("edrum-id"));
+                expect (p.tracks[0].instrument.pluginPath == "C:/x/SSD5.vst3" && p.tracks[0].instrument.profile == "Nexus");
+                expect (p.tracks[0].monitor);
+            }
+        }
+
+        beginTest ("take antigo bateria.wav vira clipe em faixa instrumento com MIDI");
+        {
+            const auto old = root.getChildFile ("take-antigo-midi");
+            old.createDirectory();
+            testing::writeConstantWav (old.getChildFile ("bateria.wav"), 2, 800, 0.1f, 0.1f, sr);
+            ProjectEditor editor;
+            ProjectSession session (editor);
+            juce::String error;
+            session.create (root.getChildFile ("ImportarMidi"), sr, error);
+            editor.apply ("midi", [] (Project& p) { p.tracks[0].source = instrumentSource ("edrum-id", "EDRUM"); return true; });
+            expect (session.importOldTakeFolder (old, error), error);
+            const auto& p = editor.project();
+            expectEquals ((int) p.tracks.size(), 1);
+            if (p.tracks.size() == 1)
+                expectEquals ((int) p.tracks[0].clips.size(), 1);
         }
 
         beginTest ("open devolve o mesmo modelo salvo");

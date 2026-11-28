@@ -22,7 +22,8 @@ public:
     // Cria pasta, audio/, projeto.json e 1 faixa "Bateria" (origem bateria, armada). Recusa pasta que já
     // tenha projeto.json.
     bool create (const juce::File& folder, int sampleRate, juce::String& error);
-    bool open (const juce::File& folder, juce::String& error);
+    // legacy: ajustes antigos que viram o instrumento da faixa Bateria de projetos v1/v2.
+    bool open (const juce::File& folder, juce::String& error, const LegacyDrumSettings& legacy = {});
 
     bool isOpen() const { return projectFolder != juce::File(); }
     juce::File folder() const { return projectFolder; }

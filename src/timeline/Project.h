@@ -11,29 +11,33 @@ namespace bb::tl
 using SamplePos = std::int64_t;
 constexpr int maxTracks = 16;
 
-enum class SourceKind { none, drums, input, app };
+enum class SourceKind { none, input, app, instrument };
 
 // De onde a faixa grava/escuta. Entrada: canais do dispositivo (inputRight -1 = mono).
+// Instrumento: entrada MIDI (id do dispositivo; midiInputName só para mostrar) tocando um plugin VST3 da faixa.
 struct Source
 {
     SourceKind kind = SourceKind::none;
     int inputLeft = -1, inputRight = -1;
     juce::String appExe;                   // ex. "chrome.exe" (minúsculas)
+    juce::String midiInput, midiInputName; // instrumento: id do dispositivo MIDI ("" = nenhum) e nome para exibir
 
-    bool operator== (const Source& o) const
+    bool operator== (const Source& o) const   // midiInputName não conta (só exibição)
     {
-        return kind == o.kind && inputLeft == o.inputLeft && inputRight == o.inputRight && appExe == o.appExe;
+        return kind == o.kind && inputLeft == o.inputLeft && inputRight == o.inputRight && appExe == o.appExe
+            && midiInput == o.midiInput;
     }
-    bool isStereo() const { return kind == SourceKind::drums || kind == SourceKind::app
+    bool isStereo() const { return kind == SourceKind::instrument || kind == SourceKind::app
                                    || (kind == SourceKind::input && inputRight >= 0); }
     bool canRecord() const { return kind != SourceKind::none; }
-    bool canMonitor() const { return kind == SourceKind::input || kind == SourceKind::app; }
+    bool canMonitor() const { return kind == SourceKind::input || kind == SourceKind::app || kind == SourceKind::instrument; }
 };
 
-Source drumsSource();
+Source instrumentSource (const juce::String& midiInput = {}, const juce::String& midiInputName = {});
 Source inputSource (int left, int right = -1);
 Source appSource (const juce::String& exe);
-juce::String sourceDefaultName (const Source&);   // "Bateria", "Entrada 1", "Entrada 1+2", "chrome", "Faixa"
+juce::String sourceDefaultName (const Source&);   // "Instrumento", "Entrada 1", "Entrada 1+2", "chrome", "Faixa"
+juce::String instrumentDefaultName (const juce::String& pluginPath);   // nome do plugin sem extensão, ou "Instrumento"
 std::uint32_t sourceColour (SourceKind);
 
 struct Clip
@@ -43,10 +47,23 @@ struct Clip
     bool missing = false;
 };
 
+// Plugin da faixa de instrumento: caminho do .vst3, estado (base64) e nome do perfil de mapeamento.
+struct Instrument
+{
+    juce::String pluginPath, stateBase64, profile;
+};
+
+// Ajustes antigos (settings.json) que projetos v1/v2 não guardavam: viram o instrumento da faixa Bateria.
+struct LegacyDrumSettings
+{
+    juce::String midiInput, midiInputName, pluginPath, stateBase64, profile;
+};
+
 struct Track
 {
     juce::String id, name;
     Source source;
+    Instrument instrument;
     float gainDb = 0;
     bool mute = false, solo = false, armed = false, monitor = false;
     std::vector<Clip> clips;
@@ -67,8 +84,8 @@ Track* findTrack (Project&, const juce::String& trackId);
 Clip* findClip (Project&, const juce::String& clipId, Track** owner = nullptr);
 const Track* findTrack (const Project&, const juce::String& trackId);
 const Clip* findClip (const Project&, const juce::String& clipId);
-juce::String addTrack (Project&, const Source&, const juce::String& name);   // "" se já há maxTracks; monitor = app
-bool setTrackSource (Project&, const juce::String& trackId, const Source&);   // monitor ao padrão da origem; desarma se none
+juce::String addTrack (Project&, const Source&, const juce::String& name);   // "" se já há maxTracks; monitor = false
+bool setTrackSource (Project&, const juce::String& trackId, const Source&);   // monitor desliga; desarma se none
 bool removeTrack (Project&, const juce::String& trackId);
 bool placeClip (Project&, const juce::String& trackId, Clip clip);    // sobrescreve [start, start+length)
 bool moveClip (Project&, const juce::String& clipId, const juce::String& toTrackId, SamplePos newStart);

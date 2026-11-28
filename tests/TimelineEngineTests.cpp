@@ -410,9 +410,9 @@ public:
         dir.deleteRecursively();
 
         Recorder::Metadata meta;
-        meta.tracks.push_back ({ "t1", "t1", 0, tl::drumsSource() });
+        meta.tracks.push_back ({ "t1", "t1", 0, tl::instrumentSource() });
         meta.tracks.push_back ({ "t2", "Guitarra", 3, tl::inputSource (0) });
-        engine.setTrackSource (0, { tl::SourceKind::drums });
+        engine.setTrackSource (0, { tl::SourceKind::instrument });
 
         beginTest (L"stems repetidos ou nenhuma faixa: recusa sem criar nada");
         {

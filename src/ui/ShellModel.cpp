@@ -76,7 +76,7 @@ juce::String sourceCaption (const tl::Source& s, const juce::StringArray& inputN
 {
     switch (s.kind)
     {
-        case tl::SourceKind::drums:
+        case tl::SourceKind::instrument:
             return pluginName.isNotEmpty() ? L"Bateria · " + pluginName : juce::String (L"Bateria");
         case tl::SourceKind::app:
             return s.appExe;
@@ -104,7 +104,7 @@ bool sourceAvailable (const tl::Source& s, const juce::StringArray& inputNames, 
                 && (s.inputRight < 0 || channelName (inputNames, s.inputRight).isNotEmpty());
         case tl::SourceKind::app:
             return appCapturing;
-        case tl::SourceKind::drums:
+        case tl::SourceKind::instrument:
             return hasPlugin;
         case tl::SourceKind::none: break;
 
