@@ -67,8 +67,12 @@ void FxChain::setTargets (float reverbKnob, float delayKnob, double bpm) noexcep
 void FxChain::process (const float* mono, float* left, float* right, int numSamples) noexcept
 {
     const int size = (int) delayLine.size();
-    if (size == 0)
+    if (size == 0)   // sem prepare(): só silêncio
+    {
+        std::fill (left, left + numSamples, 0.0f);
+        std::fill (right, right + numSamples, 0.0f);
         return;
+    }
 
     for (int i = 0; i < numSamples; ++i)
     {

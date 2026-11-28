@@ -42,7 +42,7 @@ public:
     void setStateInformation (const void* data, int sizeInBytes) override;
 
 private:
-    void handleMidi (const juce::MidiMessage&);
+    void handleMidi (const juce::uint8* data, int size);
     void noteOn (int note, int velocity);
     void noteOff (int note);
     void releaseAll();
@@ -52,6 +52,7 @@ private:
     std::atomic<float> cutoff { .5f }, reso { .15f }, attack { .5f }, release { .5f },
                        reverb { .25f }, delay { 0.0f }, vibrato { 0.0f };
     std::atomic<int> activeVoices { 0 };
+    std::atomic<float> pendingVib { -1.0f };   // vibrato do som escolhido em setPreset (-1 = nada novo)
 
     // thread de áudio
     double sr = 48000.0;

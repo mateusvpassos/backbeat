@@ -128,9 +128,19 @@ const Preset* findPreset (const juce::String& id)
 
 const Preset& synthFallback (const Preset& p)
 {
-    if (p.sample.isEmpty())
-        return p;
-    return *findPreset (p.sample == "bass" ? "bass" : "piano");
+    // resolvido uma vez (thread de mensagens, no primeiro uso); depois só aritmética de ponteiro, sem alocar
+    static const std::vector<const Preset*> fallbacks = []
+    {
+        std::vector<const Preset*> f;
+        for (const auto& q : presets())
+            f.push_back (q.sample.isEmpty() ? &q : findPreset (q.sample == "bass" ? "bass" : "piano"));
+        return f;
+    }();
+
+    const auto& all = presets();
+    if (&p >= all.data() && &p < all.data() + all.size())
+        return *fallbacks[(size_t) (&p - all.data())];
+    return p;
 }
 
 } // namespace bb::inst

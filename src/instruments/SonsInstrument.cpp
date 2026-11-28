@@ -23,14 +23,18 @@ namespace
 
 SonsInstrument::SonsInstrument() : BuiltinInstrument ("Sons Backbeat", "builtin:sons")
 {
-    presets();   // monta a tabela aqui (thread de mensagens), nunca no primeiro bloco
+    synthFallback (presets().front());   // monta as tabelas aqui (thread de mensagens), nunca no primeiro bloco
 }
 
 void SonsInstrument::setPreset (const juce::String& id)
 {
     const int i = indexOf (id);
     if (i >= 0)
+    {
         presetIndex.store (i);
+        // como o Overtone (setPreset): a profundidade do vibrato muda já, sem esperar o note-on
+        pendingVib.store (synthFallback (presets()[(size_t) i]).vib);
+    }
 }
 
 juce::String SonsInstrument::getPresetId() const
@@ -129,18 +133,26 @@ void SonsInstrument::releaseAll()
     }
 }
 
-void SonsInstrument::handleMidi (const juce::MidiMessage& m)
+// Bytes crus (sem juce::MidiMessage, que aloca para SysEx); SysEx e mensagens curtas demais são ignorados.
+void SonsInstrument::handleMidi (const juce::uint8* data, int size)
 {
-    if (m.isNoteOn())
-        noteOn (m.getNoteNumber(), m.getVelocity());
-    else if (m.isNoteOff())
-        noteOff (m.getNoteNumber());
-    else if (m.isPitchWheel())
-        bendTarget = (float) (m.getPitchWheelValue() - 8192) / 8192.0f * bendRangeCents;
-    else if (m.isController())
+    if (size < 2 || data[0] < 0x80 || data[0] >= 0xf0)
+        return;
+
+    const int type = data[0] & 0xf0;
+    const int d1 = data[1] & 0x7f;
+    const int d2 = size > 2 ? (data[2] & 0x7f) : 0;
+
+    if (type == 0x90 && d2 > 0)
+        noteOn (d1, d2);
+    else if (type == 0x80 || type == 0x90)
+        noteOff (d1);
+    else if (type == 0xe0)
+        bendTarget = (float) ((d1 | (d2 << 7)) - 8192) / 8192.0f * bendRangeCents;
+    else if (type == 0xb0)
     {
-        const int cc = m.getControllerNumber();
-        const int value = m.getControllerValue();
+        const int cc = d1;
+        const int value = d2;
         if (cc == 1)
             wheel = (float) value / 127.0f;
         else if (cc == 64)
@@ -188,6 +200,9 @@ void SonsInstrument::processBlock (juce::AudioBuffer<float>& buffer, juce::MidiB
 {
     juce::ScopedNoDenormals noDenormals;
 
+    if (const float v = pendingVib.exchange (-1.0f, std::memory_order_relaxed); v >= 0.0f)
+        presetVib = v;
+
     // knobs do bloco
     const float c = cutoff.load (std::memory_order_relaxed);
     controls.cutoffMul = std::exp2 ((c - 0.5f) * 5.0f);
@@ -225,7 +240,7 @@ void SonsInstrument::processBlock (juce::AudioBuffer<float>& buffer, juce::MidiB
         const int at = juce::jlimit (0, numSamples, event.samplePosition);
         renderTo (pos, at);
         pos = at;
-        handleMidi (event.getMessage());
+        handleMidi (event.data, event.numBytes);
     }
     renderTo (pos, numSamples);
 

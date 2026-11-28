@@ -73,6 +73,7 @@ private:
     float level = 0, attackInc = 0, sustainLevel = 0, decayCoef = 0;
     std::int64_t elapsed = 0, autoStopAt = -1;   // amostras desde o note-on; sustain 0 para sozinho
     float releaseFrom = 0, releaseExp = 1, releaseExpCoef = 1, releaseLin = 1, releaseLinStep = 0, fadeStep = 0;
+    std::int64_t releaseHold = 0;   // amostras de decaimento puro antes da rampa final
 
     float lastOut = 0, declick = 0, declickStep = 0;
 };

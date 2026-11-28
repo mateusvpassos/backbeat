@@ -120,14 +120,15 @@ void SynthVoice::release (float releaseMul)
     if (! active || isReleased())
         return;
 
-    // decai exponencial (constante R/4, como o Overtone) multiplicado por uma rampa até 0 em R: some de vez
+    // decai exponencial com constante R/4 (como o Overtone); em R uma rampa de 50 ms leva a 0 de vez
     const double length = std::max (0.02, (double) preset->r * releaseMul) * sr;
     stage = Stage::release;
     releaseFrom = level;
     releaseExp = 1;
     releaseExpCoef = (float) std::exp (-4.0 / length);
+    releaseHold = (std::int64_t) length;
     releaseLin = 1;
-    releaseLinStep = (float) (1.0 / length);
+    releaseLinStep = (float) (1.0 / (0.05 * sr));
 }
 
 void SynthVoice::kill()
@@ -225,7 +226,10 @@ void SynthVoice::render (float* out, int numSamples, const VoiceControls& ctl)
                     break;
                 case Stage::release:
                     releaseExp *= releaseExpCoef;
-                    releaseLin -= releaseLinStep;
+                    if (releaseHold > 0)
+                        --releaseHold;
+                    else
+                        releaseLin -= releaseLinStep;
                     level = releaseLin > 0.0f ? releaseFrom * releaseExp * releaseLin : 0.0f;
                     if (releaseLin <= 0.0f)
                         active = false;

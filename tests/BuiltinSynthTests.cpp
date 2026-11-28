@@ -193,6 +193,31 @@ public:
             expectEquals (r.synth.getActiveVoiceCount(), 1);
         }
 
+        beginTest (L"bytes crus: SysEx ignorado, pitch bend +200 cents");
+        {
+            Rig r;
+            r.dry();
+            r.synth.setPreset ("organ");
+            juce::MidiBuffer m;
+            const juce::uint8 sysex[] = { 0x7d, 0x01, 0x02, 0x03 };
+            m.addEvent (juce::MidiMessage::createSysExMessage (sysex, (int) sizeof (sysex)), 0);
+            m.addEvent (juce::MidiMessage::pitchWheel (1, 16383), 0);
+            m.addEvent (juce::MidiMessage::noteOn (1, 60, (juce::uint8) 100), 0);
+            r.render (samples (1.0), m);
+
+            const size_t from = (size_t) samples (0.1), to = (size_t) samples (0.9);
+            int crossings = 0;
+            size_t first = 0, last = 0;
+            for (size_t i = from + 1; i < to; ++i)
+                if (r.left[i - 1] <= 0.0f && r.left[i] > 0.0f)
+                {
+                    if (crossings++ == 0) first = i;
+                    last = i;
+                }
+            const double hz = (crossings - 1) * sampleRate / (double) (last - first);
+            expectWithinAbsoluteError (hz, 293.66, 293.66 * 0.02);   // D4: 16383 ≈ +200 cents
+        }
+
         beginTest ("som gravado sem amostras toca o fallback sintetizado");
         {
             for (auto id : { "grand", "ebass" })

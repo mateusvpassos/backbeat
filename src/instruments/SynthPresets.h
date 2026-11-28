@@ -34,7 +34,7 @@ const std::vector<Preset>& presets();            // 27, na ordem/categorias do O
 const Preset* findPreset (const juce::String& id);
 
 // Som sintetizado que toca no lugar de um gravado sem amostras (baixo elétrico → "bass", outros → "piano");
-// sintetizado devolve ele mesmo.
+// sintetizado (ou fora da tabela) devolve ele mesmo. Não aloca depois da primeira chamada.
 const Preset& synthFallback (const Preset&);
 
 } // namespace bb::inst
