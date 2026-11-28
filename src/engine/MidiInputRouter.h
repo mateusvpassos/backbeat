@@ -16,7 +16,7 @@ namespace bb
 class AudioEngine;
 
 // Abre a entrada MIDI (a EDRUM) e repassa as mensagens:
-//   - para a fila do AudioEngine (tocar o plugin);
+//   - para a fila do AudioEngine, cruas e marcadas com o índice do dispositivo (o motor roteia por faixa);
 //   - para uma fila de monitoramento que a UI lê (mostrar a última nota).
 // O callback roda na thread MIDI do JUCE; aqui também não há alocação nem lock.
 class MidiInputRouter final : private juce::MidiInputCallback
@@ -39,8 +39,11 @@ public:
     // Fila de monitoramento (consumida pela UI): mensagem crua + resultado do mapeamento em `mapped`.
     bool popMonitorEvent (MidiEvent& e) noexcept { return monitorQueue.pop (e); }
 
-    // Troca o mapeamento ativo (thread de mensagens). A thread MIDI lê sem lock.
+    // Mapeamento só para a exibição do monitor (o motor aplica o de cada faixa). Thread de mensagens.
     void setMapping (const MappingTable& table) noexcept { mapping.store (table); }
+
+    // Índice com que as mensagens deste dispositivo vão para o motor (1..maxMidiInputs).
+    static constexpr int deviceIndex = 1;
 
 private:
     void handleIncomingMidiMessage (juce::MidiInput*, const juce::MidiMessage&) override;

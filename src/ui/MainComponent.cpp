@@ -159,7 +159,7 @@ MainComponent::MainComponent (bool previewOnly)
              &saveStateButton, &panicButton, &deviceHeader, &deviceLabel, &latencyLabel, &perfLabel, &pluginHeader,
              &midiHeader, &midiInputLabel, &midiCombo, &refreshMidiButton, &timingLabel, &timingCombo,
              &profileLabel, &profileCombo, &mappingButton,
-             &lastNoteLabel, &lastNoteDetail, &lastOtherLabel, &drumVolumeLabel, &drumVolumeSlider, &drumMeter,
+             &lastNoteLabel, &lastNoteDetail, &lastOtherLabel,
              &statusLabel,
              &metronomeHeader, &tapButton,
              &signatureLabel, &signatureCombo, &metronomeVolumeLabel,
@@ -405,7 +405,7 @@ MainComponent::~MainComponent()
             juce::Logger::writeToLog ("ERRO projeto: " + error);
     }
     engine.setTimelinePlayer (nullptr);        //    o player é destruído depois, já desligado
-    engine.setPlugin (nullptr);                // 4. destrói o plugin
+    takeDrumPlugin();                          // 4. destrói o plugin
 }
 
 // ---------------------------------------------------------------------------
@@ -666,7 +666,7 @@ void MainComponent::updateDeviceStatus()
     const int bs = device->getCurrentBufferSizeSamples();
     const int inLat = device->getInputLatencyInSamples();
     const int outLat = device->getOutputLatencyInSamples();
-    const int pluginLat = engine.getPlugin() != nullptr ? engine.getPlugin()->getLatencySamples() : 0;
+    const int pluginLat = drumPlugin() != nullptr ? drumPlugin()->getLatencySamples() : 0;
     const bool steady = engine.getMidiTiming() == AudioEngine::MidiTiming::steady;
 
     deviceLabel.setColour (juce::Label::textColourId, theme::muted);
@@ -714,6 +714,7 @@ void MainComponent::refreshMidiDevices()
         midiCombo.setTextWhenNoChoicesAvailable (L"Nenhuma entrada MIDI (a bateria está ligada?)");
         midiCombo.setTextWhenNothingSelected (L"Nenhuma entrada MIDI: ligue a bateria e clique em Atualizar");
         midiRouter.close();
+        applyInstrumentRouting();
         return;
     }
 
@@ -742,6 +743,7 @@ void MainComponent::openMidiInput (const juce::String& identifier)
     {
         setStatus (L"Não foi possível abrir a entrada MIDI (outro programa usando?)", true);
     }
+    applyInstrumentRouting();
 }
 
 void MainComponent::drainMidiMonitor()
@@ -813,7 +815,7 @@ void MainComponent::loadDrumPlugin (const juce::File& file)
     const bool restored = PluginHost::setStateBase64 (*result.instance, storedStateFor (file));
 
     const auto name = result.instance->getName();
-    engine.setPlugin (std::move (result.instance)); // o anterior (se houver) é destruído aqui, fora do áudio
+    setDrumPlugin (std::move (result.instance)); // o anterior (se houver) é destruído aqui, fora do áudio
 
     pluginFile = file;
     pluginName = name;
@@ -831,7 +833,7 @@ void MainComponent::loadDrumPlugin (const juce::File& file)
 
 void MainComponent::savePluginState()
 {
-    if (auto* p = engine.getPlugin())
+    if (auto* p = drumPlugin())
     {
         storeStateFor (pluginFile, PluginHost::getStateBase64 (*p));
         settings.save();
@@ -1030,7 +1032,7 @@ void MainComponent::togglePluginWindow()
         return;
     }
 
-    auto* p = engine.getPlugin();
+    auto* p = drumPlugin();
     if (p == nullptr)
         return;
 
@@ -1083,8 +1085,6 @@ void MainComponent::choosePluginFile()
 void MainComponent::timerCallback()
 {
     drainMidiMonitor();
-    drumMeter.setPeak (engine.takeDrumBusPeak());
-    drumMeter.setClipped (engine.takeDrumBusClip());
     masterPeakL = engine.takeMasterPeakLeft();   // lido uma vez: vai para a barra de transporte
     masterPeakR = engine.takeMasterPeakRight();
     masterClipped = engine.takeMasterClip();
@@ -1370,7 +1370,6 @@ std::vector<juce::Component*> MainComponent::pageComponents (Mode m)
                  &midiHeader, &midiInputLabel, &midiCombo, &refreshMidiButton, &timingLabel, &timingCombo,
                  &profileLabel, &profileCombo, &mappingButton, &lastNoteLabel, &lastNoteDetail, &lastOtherLabel,
                  &pluginHeader, &openPluginButton, &choosePluginButton, &saveStateButton, &panicButton,
-                 &drumVolumeLabel, &drumVolumeSlider, &drumMeter,
                  &metronomeHeader, &signatureLabel, &signatureCombo, &tapButton, &metronomeVolumeLabel,
                  &metronomeVolumeSlider, &aboutButton };
 
@@ -1419,7 +1418,6 @@ void MainComponent::setupMixer()
     drumVolumeSlider.setTooltip (L"Volume da bateria ao vivo (o que você ouve; a gravação é antes do volume)");
     drumVolumeSlider.onValueChange = [this]
     {
-        engine.setDrumBusGain (dbToGain (drumVolumeSlider.getValue()));
         if (! drumVolumeSlider.isMouseButtonDown())   // digitado ou duplo clique
         {
             settings.set ("bateria", "volumeDb", drumVolumeSlider.getValue());
@@ -1452,8 +1450,7 @@ void MainComponent::loadMixerSettings()
     // Valores das versões anteriores (mixer.bateriaDb, F1–F4: saida.volumeBateriaDb) viram o padrão.
     const auto oldDrumDb = settings.get ("mixer", "bateriaDb", settings.get ("saida", "volumeBateriaDb", 0.0));
     const double drumDb = (double) settings.get ("bateria", "volumeDb", oldDrumDb);
-    drumVolumeSlider.setValue (drumDb, juce::dontSendNotification);
-    engine.setDrumBusGain (dbToGain (drumDb));
+    drumVolumeSlider.setValue (drumDb, juce::dontSendNotification);   // oculto: o volume é o da faixa
 
     masterDb = (double) settings.get ("mixer", "masterDb", 0.0);
     transportBar->setMasterDb (masterDb);
@@ -1578,6 +1575,7 @@ void MainComponent::onProfileChanged()
     const auto& p = profiles.current();
 
     midiRouter.setMapping (p.compile());
+    applyInstrumentRouting();
     settings.set ("midi", "perfil", p.name);
     settings.save();
 
@@ -1790,11 +1788,8 @@ void MainComponent::toggleRecord()
     meta.bpm = engine.getTempo();
     meta.beatsPerBar = engine.getBeatsPerBar();
     meta.countInBars = countInBars;
-    if (auto* p = engine.getPlugin())
-    {
+    if (auto* p = drumPlugin())
         meta.plugin = p->getName();
-        meta.pluginLatencySamples = p->getLatencySamples();
-    }
 
     // O take vai para audio/take-N do projeto e começa no cursor.
     const auto folder = project.nextTakeDir();
@@ -2005,7 +2000,7 @@ TimelineView::SourceInfo MainComponent::describeSource (const tl::Source& s) con
     const bool capturing = s.kind == tl::SourceKind::app && appCaptures.isCapturing (s.appExe);
     TimelineView::SourceInfo info;
     info.caption = bb::sourceCaption (s, names, pluginName);
-    const bool hasPlugin = preview || engine.getPlugin() != nullptr;   // a prévia nunca carrega o plugin
+    const bool hasPlugin = preview || drumPlugin() != nullptr;   // a prévia nunca carrega o plugin
     info.available = sourceAvailable (s, names, capturing, hasPlugin);
     if (s.kind == tl::SourceKind::app)
         info.tooltip = preview ? juce::String (L"Prévia: sem captura") : appCaptures.statusFor (s.appExe);
@@ -2185,6 +2180,73 @@ void MainComponent::syncEngineTracks()
     // Só agora: um programa novo num slot reaproveitado nunca soa numa faixa que ainda aponta para ele.
     if (! preview)
         appCaptures.startNew();
+
+    if (firstInstrumentSlot() != pluginSlot)
+        setDrumPlugin (takeDrumPlugin());   // o plugin acompanha a 1ª faixa de instrumento
+    applyInstrumentRouting();
+}
+
+// Provisório (até o InstrumentRack): o plugin único da página Bateria mora no slot da 1ª faixa de
+// instrumento; sem faixa de instrumento, fica guardado aqui.
+int MainComponent::firstInstrumentSlot() const
+{
+    const auto& p = projectEditor.project();
+    for (int i = 0; i < juce::jmin ((int) p.tracks.size(), tl::maxTracks); ++i)
+        if (p.tracks[(size_t) i].source.kind == tl::SourceKind::instrument)
+            return i;
+    return -1;
+}
+
+juce::AudioPluginInstance* MainComponent::drumPlugin() const
+{
+    return pluginSlot >= 0 ? engine.getTrackInstrument (pluginSlot) : parkedPlugin.get();
+}
+
+std::unique_ptr<juce::AudioPluginInstance> MainComponent::takeDrumPlugin()
+{
+    if (pluginSlot < 0)
+        return std::move (parkedPlugin);
+    auto p = engine.setTrackInstrument (pluginSlot, nullptr);
+    pluginSlot = -1;
+    return p;
+}
+
+void MainComponent::setDrumPlugin (std::unique_ptr<juce::AudioPluginInstance> p)
+{
+    auto old = takeDrumPlugin();   // destruído ao sair, fora da thread de áudio
+    const int slot = firstInstrumentSlot();
+    if (slot >= 0 && p != nullptr)
+    {
+        engine.setTrackInstrument (slot, std::move (p));
+        pluginSlot = slot;
+    }
+    else
+    {
+        parkedPlugin = std::move (p);
+    }
+}
+
+// Faixas de instrumento escutam a entrada MIDI aberta (ou "pc" = teclado do PC e pads) com o perfil atual.
+// Provisório: origem MIDI vazia também escuta a entrada aberta (ainda não há como escolher na faixa).
+void MainComponent::applyInstrumentRouting()
+{
+    const auto& p = projectEditor.project();
+    const auto table = profiles.current().compile();
+    for (int i = 0; i < tl::maxTracks; ++i)
+    {
+        int device = -1;
+        if (i < (int) p.tracks.size() && p.tracks[(size_t) i].source.kind == tl::SourceKind::instrument)
+        {
+            const auto& in = p.tracks[(size_t) i].source.midiInput;
+            if (in == "pc")
+                device = 0;
+            else if (midiRouter.isOpen()
+                     && (in.isEmpty() || in == midiRouter.getOpenIdentifier() || midiDevices.size() <= 1))
+                device = MidiInputRouter::deviceIndex;
+            engine.setTrackMapping (i, table);
+        }
+        engine.setTrackMidiInput (i, device);
+    }
 }
 
 void MainComponent::prepareTimelinePlayer()

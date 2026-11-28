@@ -24,16 +24,45 @@ AudioEngine::AudioEngine()
 AudioEngine::~AudioEngine()
 {
     // O dono deve ter removido este callback do AudioDeviceManager antes.
-    if (plugin != nullptr)
-        plugin->releaseResources();
+    for (auto& slot : instruments)
+        if (slot.plugin != nullptr)
+            slot.plugin->releaseResources();
+}
+
+int maxRecordedInstrumentLatency (const RecordTargets& t, const tl::SourceKind* kinds) noexcept
+{
+    int latency = 0;
+    for (int i = 0; i < tl::maxTracks; ++i)
+        if (t.trackWriters[i] != nullptr && kinds[i] == tl::SourceKind::instrument)
+            latency = juce::jmax (latency, t.pluginLatency[i]);
+    return latency;
+}
+
+int recordSkipFor (const RecordTargets& t, const tl::SourceKind* kinds, int slot) noexcept
+{
+    if (! juce::isPositiveAndBelow (slot, tl::maxTracks))
+        return 0;
+    switch (kinds[slot])
+    {
+        case tl::SourceKind::instrument: return juce::jmax (0, t.pluginLatency[slot]);
+        case tl::SourceKind::input:      return juce::jmax (0, t.inputCompensation) + maxRecordedInstrumentLatency (t, kinds);
+        case tl::SourceKind::app:
+        case tl::SourceKind::none:       break;
+    }
+    return maxRecordedInstrumentLatency (t, kinds);
 }
 
 // ---------------------------------------------------------------------------
 // Thread de mensagens
 // ---------------------------------------------------------------------------
 
-std::unique_ptr<juce::AudioPluginInstance> AudioEngine::setPlugin (std::unique_ptr<juce::AudioPluginInstance> newPlugin)
+std::unique_ptr<juce::AudioPluginInstance> AudioEngine::setTrackInstrument (int slotIndex,
+                                                                           std::unique_ptr<juce::AudioPluginInstance> newPlugin)
 {
+    if (! juce::isPositiveAndBelow (slotIndex, tl::maxTracks))
+        return newPlugin;
+
+    auto& slot = instruments[slotIndex];
     const auto sr = sampleRate.load();
     const auto bs = blockSize.load();
 
@@ -44,17 +73,41 @@ std::unique_ptr<juce::AudioPluginInstance> AudioEngine::setPlugin (std::unique_p
     std::unique_ptr<juce::AudioPluginInstance> old;
 
     {
-        // A thread de áudio só faz tryLock: segurar aqui nunca a faz esperar.
-        const juce::SpinLock::ScopedLockType lock (pluginLock);
-        old = std::move (plugin);
-        plugin = std::move (newPlugin);
-        allocateBuffers (juce::jmax (bs, 512));
+        // A thread de áudio só faz tryLock: segurar aqui nunca a faz esperar (só cala este slot).
+        const juce::SpinLock::ScopedLockType lock (slot.lock);
+        old = std::move (slot.plugin);
+        slot.plugin = std::move (newPlugin);
+        allocateSlotBuffer (slot, juce::jmax (bs, 512));
     }
 
     if (old != nullptr)
         old->releaseResources();
 
     return old;
+}
+
+juce::AudioPluginInstance* AudioEngine::getTrackInstrument (int slot) const noexcept
+{
+    return juce::isPositiveAndBelow (slot, tl::maxTracks) ? instruments[slot].plugin.get() : nullptr;
+}
+
+void AudioEngine::setTrackMidiInput (int slot, int device) noexcept
+{
+    if (juce::isPositiveAndBelow (slot, tl::maxTracks))
+        instruments[slot].midiInput.store (device >= 0 && device <= maxMidiInputs ? device : -1);
+}
+
+void AudioEngine::setTrackMapping (int slot, const MappingTable& table) noexcept
+{
+    if (juce::isPositiveAndBelow (slot, tl::maxTracks))
+        instruments[slot].mapping.store (table);   // SeqLock: um escritor (thread de mensagens)
+}
+
+int AudioEngine::getTrackLatency (int slot) const noexcept
+{
+    // O plugin só muda na thread de mensagens (quem chama): ler sem lock é seguro.
+    const auto* p = getTrackInstrument (slot);
+    return p != nullptr ? juce::jmax (0, p->getLatencySamples()) : 0;
 }
 
 void AudioEngine::panic()
@@ -80,15 +133,15 @@ void AudioEngine::preparePlugin (juce::AudioPluginInstance& p, double sr, int bs
     p.prepareToPlay (sr, bs);
 }
 
-void AudioEngine::allocateBuffers (int bs)
+void AudioEngine::allocateSlotBuffer (InstrumentSlot& slot, int bs)
 {
     int channels = 2;
 
-    if (plugin != nullptr)
-        channels = juce::jmax (2, plugin->getTotalNumInputChannels(), plugin->getTotalNumOutputChannels());
+    if (slot.plugin != nullptr)
+        channels = juce::jmax (2, slot.plugin->getTotalNumInputChannels(), slot.plugin->getTotalNumOutputChannels());
 
-    pluginBuffer.setSize (channels, bs, false, true, false);
-    pluginBufferChannels = channels;
+    slot.buffer.setSize (channels, bs, false, true, false);
+    slot.bufferChannels = channels;
 }
 
 // ---------------------------------------------------------------------------
@@ -100,25 +153,27 @@ void AudioEngine::audioDeviceAboutToStart (juce::AudioIODevice* device)
     const auto sr = device->getCurrentSampleRate();
     const auto bs = device->getCurrentBufferSizeSamples();
 
+    sampleRate.store (sr);
+    blockSize.store (bs);
+    for (auto& slot : instruments)
     {
-        const juce::SpinLock::ScopedLockType lock (pluginLock);
-        sampleRate.store (sr);
-        blockSize.store (bs);
-        allocateBuffers (bs);
-
-        if (plugin != nullptr)
-            preparePlugin (*plugin, sr, bs);
+        const juce::SpinLock::ScopedLockType lock (slot.lock);
+        allocateSlotBuffer (slot, bs);
+        if (slot.plugin != nullptr)
+            preparePlugin (*slot.plugin, sr, bs);
+        slot.wasActive = false;
+        slot.rendered = false;
     }
 
     midiBuffer.clear();
     chunkMidi.clear();
 
-    // Mixer: barramento estéreo com folga (o ASIO sempre entrega o mesmo tamanho de bloco). O barramento dos
-    // slots fica aqui (e não em allocateBuffers, que o setPlugin chama com o áudio rodando).
+    // Mixer: barramento estéreo com folga (o ASIO sempre entrega o mesmo tamanho de bloco). Os barramentos dos
+    // slots ficam aqui (e não em allocateSlotBuffer, que o setTrackInstrument chama com o áudio rodando).
     const int busSamples = juce::jmax (bs, 4096);
     mixBus.setSize (2, busSamples, false, true, false);
     slotBus.setSize (2 * tl::maxTracks, busSamples, false, true, false);
-    drumBuffer.setSize (2, busSamples, false, true, false);
+    instrumentBus.setSize (2 * tl::maxTracks, busSamples, false, true, false);
     timelineRendered = false;
 
     // Programas: resamplers e buffer alocados aqui (o stream de áudio ainda não começou).
@@ -158,9 +213,12 @@ void AudioEngine::audioDeviceStopped()
     if (getTransportState() != TransportState::idle || pending == reqRecord || pending == reqPlay)
         endTransport();
 
-    const juce::SpinLock::ScopedLockType lock (pluginLock);
-    if (plugin != nullptr)
-        plugin->releaseResources();
+    for (auto& slot : instruments)
+    {
+        const juce::SpinLock::ScopedLockType lock (slot.lock);
+        if (slot.plugin != nullptr)
+            slot.plugin->releaseResources();
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -173,19 +231,21 @@ void AudioEngine::collectMidi (int numSamples, double blockStartSec)
     const bool steady = midiTiming.load (std::memory_order_relaxed) == (int) MidiTiming::steady;
 
     if (panicRequested.exchange (false))
-    {
-        for (int ch = 1; ch <= 16; ++ch)
-        {
-            midiBuffer.addEvent (juce::MidiMessage::allSoundOff (ch), 0);
-            midiBuffer.addEvent (juce::MidiMessage::allNotesOff (ch), 0);
-        }
-    }
+        for (auto& slot : instruments)
+            slot.panicPending = true;   // chega a todos os instrumentos (na próxima vez que cada um rodar)
 
+    numBlockMidi = 0;
     const auto drain = [&] (auto& queue)
     {
         MidiEvent e;
         while (queue.pop (e))
         {
+            if (numBlockMidi >= maxBlockMidi)
+            {
+                droppedMidi.fetch_add (1, std::memory_order_relaxed);
+                continue;
+            }
+
             int offset = 0;
 
             if (steady)
@@ -196,7 +256,12 @@ void AudioEngine::collectMidi (int numSamples, double blockStartSec)
                 offset = juce::jlimit (0, numSamples - 1, offset);
             }
 
-            midiBuffer.addEvent (e.data, (int) e.size, offset);
+            auto& m = blockMidi[numBlockMidi++];
+            m.size = e.size;
+            m.device = e.device;
+            m.offset = offset;
+            for (int i = 0; i < 3; ++i)
+                m.data[i] = e.data[i];
         }
     };
 
@@ -222,33 +287,13 @@ void AudioEngine::audioDeviceIOCallbackWithContext (const float* const* inputs, 
         beginRecording(); // a contagem acabou exatamente no começo deste bloco
     snapshotTracks();
     mixBus.clear (0, numSamples);
-    drumBuffer.clear (0, numSamples);
 
     // Início "virtual" deste bloco = agora menos a duração de um bloco (usado no modo estável).
     const double nowSec = juce::Time::getMillisecondCounterHiRes() * 0.001;
     const double blockStartSec = nowSec - numSamples / sr;
 
-    midiBuffer.clear();
     collectMidi (numSamples, blockStartSec);
-
-    {
-        const juce::SpinLock::ScopedTryLockType lock (pluginLock);
-        const int maxChunk = pluginBuffer.getNumSamples();
-
-        if (! lock.isLocked() || plugin == nullptr || maxChunk <= 0)
-        {
-            // Eventos deste bloco são descartados (bateria: notas curtas). drumBuffer fica em silêncio
-            // e a gravação o escreve assim, para o WAV continuar alinhado com o MIDI.
-            if (! lock.isLocked())
-                skippedBlocks.fetch_add (1, std::memory_order_relaxed);
-        }
-        else
-        {
-            for (int start = 0; start < numSamples; start += maxChunk)
-                renderChunk (start, juce::jmin (maxChunk, numSamples - start));
-        }
-    }
-
+    renderInstruments (numSamples);
     processApps (numSamples);
     recordTracks (inputs, numInputs, numSamples);
     renderTimeline (numSamples);
@@ -328,52 +373,111 @@ void AudioEngine::snapshotTracks() noexcept
                           && (! anySolo || t.solo.load (std::memory_order_relaxed));
         b.gain = audible ? t.gain.load (std::memory_order_relaxed) : 0.0f;
         b.source = t.source.load();
-        b.live = t.monitor.load (std::memory_order_relaxed)
-              && (b.source.kind == tl::SourceKind::input || b.source.kind == tl::SourceKind::app);
+        b.live = t.monitor.load (std::memory_order_relaxed) && b.source.kind != tl::SourceKind::none;
         b.armed = t.armed.load (std::memory_order_relaxed) && b.source.kind != tl::SourceKind::none;
     }
 }
 
-void AudioEngine::renderChunk (int start, int len)
+void AudioEngine::renderInstruments (int numSamples) noexcept
 {
-    auto& p = *plugin;
+    const bool recording = getTransportState() == TransportState::recording;
+
+    for (int i = 0; i < tl::maxTracks; ++i)
+    {
+        auto& slot = instruments[i];
+        const auto& t = trackChannels[i];
+        slot.rendered = false;
+
+        // Roda com "ouvir" ou armado (ou gravando este slot); parado, perde o que estiver soando.
+        const bool recordingThis = recording && activeTrackWriters[i] != nullptr
+                                && recordSources[i].kind == tl::SourceKind::instrument;
+        const bool active = recordingThis
+                         || (trackBlocks[i].source.kind == tl::SourceKind::instrument
+                             && (t.monitor.load (std::memory_order_relaxed) || t.armed.load (std::memory_order_relaxed)));
+        if (! active)
+        {
+            if (slot.wasActive)
+                slot.panicPending = true;   // nota segurada quando parou de rodar não fica presa ao voltar
+            slot.wasActive = false;
+            continue;
+        }
+        slot.wasActive = true;
+
+        const juce::SpinLock::ScopedTryLockType lock (slot.lock);
+        if (! lock.isLocked())
+        {
+            skippedBlocks.fetch_add (1, std::memory_order_relaxed);   // trocando o instrumento: silêncio
+            continue;
+        }
+        const int maxChunk = slot.buffer.getNumSamples();
+        if (slot.plugin == nullptr || maxChunk <= 0)
+            continue;
+
+        // MIDI do dispositivo que o slot escuta, pelo mapeamento do slot (descartados ficam fora).
+        midiBuffer.clear();
+        if (slot.panicPending)
+        {
+            for (int ch = 1; ch <= 16; ++ch)
+            {
+                midiBuffer.addEvent (juce::MidiMessage::allSoundOff (ch), 0);
+                midiBuffer.addEvent (juce::MidiMessage::allNotesOff (ch), 0);
+            }
+            slot.panicPending = false;
+        }
+        const int device = slot.midiInput.load (std::memory_order_relaxed);
+        if (device >= 0 && numBlockMidi > 0)
+        {
+            const auto mapping = slot.mapping.load();
+            for (int k = 0; k < numBlockMidi; ++k)
+            {
+                const auto& m = blockMidi[k];
+                if (m.device != device)
+                    continue;
+                MidiEvent e;
+                e.size = m.size;
+                for (int b = 0; b < 3; ++b)
+                    e.data[b] = m.data[b];
+                if (mapping.apply (e))
+                    midiBuffer.addEvent (e.data, (int) e.size, m.offset);
+            }
+        }
+
+        instrumentBus.clear (2 * i, 0, numSamples);
+        instrumentBus.clear (2 * i + 1, 0, numSamples);
+        slot.rendered = true;
+        for (int start = 0; start < numSamples; start += maxChunk)
+            renderChunk (i, start, juce::jmin (maxChunk, numSamples - start));
+    }
+}
+
+void AudioEngine::renderChunk (int slotIndex, int start, int len)
+{
+    auto& slot = instruments[slotIndex];
+    auto& p = *slot.plugin;
 
     // Mesmo lock que o AudioProcessorPlayer usa, mas sem esperar.
     const juce::ScopedTryLock processorLock (p.getCallbackLock());
     if (! processorLock.isLocked() || p.isSuspended())
-        return;   // drumBuffer segue em silêncio neste trecho
+        return;   // o slot segue em silêncio neste trecho
 
     chunkMidi.clear();
     chunkMidi.addEvents (midiBuffer, start, len, -start);
-    captureRecordedMidi (start); // antes do processBlock: o plugin pode reescrever o buffer de MIDI
+    captureRecordedMidi (slotIndex, start); // antes do processBlock: o plugin pode reescrever o buffer de MIDI
 
-    pluginBuffer.setSize (pluginBufferChannels, len, false, false, true); // sem realocar
-    pluginBuffer.clear();
-    p.processBlock (pluginBuffer, chunkMidi);
+    slot.buffer.setSize (slot.bufferChannels, len, false, false, true); // sem realocar
+    slot.buffer.clear();
+    p.processBlock (slot.buffer, chunkMidi);
 
-    const float gain = drumBusGain.load (std::memory_order_relaxed);
-    const int pluginOuts = juce::jmin (p.getTotalNumOutputChannels(), pluginBufferChannels);
-
-    const float* left  = pluginOuts > 0 ? pluginBuffer.getReadPointer (0) : nullptr;
-    const float* right = pluginOuts > 1 ? pluginBuffer.getReadPointer (1) : left;
+    const int pluginOuts = juce::jmin (p.getTotalNumOutputChannels(), slot.bufferChannels);
+    const float* left  = pluginOuts > 0 ? slot.buffer.getReadPointer (0) : nullptr;
+    const float* right = pluginOuts > 1 ? slot.buffer.getReadPointer (1) : left;
 
     if (left == nullptr)
         return;
 
-    // Saída crua do plugin (o volume só afeta o que você ouve): é o que as faixas de bateria gravam.
-    juce::FloatVectorOperations::copy (drumBuffer.getWritePointer (0, start), left, len);
-    juce::FloatVectorOperations::copy (drumBuffer.getWritePointer (1, start), right, len);
-
-    juce::FloatVectorOperations::addWithMultiply (mixBus.getWritePointer (0, start), left, gain, len);
-    juce::FloatVectorOperations::addWithMultiply (mixBus.getWritePointer (1, start), right, gain, len);
-
-    const auto rangeL = juce::FloatVectorOperations::findMinAndMax (left, len);
-    const auto rangeR = juce::FloatVectorOperations::findMinAndMax (right, len);
-    const float peak = juce::jmax (juce::jmax (std::abs (rangeL.getStart()), std::abs (rangeL.getEnd())),
-                                   juce::jmax (std::abs (rangeR.getStart()), std::abs (rangeR.getEnd())));
-    storePeak (drumBusPeak, peak * gain);
-    if (peak * gain >= 0.999f)
-        drumBusClip.store (true, std::memory_order_relaxed);
+    // Saída crua do plugin (o volume só afeta o que você ouve): é a origem ao vivo do slot.
+    juce::FloatVectorOperations::copy (instrumentBus.getWritePointer (2 * slotIndex, start), left, len);
+    juce::FloatVectorOperations::copy (instrumentBus.getWritePointer (2 * slotIndex + 1, start), right, len);
 }
 
 // ---------------------------------------------------------------------------
@@ -393,7 +497,8 @@ bool AudioEngine::requestRecord (const RecordTargets& targets)
         return false;
 
     requestedTargets = targets;
-    requestedTargets.pluginLatency = juce::jmax (0, targets.pluginLatency);
+    for (auto& latency : requestedTargets.pluginLatency)
+        latency = juce::jmax (0, latency);
     requestedTargets.inputCompensation = juce::jmax (0, targets.inputCompensation);
     requestedTargets.timelineStart = juce::jmax ((tl::SamplePos) 0, targets.timelineStart);
     if (auto* p = timelinePlayer.load())
@@ -555,9 +660,12 @@ void AudioEngine::beginRecording() noexcept
     {
         activeTrackWriters[i] = t.trackWriters[i];
         recordSources[i] = trackChannels[i].source.load();
-        recordSkipRemaining[i] = t.pluginLatency
-                               + (recordSources[i].kind == tl::SourceKind::input ? t.inputCompensation : 0);
     }
+    tl::SourceKind kinds[tl::maxTracks];
+    for (int i = 0; i < tl::maxTracks; ++i)
+        kinds[i] = recordSources[i].kind;
+    for (int i = 0; i < tl::maxTracks; ++i)
+        recordSkipRemaining[i] = recordSkipFor (t, kinds, i);
     transportState.store ((int) TransportState::recording, std::memory_order_release);
 }
 
@@ -646,9 +754,10 @@ void AudioEngine::endTransport()
     resourcesReleased.store (true, std::memory_order_release);
 }
 
-void AudioEngine::captureRecordedMidi (int chunkStart)
+void AudioEngine::captureRecordedMidi (int slot, int chunkStart)
 {
-    if (getTransportState() != TransportState::recording)
+    if (getTransportState() != TransportState::recording || activeTrackWriters[slot] == nullptr
+        || recordSources[slot].kind != tl::SourceKind::instrument)
         return;
 
     const std::uint64_t base = (sampleCounter - transportStart) + (std::uint64_t) chunkStart;
@@ -661,6 +770,7 @@ void AudioEngine::captureRecordedMidi (int chunkStart)
         TimedMidi e;
         e.samplePos = base + (std::uint64_t) metadata.samplePosition;
         e.size = (std::uint8_t) metadata.numBytes;
+        e.slot = (std::uint8_t) slot;
         for (int i = 0; i < metadata.numBytes; ++i)
             e.data[i] = metadata.data[i];
 
@@ -753,7 +863,7 @@ void AudioEngine::processApps (int numSamples) noexcept
     }
 }
 
-void AudioEngine::liveSignal (const LiveSource& src, const float* const* inputs, int numInputs,
+void AudioEngine::liveSignal (int slot, const LiveSource& src, const float* const* inputs, int numInputs,
                               const float*& left, const float*& right) const noexcept
 {
     left = right = nullptr;
@@ -778,8 +888,11 @@ void AudioEngine::liveSignal (const LiveSource& src, const float* const* inputs,
             }
             break;
         case tl::SourceKind::instrument:
-            left = drumBuffer.getReadPointer (0);
-            right = drumBuffer.getReadPointer (1);
+            if (instruments[slot].rendered)   // sem instrumento (ou trocando): indisponível
+            {
+                left = instrumentBus.getReadPointer (2 * slot);
+                right = instrumentBus.getReadPointer (2 * slot + 1);
+            }
             break;
         case tl::SourceKind::none:
             break;
@@ -799,9 +912,9 @@ void AudioEngine::recordTracks (const float* const* inputs, int numInputs, int n
 
         const float* l = nullptr;
         const float* r = nullptr;
-        liveSignal (recordSources[i], inputs, numInputs, l, r);
+        liveSignal (i, recordSources[i], inputs, numInputs, l, r);
 
-        // Descarta o começo (latência do plugin; entradas também a compensação). Mono: o writer de 1 canal
+        // Descarta o começo (recordSkipFor). Mono: o writer de 1 canal
         // ignora o segundo ponteiro.
         const int skip = juce::jmin (recordSkipRemaining[i], numSamples);
         recordSkipRemaining[i] -= skip;
@@ -843,7 +956,7 @@ void AudioEngine::mixTracks (const float* const* inputs, int numInputs, int numS
         const float* l = nullptr;
         const float* r = nullptr;
         if (b.live || b.armed || recordingThis)
-            liveSignal (recordingThis ? recordSources[i] : b.source, inputs, numInputs, l, r);
+            liveSignal (i, recordingThis ? recordSources[i] : b.source, inputs, numInputs, l, r);
         const bool meterLive = l != nullptr;
 
         float peak = 0.0f;
@@ -865,7 +978,7 @@ void AudioEngine::mixTracks (const float* const* inputs, int numInputs, int numS
         {
             const float* hl = nullptr;
             const float* hr = nullptr;
-            liveSignal (b.source, inputs, numInputs, hl, hr);
+            liveSignal (i, b.source, inputs, numInputs, hl, hr);
             if (hl != nullptr)
             {
                 juce::FloatVectorOperations::addWithMultiply (mixL, hl, b.gain, numSamples);

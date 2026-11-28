@@ -11,6 +11,8 @@
 #include "capture/LoopbackStream.h"
 #include "TestHelpers.h"
 
+#include <algorithm>
+#include <thread>
 #include <vector>
 
 namespace bb
@@ -42,11 +44,17 @@ namespace
         void processBlock (juce::AudioBuffer<float>& buffer, juce::MidiBuffer& midi) override
         {
             const int n = buffer.getNumSamples();
+            ++processCalls;
             for (const auto m : midi)
             {
                 const auto msg = m.getMessage();
                 if (msg.isNoteOn())
+                {
                     pending.push_back (position + m.samplePosition + latency);
+                    receivedNotes.push_back (msg.getNoteNumber());
+                }
+                if (msg.isAllNotesOff())
+                    ++allNotesOff;
             }
 
             for (auto it = pending.begin(); it != pending.end();)
@@ -78,18 +86,21 @@ namespace
         void getStateInformation (juce::MemoryBlock&) override {}
         void setStateInformation (const void*, int) override {}
 
+        std::vector<int> receivedNotes;   // notas que chegaram (depois do mapeamento do slot)
+        int allNotesOff = 0, processCalls = 0;
+
     private:
         const int latency;
         std::int64_t position = 0;
         std::vector<std::int64_t> pending; // só no teste: alocar aqui não importa
     };
 
-    // Faixa de bateria no slot 0 (o Harness põe a origem Bateria nele).
+    // Faixa de instrumento no slot 0 (o Harness põe um instrumento nele).
     RecordTargets targetsFor (DiskWriter* drum, int pluginLatency)
     {
         RecordTargets t;
         t.trackWriters[0] = drum;
-        t.pluginLatency = pluginLatency;
+        t.pluginLatency[0] = pluginLatency;
         return t;
     }
 
@@ -115,7 +126,7 @@ namespace
         return true;
     }
 
-    MidiEvent noteOn (int note)
+    MidiEvent noteOn (int note, int device = 1)
     {
         MidiEvent e;
         e.size = 3;
@@ -123,18 +134,29 @@ namespace
         e.data[1] = (std::uint8_t) note;
         e.data[2] = 100;
         e.timeSec = juce::Time::getMillisecondCounterHiRes() * 0.001;
+        e.device = (std::uint8_t) device;
         return e;
     }
 
+    // Faixa de instrumento no slot 0 escutando o dispositivo 1, sem "ouvir" (recebe MIDI só armada ou gravando).
     struct Harness
     {
         explicit Harness (int pluginLatency)
         {
-            engine.setPlugin (std::make_unique<ImpulsePlugin> (pluginLatency));
             engine.setMidiTiming (AudioEngine::MidiTiming::lowestLatency); // nota no início do bloco seguinte
             engine.audioDeviceAboutToStart (&device);
-            engine.setTrackSource (0, { tl::SourceKind::instrument });
+            addInstrument (0, pluginLatency);
             out.setSize (2, testBlock);
+        }
+
+        ImpulsePlugin& addInstrument (int slot, int latency, int midiDevice = 1)
+        {
+            auto plugin = std::make_unique<ImpulsePlugin> (latency);
+            auto& ref = *plugin;
+            engine.setTrackInstrument (slot, std::move (plugin));
+            engine.setTrackSource (slot, { tl::SourceKind::instrument });
+            engine.setTrackMidiInput (slot, midiDevice);
+            return ref;
         }
 
         ~Harness() { engine.audioDeviceStopped(); }
@@ -195,7 +217,7 @@ public:
             beginTest (L"MIDI x WAV alinhados (duas faixas de bateria, slots 0 e 4), latência do plugin " + juce::String (latency));
 
             Harness h (latency);
-            h.engine.setTrackSource (4, { tl::SourceKind::instrument });
+            h.addInstrument (4, latency);
             const auto dir = juce::File::getSpecialLocation (juce::File::tempDirectory);
             const auto file = dir.getChildFile ("backbeat-sync-" + juce::String (latency) + ".wav");
             const auto file2 = dir.getChildFile ("backbeat-sync-" + juce::String (latency) + "-b.wav");
@@ -209,6 +231,7 @@ public:
             h.runBlock(); // bloco antes de gravar
             auto targets = targetsFor (writer.get(), latency);
             targets.trackWriters[4] = writer2.get();
+            targets.pluginLatency[4] = latency;
             expect (h.engine.requestRecord (targets));
 
             // Notas chegam antes dos blocos 0, 3, 3 (duas no mesmo bloco) e 10 da gravação.
@@ -233,11 +256,12 @@ public:
             while (h.engine.popRecordedMidi (m))
                 if ((m.data[0] & 0xF0) == 0x90)
                     midiPositions.push_back (m.samplePos);
+            std::sort (midiPositions.begin(), midiPositions.end());
 
             int total = 0;
             const auto audioHits = impulsesInWav (file, total);
 
-            expectEquals ((int) midiPositions.size(), 4);
+            expectEquals ((int) midiPositions.size(), 8, L"4 notas em cada um dos 2 slots");
             expectEquals (total, 20 * testBlock - latency); // 20 blocos, menos o trecho compensado
             expectEquals ((int) midiPositions.front(), 0);
             expectEquals ((int) midiPositions.back(), 10 * testBlock);
@@ -262,7 +286,7 @@ public:
             auto writer = DiskWriter::createWav (file, testRate, 2, 24, 2.0, error);
             expect (h.engine.requestRecord (targetsFor (writer.get(), 0)));
             h.runBlock();
-            h.engine.setPlugin (nullptr);   // simula troca de plugin no meio da gravação
+            h.engine.setTrackInstrument (0, nullptr);   // simula troca de plugin no meio da gravação
             h.runBlock();
             h.runBlock();
             h.engine.requestStop();
@@ -486,29 +510,27 @@ public:
             expectWithinAbsoluteError (h.out.getSample (0, mid), 0.0f, 1.0e-6f, L"solo e mudo: mudo vence");
         }
 
-        beginTest (L"solo não cala a bateria");
+        beginTest (L"instrumento segue volume, solo e clip da faixa");
         {
             Harness h (0);
-            h.engine.setDrumBusGain (0.5f);
-            h.engine.setTrackSolo (5, true);      // slot vazio em solo
-            h.engine.setTrackSource (0, { tl::SourceKind::input, 0, -1 });
-            h.engine.setTrackMonitor (0, true);   // calada pelo solo do slot 5
-            h.runBlockWithInputs (twoInputs, 2);
-            h.engine.pushMidi (noteOn (38));
-            float maxOut = 0.0f;
-            for (int b = 0; b < 2; ++b)
+            h.engine.setTrackMonitor (0, true);
+            h.engine.setTrackGain (0, 0.5f);
+            const auto hit = [&]
             {
-                h.runBlockWithInputs (twoInputs, 2);
-                maxOut = juce::jmax (maxOut, h.out.getMagnitude (0, 0, testBlock));
-            }
-            expectWithinAbsoluteError (maxOut, 0.5f, 1.0e-6f, L"impulso da bateria × drumBusGain");
-            expectWithinAbsoluteError (h.engine.takeDrumBusPeak(), 0.5f, 1.0e-6f);
-            expect (! h.engine.takeDrumBusClip());
-            h.engine.setDrumBusGain (1.0f);
-            h.engine.pushMidi (noteOn (38));
-            for (int b = 0; b < 2; ++b)
-                h.runBlockWithInputs (twoInputs, 2);
-            expect (h.engine.takeDrumBusClip(), L"pico × volume >= 0,999: clip");
+                h.engine.pushMidi (noteOn (38));
+                float maxOut = 0.0f;
+                for (int b = 0; b < 2; ++b)
+                {
+                    h.runBlock();
+                    maxOut = juce::jmax (maxOut, h.out.getMagnitude (0, 0, testBlock));
+                }
+                return maxOut;
+            };
+            expectWithinAbsoluteError (hit(), 0.5f, 1.0e-6f, L"impulso do instrumento × volume da faixa");
+            expectWithinAbsoluteError (h.engine.takeTrackPeak (0), 1.0f, 1.0e-6f, L"medidor antes do fader");
+            expect (h.engine.takeTrackClip (0), L"pico >= 0,999: clip");
+            h.engine.setTrackSolo (5, true);   // outra faixa em solo cala o instrumento
+            expectEquals (hit(), 0.0f);
         }
 
         beginTest (L"monitor desligado não soma origem ao vivo");
@@ -533,9 +555,8 @@ public:
             h.runBlockWithInputs (twoInputs, 2);
             expectEquals (h.engine.takeTrackPeak (2), 0.0f, L"desarmada: sem medidor");
 
-            h.engine.setTrackSource (1, { tl::SourceKind::instrument, -1, -1 });   // Bateria armada
+            h.addInstrument (1, 0);   // instrumento armado
             h.engine.setTrackArmed (1, true);
-            h.engine.setDrumBusGain (0.0f);
             h.engine.pushMidi (noteOn (38));
             float drumPeak = 0.0f;
             for (int b = 0; b < 2; ++b)
@@ -544,7 +565,7 @@ public:
                 drumPeak = juce::jmax (drumPeak, h.engine.takeTrackPeak (1));
                 expectEquals (h.out.getMagnitude (0, testBlock), 0.0f, L"Bateria armada não soma no canal");
             }
-            expectWithinAbsoluteError (drumPeak, 1.0f, 1.0e-6f, L"medidor da Bateria armada");
+            expectWithinAbsoluteError (drumPeak, 1.0f, 1.0e-6f, L"medidor do instrumento armado");
         }
 
         beginTest (L"canal indisponível (left = -1) = silêncio");
@@ -710,6 +731,221 @@ public:
     }
 };
 
+// ---------------------------------------------------------------------------
+// Instrumento por faixa: MIDI marcado por dispositivo, roteado e mapeado por slot
+// ---------------------------------------------------------------------------
+
+class InstrumentTracksTest final : public juce::UnitTest
+{
+public:
+    InstrumentTracksTest() : juce::UnitTest (L"Instrumento por faixa", "engine") {}
+
+    static MappingTable remap (int from, int to)
+    {
+        auto t = MappingTable::identity();
+        t.noteTarget[(size_t) from] = (std::uint8_t) to;
+        return t;
+    }
+
+    void runTest() override
+    {
+        beginTest (L"dois slots no dispositivo 1 com mapeamentos diferentes; dispositivo 2 não recebe");
+        {
+            Harness h (0);
+            auto& a = h.addInstrument (2, 0);
+            auto& b = h.addInstrument (5, 0);
+            auto& other = h.addInstrument (7, 0, 2);
+            h.engine.setTrackMapping (2, remap (36, 38));
+            h.engine.setTrackMapping (5, remap (36, 42));
+            for (int slot : { 2, 5, 7 })
+                h.engine.setTrackMonitor (slot, true);
+            h.engine.pushMidi (noteOn (36));
+            h.runBlock();
+            expect (a.receivedNotes == std::vector<int> { 38 }, L"slot 2: 36 → 38");
+            expect (b.receivedNotes == std::vector<int> { 42 }, L"slot 5: 36 → 42");
+            expect (other.receivedNotes.empty(), L"slot no dispositivo 2 não recebe o dispositivo 1");
+            expect (other.processCalls > 0, L"mas roda (ouvindo)");
+
+            h.engine.pushMidi (noteOn (40, 2));
+            h.runBlock();
+            expect (other.receivedNotes == std::vector<int> { 40 }, L"dispositivo 2 chega no slot 7");
+            expectEquals ((int) a.receivedNotes.size(), 1);
+        }
+
+        beginTest (L"mapeamento que descarta a nota");
+        {
+            Harness h (0);
+            auto& a = h.addInstrument (3, 0);
+            auto t = MappingTable::identity();
+            t.noteTarget[36] = MappingTable::ignore;
+            h.engine.setTrackMapping (3, t);
+            h.engine.setTrackMonitor (3, true);
+            h.engine.pushMidi (noteOn (36));
+            h.engine.pushMidi (noteOn (38));
+            h.runBlock();
+            expect (a.receivedNotes == std::vector<int> { 38 });
+        }
+
+        beginTest (L"sem ouvir e desarmado: não recebe MIDI e não soa");
+        {
+            Harness h (0);
+            auto& a = h.addInstrument (4, 0);
+            h.engine.pushMidi (noteOn (38));
+            float maxOut = 0.0f;
+            for (int b = 0; b < 3; ++b)
+            {
+                h.runBlock();
+                maxOut = juce::jmax (maxOut, h.out.getMagnitude (0, 0, testBlock));
+            }
+            expect (a.receivedNotes.empty());
+            expectEquals (a.processCalls, 0, L"instrumento parado não roda");
+            expectEquals (maxOut, 0.0f);
+            expectEquals (h.engine.takeTrackPeak (4), 0.0f);
+        }
+
+        beginTest (L"armado sem ouvir gravando: WAV e MIDI do slot alinhados, mix sem nada dele");
+        {
+            constexpr int latency = 64;
+            Harness h (0);
+            h.addInstrument (5, latency);
+            h.engine.setTrackArmed (5, true);
+            const auto file = juce::File::getSpecialLocation (juce::File::tempDirectory).getChildFile ("backbeat-slot5.wav");
+            juce::String error;
+            auto writer = DiskWriter::createWav (file, testRate, 2, 24, 2.0, error);
+            expect (writer != nullptr, error);
+            if (writer == nullptr)
+                return;
+
+            RecordTargets t;
+            t.trackWriters[5] = writer.get();
+            t.pluginLatency[5] = latency;
+            expect (h.engine.requestRecord (t));
+            float maxOut = 0.0f;
+            for (int block = 0; block < 12; ++block)
+            {
+                if (block == 1 || block == 6)
+                    h.engine.pushMidi (noteOn (38));
+                h.runBlock();
+                maxOut = juce::jmax (maxOut, h.out.getMagnitude (0, 0, testBlock));
+            }
+            h.engine.requestStop();
+            h.runBlock();
+            expect (h.engine.takeResourcesReleased());
+            writer->finish();
+
+            std::vector<int> midi;
+            bool slotsOk = true;
+            TimedMidi m;
+            while (h.engine.popRecordedMidi (m))
+            {
+                slotsOk = slotsOk && m.slot == 5;
+                if ((m.data[0] & 0xF0) == 0x90)
+                    midi.push_back ((int) m.samplePos);
+            }
+            int total = 0;
+            const auto audio = impulsesInWav (file, total);
+            expect (slotsOk, L"MIDI gravado marcado com o slot 5");
+            expect (midi == std::vector<int> { testBlock, 6 * testBlock }, L"MIDI nas posições dos blocos");
+            expect (audio == midi, L"WAV alinhado ao MIDI do slot amostra a amostra");
+            expectEquals (total, 12 * testBlock - latency);
+            expectEquals (maxOut, 0.0f, L"armado sem ouvir não soa");
+            file.deleteFile();
+        }
+
+        beginTest (L"pushUiMidi chega no slot que escuta o dispositivo 0");
+        {
+            Harness h (0);
+            auto& pc = h.addInstrument (1, 0, 0);
+            auto& edrum = h.addInstrument (2, 0, 1);
+            h.engine.setTrackMonitor (1, true);
+            h.engine.setTrackMonitor (2, true);
+            h.engine.pushUiMidi (noteOn (45, 1));   // pushUiMidi força o dispositivo 0
+            h.runBlock();
+            expect (pc.receivedNotes == std::vector<int> { 45 });
+            expect (edrum.receivedNotes.empty());
+        }
+
+        beginTest (L"trocar o instrumento do slot 3 com o slot 1 tocando: slot 1 intacto, slot 3 em silêncio");
+        {
+            Harness h (0);
+            auto& one = h.addInstrument (1, 0);
+            auto& three = h.addInstrument (3, 0);
+            h.engine.setTrackMonitor (1, true);
+            h.engine.setTrackMonitor (3, true);
+            h.engine.setTrackGain (3, 0.5f);   // o slot 3 soa 0,5; o 1 soa 1,0
+
+            // Outra thread segura o lock do instrumento do slot 3 durante um bloco (como numa troca).
+            juce::WaitableEvent locked, release;
+            std::thread holder ([&]
+            {
+                const juce::ScopedLock sl (three.getCallbackLock());
+                locked.signal();
+                release.wait (5000);
+            });
+            locked.wait (5000);
+            h.engine.pushMidi (noteOn (38));
+            h.runBlock();
+            const float busyOut = h.out.getMagnitude (0, 0, testBlock);
+            release.signal();
+            holder.join();
+
+            expectWithinAbsoluteError (busyOut, 1.0f, 1.0e-6f, L"só o slot 1 soou");
+            expect (one.receivedNotes == std::vector<int> { 38 });
+            expect (three.receivedNotes.empty(), L"slot 3 ocupado: perde o bloco");
+
+            auto old = h.engine.setTrackInstrument (3, std::make_unique<ImpulsePlugin> (0));
+            expect (old.get() == &three, L"devolve o instrumento anterior");
+            h.engine.pushMidi (noteOn (38));
+            h.runBlock();
+            expectWithinAbsoluteError (h.out.getMagnitude (0, 0, testBlock), 1.5f, 1.0e-6f, L"os dois soam");
+        }
+
+        beginTest (L"pânico chega a todos os instrumentos (o parado, quando voltar a rodar)");
+        {
+            Harness h (0);
+            auto& a = h.addInstrument (1, 0);
+            auto& b = h.addInstrument (2, 0, 0);
+            auto& idle = h.addInstrument (3, 0, -1);
+            h.engine.setTrackMonitor (1, true);
+            h.engine.setTrackMonitor (2, true);
+            h.runBlock();
+            h.engine.panic();
+            h.runBlock();
+            expectEquals (a.allNotesOff, 16);
+            expectEquals (b.allNotesOff, 16);
+            expectEquals (idle.allNotesOff, 0);
+            h.engine.setTrackMonitor (3, true);
+            h.runBlock();
+            expectEquals (idle.allNotesOff, 16);
+            h.runBlock();
+            expectEquals (a.allNotesOff, 16, L"uma vez só");
+        }
+
+        beginTest (L"latência por slot");
+        {
+            Harness h (0);
+            h.addInstrument (6, 128);
+            expectEquals (h.engine.getTrackLatency (6), 128);
+            expectEquals (h.engine.getTrackLatency (7), 0);
+            RecordTargets t;
+            DiskWriter* fake = reinterpret_cast<DiskWriter*> (1);   // só a presença conta
+            tl::SourceKind kinds[tl::maxTracks] {};
+            t.trackWriters[0] = t.trackWriters[6] = t.trackWriters[8] = t.trackWriters[9] = fake;
+            kinds[0] = kinds[6] = tl::SourceKind::instrument;
+            kinds[8] = tl::SourceKind::input;
+            kinds[9] = tl::SourceKind::app;
+            t.pluginLatency[0] = 32;
+            t.pluginLatency[6] = 128;
+            t.pluginLatency[7] = 999;   // não grava: não conta
+            t.inputCompensation = 500;
+            expectEquals (recordSkipFor (t, kinds, 0), 32);
+            expectEquals (recordSkipFor (t, kinds, 6), 128);
+            expectEquals (recordSkipFor (t, kinds, 8), 628, L"entrada: compensação + maior latência");
+            expectEquals (recordSkipFor (t, kinds, 9), 128, L"programa: maior latência");
+        }
+    }
+};
+
 class AppSlotsTest final : public juce::UnitTest
 {
 public:
@@ -747,5 +983,6 @@ static RecordingSyncTest recordingSyncTest;
 static AppSlotsTest appSlotsTest;
 static TakeFilesTest takeFilesTest;
 static MixerTest mixerTest;
+static InstrumentTracksTest instrumentTracksTest;
 
 } // namespace bb

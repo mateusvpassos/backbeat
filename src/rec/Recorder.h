@@ -19,8 +19,8 @@ namespace bb
 //
 // Cada gravação vai direto para a pasta do take indicada por quem chamou, com:
 //   <stem>.wav    um por faixa armada (origem ao vivo antes do fader), 24 bits; mono só para entrada mono.
-//                 Todos com o mesmo início e tamanho, alinhados amostra a amostra com o .mid
-//   bateria.mid   notas que o plugin recebeu (depois do mapeamento), se alguma faixa grava a bateria
+//                 Todos do mesmo tamanho; o de instrumento alinhado amostra a amostra com o MIDI do slot
+//   bateria.mid   notas que o instrumento da 1ª faixa de instrumento gravando recebeu (depois do mapeamento)
 //   sessao.json   metadados (taxa, duração, perfil, kit, faixas gravadas, perdas)
 struct TrackRecordSpec
 {
@@ -38,7 +38,6 @@ public:
         double bpm = 120.0;            // andamento do metrônomo (vai para o .mid e o sessao.json)
         int beatsPerBar = 4;
         int countInBars = 0;           // compassos de contagem antes de começar
-        int pluginLatencySamples = 0;
         int inputCompensationSamples = 0;   // entradas: entrada + saída (+ ajuste fino), em amostras
         std::vector<TrackRecordSpec> tracks;   // faixas armadas (pelo menos uma)
     };
@@ -92,6 +91,9 @@ private:
 
     // Gravação em andamento: writers[k] grava currentMeta.tracks[k].
     std::vector<std::unique_ptr<DiskWriter>> writers;
+    std::vector<int> endPadding;   // silêncio que completa o fim de writers[k] (descartou mais do começo)
+    std::vector<int> latencies;    // latência compensada de currentMeta.tracks[k] (sessao.json)
+    int midiSlot = -1;             // slot cujo MIDI vai para o bateria.mid (-1 = nenhum instrumento)
     void finishAllWriters();
     juce::File currentFolder;
     tl::SamplePos currentTimelineStart = 0;

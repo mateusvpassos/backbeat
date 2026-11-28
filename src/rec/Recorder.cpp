@@ -175,10 +175,36 @@ bool Recorder::startRecording (const juce::File& takeDir, const Metadata& meta, 
     recordSampleRate = sr;
 
     RecordTargets targets;
+    tl::SourceKind kinds[tl::maxTracks] {};
+    midiSlot = -1;
     for (size_t k = 0; k < meta.tracks.size(); ++k)
-        targets.trackWriters[meta.tracks[k].slot] = writers[k].get();
-    targets.pluginLatency = meta.pluginLatencySamples;
+    {
+        const auto& spec = meta.tracks[k];
+        targets.trackWriters[spec.slot] = writers[k].get();
+        kinds[spec.slot] = spec.source.kind;
+        if (spec.source.kind == tl::SourceKind::instrument)
+        {
+            targets.pluginLatency[spec.slot] = engine.getTrackLatency (spec.slot);
+            if (midiSlot < 0)
+                midiSlot = spec.slot;
+        }
+    }
     targets.inputCompensation = meta.inputCompensationSamples;
+
+    // Cada faixa descarta um começo diferente (recordSkipFor): o fim é completado para igualar os tamanhos.
+    endPadding.clear();
+    latencies.clear();
+    // Referência: o menor começo descartado (programas e nenhuma descartam a maior latência, então só
+    // instrumentos ficam abaixo dela; um take só de entradas completa a compensação inteira).
+    const int maxLatency = maxRecordedInstrumentLatency (targets, kinds);
+    int minSkip = maxLatency;
+    for (const auto& spec : meta.tracks)
+        minSkip = juce::jmin (minSkip, recordSkipFor (targets, kinds, spec.slot));
+    for (const auto& spec : meta.tracks)
+    {
+        endPadding.push_back (recordSkipFor (targets, kinds, spec.slot) - minSkip);
+        latencies.push_back (spec.source.kind == tl::SourceKind::instrument ? targets.pluginLatency[spec.slot] : maxLatency);
+    }
     targets.countInBeats = juce::jmax (0, meta.countInBars) * juce::jmax (1, meta.beatsPerBar);
     targets.timelineStart = timelineStart;
 
@@ -224,24 +250,24 @@ void Recorder::finishRecording()
 {
     drainRecordedMidi();
 
-    // Entradas foram gravadas adiantadas: completa o fim com o mesmo tanto de silêncio para terem o mesmo
-    // tamanho das outras. A thread de áudio já largou os writers: aqui a escrita é só desta thread.
+    // Faixas que descartaram mais do começo (entradas, latências diferentes) foram gravadas adiantadas:
+    // completa o fim com o mesmo tanto de silêncio para terem o mesmo tamanho das outras. A thread de áudio
+    // já largou os writers: aqui a escrita é só desta thread.
     // Fecha antes de medir: getWrittenSamples só conta o que a thread de disco já gravou.
     const int compensation = juce::jmax (0, currentMeta.inputCompensationSamples);
-    std::int64_t lengthSamples = 0;     // tamanho dos WAVs (entradas já completadas)
+    std::int64_t lengthSamples = 0;     // tamanho dos WAVs (já completados)
     std::int64_t capturedSamples = 0;   // o que veio do áudio (sem o silêncio do fim): 0 = parou antes de começar
     std::uint64_t droppedAudio = 0;
     for (size_t k = 0; k < writers.size(); ++k)
     {
-        const bool input = currentMeta.tracks[k].source.kind == tl::SourceKind::input;
-        if (input)
-            for (int left = compensation; left > 0; left -= 4096)
-                writers[k]->writeSilence (juce::jmin (4096, left));
+        const int pad = k < endPadding.size() ? endPadding[k] : 0;
+        for (int left = pad; left > 0; left -= 4096)
+            writers[k]->writeSilence (juce::jmin (4096, left));
         writers[k]->finish();
         droppedAudio += writers[k]->getDroppedSamples();
         const auto written = (std::int64_t) writers[k]->getWrittenSamples();
         lengthSamples = juce::jmax (lengthSamples, written);
-        capturedSamples = juce::jmax (capturedSamples, written - (input ? compensation : 0));
+        capturedSamples = juce::jmax (capturedSamples, written - pad);
     }
     writers.clear();
     const double duration = (double) lengthSamples / recordSampleRate;
@@ -267,6 +293,8 @@ void Recorder::finishRecording()
 
     for (const auto& r : recorded)
     {
+        if ((int) r.slot != midiSlot)
+            continue;   // por enquanto só a 1ª faixa de instrumento vira .mid
         TakeEvent e;
         e.timeSec = (double) r.samplePos / recordSampleRate;
         e.size = r.size;
@@ -306,8 +334,10 @@ void Recorder::finishRecording()
         t->setProperty ("arquivo", "bateria.mid");
         tracks.add (juce::var (t));
     }
-    for (const auto& spec : currentMeta.tracks)
+    for (size_t k = 0; k < currentMeta.tracks.size(); ++k)
     {
+        const auto& spec = currentMeta.tracks[k];
+        const int latency = k < latencies.size() ? latencies[k] : 0;
         auto* t = new juce::DynamicObject();
         t->setProperty ("tipo", "audio");
         t->setProperty ("faixa", spec.trackId);
@@ -329,11 +359,11 @@ void Recorder::finishRecording()
             }
             case tl::SourceKind::app:
                 t->setProperty ("processo", spec.source.appExe);
-                t->setProperty ("latenciaPluginCompensadaAmostras", currentMeta.pluginLatencySamples);
+                t->setProperty ("latenciaPluginCompensadaAmostras", latency);
                 break;
             case tl::SourceKind::instrument:
                 t->setProperty ("plugin", currentMeta.plugin);
-                t->setProperty ("latenciaPluginCompensadaAmostras", currentMeta.pluginLatencySamples);
+                t->setProperty ("latenciaPluginCompensadaAmostras", latency);
                 break;
             case tl::SourceKind::none:
                 break;

@@ -90,6 +90,11 @@ private:
     juce::StringArray inputChannelNames() const;   // pelo índice do canal do dispositivo; "" = inativo
     void updateInputCaptions();
     void syncEngineTracks();                // faixas da timeline -> canais de faixa do motor (slot i = faixa i)
+    void applyInstrumentRouting();          // entrada MIDI e mapeamento das faixas de instrumento
+    int firstInstrumentSlot() const;
+    juce::AudioPluginInstance* drumPlugin() const;   // plugin da página Bateria (no slot da 1ª faixa de instrumento)
+    std::unique_ptr<juce::AudioPluginInstance> takeDrumPlugin();
+    void setDrumPlugin (std::unique_ptr<juce::AudioPluginInstance>);
     void updateCompensationInfo();
     int inputCompensationSamples() const;
     juce::File recordingsDirectory() const;
@@ -195,6 +200,8 @@ private:
     MidiInputRouter midiRouter { engine };
     PluginHost pluginHost;
     std::unique_ptr<PluginWindow> pluginWindow;
+    std::unique_ptr<juce::AudioPluginInstance> parkedPlugin;   // sem faixa de instrumento (pluginSlot = -1)
+    int pluginSlot = -1;                                       // slot do motor com o plugin da página Bateria
     juce::File pluginFile;
     juce::String pluginName { "sem plugin" };
     std::unique_ptr<juce::FileChooser> fileChooser;

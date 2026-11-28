@@ -77,13 +77,14 @@ void MidiInputRouter::handleIncomingMidiMessage (juce::MidiInput*, const juce::M
     // se vier zerado, usa o horário atual.
     e.timeSec = m.getTimeStamp() > 0.0 ? m.getTimeStamp() : juce::Time::getMillisecondCounterHiRes() * 0.001;
 
+    // O motor aplica o mapeamento de cada faixa que escuta este dispositivo: vai cru, marcado.
+    e.device = (std::uint8_t) deviceIndex;
+    engine.pushMidi (e);
+
+    // Monitor recebe a mensagem crua (para aprender a nota do pad) e o resultado do mapeamento exibido
+    // (o perfil que a página Bateria edita; só para mostrar).
     MidiEvent out = e;
     const bool keep = mapping.load().apply (out);
-
-    if (keep)
-        engine.pushMidi (out);
-
-    // Monitor recebe a mensagem crua (para aprender a nota do pad) e o resultado do mapeamento.
     e.mapped = keep ? (std::int16_t) (size >= 3 ? ((raw[0] & 0xF0) == 0xB0 ? out.data[2] : out.data[1]) : 0)
                     : (std::int16_t) -1;
     monitorQueue.push (e); // se a UI estiver atrasada e a fila encher, só perde a exibição
