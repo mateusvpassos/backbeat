@@ -326,12 +326,12 @@ MainComponent::MainComponent (bool previewOnly)
     loadMixerSettings();
     loadMetronomeSettings();
 
-    // Tela Tocar (lÃª as configuraÃ§Ãµes tocar.*, por isso depois do settings.load()).
+    // Tela Tocar (lê as configurações tocar.*, por isso depois do settings.load()).
     PlayContext playContext { engine, rack, projectEditor, settings, *this,
                               [this] { createPlayTrack(); },
                               [this]
                               {
-                                  captureInstrumentStates();   // som, kit e knobs do instrumento vÃ£o para o projeto
+                                  captureInstrumentStates();   // som, kit e knobs do instrumento vão para o projeto
                                   project.scheduleSave();
                               },
                               [this] (const juce::String& text, bool isError) { setStatus (text, isError); },
@@ -1521,7 +1521,7 @@ void MainComponent::setMode (Mode m)
         return;
 
     mode = m;
-    releaseHeldKeys();   // teclas do perfil seguradas (a tela Tocar tem o prÃ³prio mapa de teclas)
+    releaseHeldKeys();   // teclas do perfil seguradas (a tela Tocar tem o próprio mapa de teclas)
     settings.set ("ui", "modo", modeId (m));
     settings.save();
     rail.setActiveMode (m);
@@ -1853,7 +1853,7 @@ bool MainComponent::keyPressed (const juce::KeyPress& key)
     if (mode == Mode::gravar && timeline->handleShortcut (key))
         return true;
 
-    // Tela Tocar: o teclado do PC Ã© o mapa do Overtone (notas, pads 1-8, Z/X); as teclas de nota do perfil ficam mudas.
+    // Tela Tocar: o teclado do PC é o mapa do Overtone (notas, pads 1-8, Z/X); as teclas de nota do perfil ficam mudas.
     if (mode == Mode::tocar && playPage != nullptr && playPage->handleKeyPressed (key))
         return true;
 
@@ -2667,22 +2667,35 @@ void MainComponent::createInstrumentTrack()
     setStatus (L"Faixa de instrumento criada: escolha a entrada MIDI e o plugin.");
 }
 
-// BotÃ£o "Criar faixa de instrumento" da tela Tocar: faixa nova com o Sons Backbeat, jÃ¡ ouvindo.
+// Botão "Criar faixa de instrumento" da tela Tocar: faixa nova com o Sons Backbeat, já ouvindo.
 void MainComponent::createPlayTrack()
 {
-    const auto before = projectEditor.project().tracks.size();
-    createInstrumentTrack();
-    const auto& tracks = projectEditor.project().tracks;
-    if (tracks.size() == before)
-        return;   // nÃ£o criou (parado/limite): a mensagem jÃ¡ foi dada
-    const auto id = tracks.back().id;
-    changeInstrument (id, builtin::sons);
-    projectEditor.apply (L"Ouvir", [id] (tl::Project& p)
+    if (! transportIdle())
     {
-        auto* t = tl::findTrack (p, id);
-        return t != nullptr && t->source.canMonitor() && ! t->monitor && (t->monitor = true, true);
-    });
+        setStatus (L"Pare a reprodução ou a gravação para criar uma faixa.", true);
+        return;
+    }
+    if (! ensureProject())
+        return;
+    // Um passo só no desfazer: faixa + Sons Backbeat + ouvir ligado.
+    juce::String id;
+    const auto source = tl::instrumentSource();
+    if (! projectEditor.apply (L"Nova faixa", [&] (tl::Project& p)
+    {
+        id = tl::addTrack (p, source, tl::sourceDefaultName (source));
+        if (id.isEmpty())
+            return false;
+        if (auto* t = tl::findTrack (p, id))
+            t->instrument.pluginPath = builtin::sons;
+        tl::setTrackMonitor (p, id, true);
+        return true;
+    }))
+    {
+        setStatus (L"Limite de " + juce::String (tl::maxTracks) + L" faixas: apague uma faixa para criar outra.", true);
+        return;
+    }
     projectEditor.dispatchPendingMessages();
+    selectEditedTrack (id);
     if (playPage != nullptr)
         playPage->refresh();
 }

@@ -9,10 +9,11 @@ namespace bb
 
 // Knob rotativo da família: arrastar na vertical muda o valor (Shift = fino), roda do mouse também, duplo clique
 // volta ao padrão. Mostra o anel de valor, o valor e o rótulo.
-class Knob final : public juce::Component, public juce::SettableTooltipClient
+class Knob final : public juce::Component, public juce::SettableTooltipClient, private juce::Timer
 {
 public:
     Knob();
+    ~Knob() override;
 
     void setLabel (const juce::String&);
     // Faixa de valores (com skew, se quiser) e o padrão do duplo clique.
@@ -39,6 +40,7 @@ public:
 
 private:
     void changeTo (double normalized);
+    void timerCallback() override;   // fim de um gesto da roda: onDragEnd uma vez
 
     juce::String label;
     juce::NormalisableRange<double> range { 0.0, 1.0 };
@@ -47,6 +49,7 @@ private:
     bool active = true, dragging = false;
     double dragStart = 0.0;
     int dragStartY = 0;
+    bool wheelPending = false;
 };
 
 } // namespace bb

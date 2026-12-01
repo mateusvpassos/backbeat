@@ -85,6 +85,8 @@ Clip* findClip (Project&, const juce::String& clipId, Track** owner = nullptr);
 const Track* findTrack (const Project&, const juce::String& trackId);
 const Clip* findClip (const Project&, const juce::String& clipId);
 juce::String addTrack (Project&, const Source&, const juce::String& name);   // "" se já há maxTracks; monitor = false
+// Liga/desliga "ouvir" da faixa (só origens que podem ser ouvidas). false = nada mudou.
+bool setTrackMonitor (Project&, const juce::String& trackId, bool on);
 bool setTrackSource (Project&, const juce::String& trackId, const Source&);   // monitor desliga; desarma se none
 bool removeTrack (Project&, const juce::String& trackId);
 bool placeClip (Project&, const juce::String& trackId, Clip clip);    // sobrescreve [start, start+length)

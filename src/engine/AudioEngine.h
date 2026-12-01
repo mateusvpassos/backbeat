@@ -152,7 +152,12 @@ public:
     {
         e.device = 0;
         if (! uiMidiQueue.push (e))
+        {
             droppedMidi.fetch_add (1, std::memory_order_relaxed);
+            // perdeu uma nota endereçada (talvez um note-off): o slot solta tudo em vez de deixar nota presa
+            if (juce::isPositiveAndBelow ((int) e.targetSlot, tl::maxTracks))
+                instruments[e.targetSlot].panicRequest.store (true);
+        }
     }
     void playNote (int note, int velocity, bool on) noexcept;   // teclado do PC e pads: dispositivo 0
     // Botão "testar" da janela de mapeamento: só o slot em audição recebe (qualquer entrada MIDI, sem mapeamento).

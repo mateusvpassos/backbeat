@@ -54,7 +54,7 @@ private:
     class PadButton;
     class SoundList;
     struct Stepper;
-    struct Held { int slot = -1; std::vector<int> notes; int litNote = -1; };
+    struct Held { juce::String trackId; std::vector<int> notes; int litNote = -1; };   // soltar resolve o id de novo (faixa sumiu: nada)
 
     enum class PadMode { bateria, acordes, funcoes };
     static constexpr int numKnobs = 8;
@@ -84,6 +84,7 @@ private:
 
     // notas
     void sendNote (int slot, int note, int velocity, bool on);
+    void releaseHeld (const Held&);
     void noteFromKeyboard (int note, bool on);
     void padDown (int pad);
     void padUp (int pad);
@@ -117,7 +118,7 @@ private:
     juce::ComboBox trackCombo;
     juce::TextButton createTrackButton { "Criar faixa de instrumento" }, listenButton { "Ligar ouvir" };
     juce::StringArray trackComboIds, padTrackIds;
-    juce::String trackSignature;
+    juce::String trackSignature, listenTrackId;   // listenTrackId: faixa que o botao "Ligar ouvir" liga
 
     // Sons
     std::unique_ptr<SoundList> sounds;

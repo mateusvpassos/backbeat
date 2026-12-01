@@ -466,7 +466,7 @@ void TimelineView::toggleMonitor (const juce::String& trackId)
     editor.apply (L"Ouvir", [&] (tl::Project& p)
     {
         auto* t = tl::findTrack (p, trackId);
-        return t != nullptr && t->source.canMonitor() && (t->monitor = ! t->monitor, true);
+        return t != nullptr && tl::setTrackMonitor (p, trackId, ! t->monitor);
     });
 }
 

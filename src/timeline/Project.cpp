@@ -123,6 +123,15 @@ juce::String addTrack (Project& p, const Source& source, const juce::String& nam
     return p.tracks.back().id;
 }
 
+bool setTrackMonitor (Project& p, const juce::String& trackId, bool on)
+{
+    auto* t = findTrack (p, trackId);
+    if (t == nullptr || ! t->source.canMonitor() || t->monitor == on)
+        return false;
+    t->monitor = on;
+    return true;
+}
+
 bool setTrackSource (Project& p, const juce::String& trackId, const Source& source)
 {
     auto* t = findTrack (p, trackId);

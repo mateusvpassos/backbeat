@@ -20,6 +20,22 @@ Knob::Knob()
     setWantsKeyboardFocus (false);
 }
 
+Knob::~Knob()
+{
+    stopTimer();
+}
+
+void Knob::timerCallback()
+{
+    stopTimer();
+    if (wheelPending)
+    {
+        wheelPending = false;
+        if (onDragEnd)
+            onDragEnd();
+    }
+}
+
 void Knob::setLabel (const juce::String& text)
 {
     label = text;
@@ -98,12 +114,13 @@ void Knob::mouseDoubleClick (const juce::MouseEvent&)
 
 void Knob::mouseWheelMove (const juce::MouseEvent& e, const juce::MouseWheelDetails& w)
 {
-    const double step = e.mods.isShiftDown() ? 0.005 : 0.02;
     if (w.deltaY == 0.0f)
         return;
-    changeTo (getNormalized() + (w.deltaY > 0.0f ? step : -step));
-    if (onDragEnd)
-        onDragEnd();
+    // proporcional ao giro (um clique da roda ~ 0,2): Shift = fino; grava uma vez, quando o gesto para
+    const double scale = e.mods.isShiftDown() ? 0.025 : 0.1;
+    changeTo (getNormalized() + (double) w.deltaY * scale * (w.isReversed ? -1.0 : 1.0));
+    wheelPending = true;
+    startTimer (300);
 }
 
 void Knob::paint (juce::Graphics& g)

@@ -222,12 +222,8 @@ PlayPage::PlayPage (PlayContext context) : ctx (std::move (context))
     listenButton.setTooltip (L"Liga \"ouvir\" nesta faixa");
     listenButton.onClick = [this]
     {
-        const auto id = trackId;
-        ctx.editor.apply (L"Ouvir", [id] (tl::Project& p)
-        {
-            auto* t = tl::findTrack (p, id);
-            return t != nullptr && t->source.canMonitor() && ! t->monitor && (t->monitor = true, true);
-        });
+        const auto id = listenTrackId;
+        ctx.editor.apply (L"Ouvir", [id] (tl::Project& p) { return tl::setTrackMonitor (p, id, true); });
     };
     trackCombo.onChange = [this]
     {
@@ -588,10 +584,27 @@ void PlayPage::refresh()
     trackCombo.setVisible (hasTrack);
     noTrackLabel.setVisible (! hasTrack);
     createTrackButton.setVisible (! hasTrack);
-    const bool warn = main != nullptr && ! main->listening;
-    warnLabel.setVisible (warn);
-    listenButton.setVisible (warn);
-    warnLabel.setText (L"\"Ouvir\" desligado: a faixa não soa.", juce::dontSendNotification);
+    // Aviso: a faixa tocada, ou a dos pads (modo Bateria), com "ouvir" desligado não soa.
+    const auto* padsItem = find (padsTrackId);
+    juce::String warnText;
+    listenTrackId = {};
+    if (main != nullptr && ! main->listening)
+    {
+        warnText = L"\"Ouvir\" desligado: a faixa não soa.";
+        listenTrackId = main->id;
+    }
+    else if (padMode == PadMode::bateria && padsItem != nullptr && ! padsItem->listening)
+    {
+        warnText = L"\"Ouvir\" desligado na faixa dos pads: " + padsItem->name + L" não soa.";
+        listenTrackId = padsItem->id;
+    }
+    warnLabel.setVisible (warnText.isNotEmpty());
+    listenButton.setVisible (warnText.isNotEmpty());
+    if (warnLabel.getText() != warnText)
+    {
+        warnLabel.setText (warnText, juce::dontSendNotification);
+        resized();
+    }
 
     rebuildSounds();
     updateKnobs();
@@ -793,19 +806,27 @@ void PlayPage::sendNote (int slot, int note, int velocity, bool on)
         ctx.engine.pushTargetedNote (slot, note, velocity, on);
 }
 
+void PlayPage::releaseHeld (const Held& h)
+{
+    const int slot = slotOfTrack (h.trackId);   // faixa apagada nesse meio tempo: nada a soltar
+    if (slot < 0)
+        return;
+    for (int n : h.notes)
+        sendNote (slot, n, 0, false);
+}
+
 void PlayPage::noteFromKeyboard (int note, bool on)
 {
     if (on)
     {
         const int slot = mainSlot();
         const int played = play::playedNote (note, 0, transpose);
-        mouseHeld = { slot, { played }, note };
+        mouseHeld = { trackId, { played }, note };
         sendNote (slot, played, currentVelocity(), true);
     }
     else
     {
-        for (int n : mouseHeld.notes)
-            sendNote (mouseHeld.slot, n, 0, false);
+        releaseHeld (mouseHeld);
         mouseHeld = {};
     }
 }
@@ -862,23 +883,26 @@ void PlayPage::padDown (int pad)
     }
 
     Held h;
+    int slot = -1;
     if (padMode == PadMode::bateria)
     {
-        h.slot = padSlot();
+        h.trackId = padsTrackId;
+        slot = padSlot();
         if (const int note = padNoteFor (pad); note >= 0)
             h.notes.push_back (note);
     }
     else
     {
-        h.slot = mainSlot();
+        h.trackId = trackId;
+        slot = mainSlot();
         for (int n : play::chordForPad (pad, chordKey, chordMinor))
             h.notes.push_back (play::playedNote (n, octave, transpose));
     }
-    if (h.slot < 0)
+    if (slot < 0)
         return;
     const int velocity = padMode == PadMode::acordes ? play::chordVelocity (currentVelocity()) : currentVelocity();
     for (int n : h.notes)
-        sendNote (h.slot, n, velocity, true);
+        sendNote (slot, n, velocity, true);
     padHeld[(size_t) pad] = std::move (h);
 }
 
@@ -887,8 +911,7 @@ void PlayPage::padUp (int pad)
     if (! juce::isPositiveAndBelow (pad, play::numPads))
         return;
     auto& h = padHeld[(size_t) pad];
-    for (int n : h.notes)
-        sendNote (h.slot, n, 0, false);
+    releaseHeld (h);
     h = {};
 }
 
@@ -1006,7 +1029,7 @@ bool PlayPage::handleKeyPressed (const juce::KeyPress& key)
     {
         const int base = play::pcBaseNote + semitone;
         const int slot = mainSlot();
-        Held h { slot, { play::playedNote (base, octave, transpose) }, base + octave * 12 };
+        Held h { trackId, { play::playedNote (base, octave, transpose) }, base + octave * 12 };
         sendNote (slot, h.notes.front(), currentVelocity(), true);
         keyboard.setLit (h.litNote, true);
         heldKeys[code] = std::move (h);
@@ -1033,8 +1056,7 @@ void PlayPage::handleKeyStateChanged()
     {
         if (! juce::KeyPress::isKeyCurrentlyDown (it->first))
         {
-            for (int n : it->second.notes)
-                sendNote (it->second.slot, n, 0, false);
+            releaseHeld (it->second);
             keyboard.setLit (it->second.litNote, false);
             it = heldKeys.erase (it);
         }
@@ -1077,8 +1099,7 @@ void PlayPage::releaseAll()
     keyboard.releaseAll();
     for (auto& [code, h] : heldKeys)
     {
-        for (int n : h.notes)
-            sendNote (h.slot, n, 0, false);
+        releaseHeld (h);
         keyboard.setLit (h.litNote, false);
     }
     heldKeys.clear();
@@ -1095,6 +1116,8 @@ void PlayPage::releaseAll()
 
 void PlayPage::timerCallback()
 {
+    handleKeyStateChanged();   // tecla solta com a janela sem foco (alt-tab, popup) nao chega por keyStateChanged
+
     for (int i = 0; i < play::numPads; ++i)
     {
         auto& f = padFlash[(size_t) i];
