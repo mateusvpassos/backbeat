@@ -1,6 +1,6 @@
 # Backbeat Studio
 
-Backbeat Studio: app de música para Windows: bateria, gravação e, nas próximas fases, teclado, looper e prática. Faixas de instrumento (entrada MIDI + plugin VST3, feito para o **Steven Slate Drums 5** mas aceita qualquer VST3) tocam pelo ASIO da sua interface, com o menor atraso possível. Junto, captura o áudio de programas (navegador, Spotify...) sem cabo virtual e grava tudo em faixas alinhadas amostra a amostra, prontas para abrir numa DAW.
+Backbeat Studio: app de música para Windows: bateria, teclado (modo Tocar), gravação e, nas próximas fases, looper e prática. Faixas de instrumento (entrada MIDI + plugin VST3, feito para o **Steven Slate Drums 5** mas aceita qualquer VST3) tocam pelo ASIO da sua interface, com o menor atraso possível. Junto, captura o áudio de programas (navegador, Spotify...) sem cabo virtual e grava tudo em faixas alinhadas amostra a amostra, prontas para abrir numa DAW.
 
 C++20 / JUCE 8 / CMake. Interface em português do Brasil.
 
@@ -11,11 +11,16 @@ C++20 / JUCE 8 / CMake. Interface em português do Brasil.
 - Windows 10 2004 ou mais novo (a captura por processo usa o loopback do WASAPI dessa versão)
 - Interface de áudio com driver **ASIO**
 - Bateria eletrônica ou teclado com saída MIDI (USB), ou só o teclado do PC
-- Um plugin **VST3** de instrumento, por exemplo de bateria (o SSD5 não acompanha o Backbeat)
+- Opcional: um plugin **VST3** de instrumento, por exemplo de bateria (o SSD5 não acompanha o Backbeat). O Backbeat já traz dois instrumentos próprios, **Sons Backbeat** e **Bateria Backbeat**
 
 ## Recursos
 
-- **Modos e transporte:** trilho lateral com os modos Tocar, Bateria, Gravar, Looper e Praticar (por enquanto só Bateria e Gravar funcionam); `Ctrl+1` a `Ctrl+5` trocam de modo. A barra de transporte (voltar, tocar, gravar, relógio, andamento, metrônomo, contagem, VU) fica fixa no rodapé em todos os modos.
+- **Modos e transporte:** trilho lateral com os modos Tocar, Bateria, Gravar, Looper e Praticar (por enquanto funcionam Tocar, Bateria e Gravar; Looper e Praticar ainda não); `Ctrl+1` a `Ctrl+5` trocam de modo. A barra de transporte (voltar, tocar, gravar, relógio, andamento, metrônomo, contagem, VU) fica fixa no rodapé em todos os modos.
+- **Instrumentos embutidos** (sem plugin, aparecem primeiro no **Instrumento ▸** da faixa):
+  - **Sons Backbeat** (`builtin:sons`): 27 sons do Overtone (18 sintetizados + 9 gravados: pianos, órgão de tubos, violão, baixo, vibrafone, harpa, sax...), com filtro, ressonância, ataque, release, vibrato, reverb e delay sincronizado ao andamento do projeto.
+  - **Bateria Backbeat** (`builtin:bateria`): 23 peças, kits Acústico, Eletrônico, 808 e Lo-fi, mapa General MIDI (a caixa fantasma é a nota 38 com força baixa).
+  - Os sons gravados ficam em `samples\` ao lado do executável (CC0, ver [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md)); carregam numa thread própria e, enquanto carregam, o som toca em síntese.
+- **Modo Tocar:** escolha a faixa de instrumento e toque direto nela. Lista de sons, kits ou **Abrir plugin** (VST3), 8 knobs (Volume da faixa e os 7 do Sons Backbeat; CC70-77 de um controlador Master25 os movem), pads em três modos (Bateria, Acordes, Funções, com faixa própria para os pads), teclado na tela de 25 a 88 teclas e teclado do PC (`A W S E D F T G Y H U J K O L P Ç`, `Z`/`X` oitava, `1`-`8` pads) só enquanto a tela está aberta. Oitava, transpor, sustain e curva de força. A nota só soa se a faixa está com **ouvir** ou armada.
 - **Faixas de instrumento:** cada faixa de instrumento tem a sua entrada MIDI (um dispositivo, **Teclado do PC e pads** ou nenhuma), o seu próprio plugin VST3 (uma instância por faixa) e o seu perfil de mapeamento (**Nenhum** = as notas chegam como vieram; o teclado do PC nunca é mapeado). Recebe MIDI quando está armada ou com **ouvir**, e só soa com **ouvir**. Até 8 dispositivos MIDI abertos ao mesmo tempo, os das faixas. Nada soa sem uma faixa configurada (só o metrônomo): projeto novo começa sem faixas e toda faixa nova nasce com **ouvir** desligado. O estado de cada plugin fica no projeto. **Trocar plugin** (página Bateria) e **Instrumento ▸** (menu da faixa) listam os .vst3 instalados (`Common Files\VST3`, a pasta VST3 do usuário e as pastas que você adicionar em **Adicionar pasta de VST3...**) ou abrem outro arquivo; a troca aparece no desfazer como **Trocar instrumento**. Mostra latência, CPU, falhas e VU.
 - **Página Bateria:** escolha a faixa de instrumento (seletor de faixa) e edite a entrada MIDI, o plugin, o perfil, o mapeamento, os pads e o teclado do PC dela; o volume é o da faixa. Entrada MIDI e plugin ficam travados enquanto toca ou grava.
 - **Mapeamento** (janela **Mapeamento...**, da faixa escolhida):
