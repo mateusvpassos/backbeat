@@ -26,9 +26,11 @@ Pos phase (Pos t, Pos anchor, Pos length) noexcept
 
 Pos closeFirstLength (Pos recorded, bool sync, double bpm, int beatsPerBar, double sampleRate)
 {
-    if (sync)
+    if (sampleRate <= 0.0)
+        return std::max<Pos> (1, recorded);   // sem taxa não há como medir segundos nem compassos
+    if (sync && bpm > 0.0)   // BPM inválido: tamanho livre
     {
-        const Pos bar = std::max<Pos> (1, std::llround (60.0 / bpm * beatsPerBar * sampleRate));
+        const Pos bar = std::max<Pos> (1, std::llround (60.0 / bpm * std::max (1, beatsPerBar) * sampleRate));
         const Pos bars = std::max<Pos> (1, std::llround (double (recorded) / double (bar)));
         return bars * bar;
     }
@@ -37,7 +39,9 @@ Pos closeFirstLength (Pos recorded, bool sync, double bpm, int beatsPerBar, doub
 
 Pos snapTrimLength (Pos len, bool sync, double bpm, double sampleRate)
 {
-    if (sync)
+    if (sampleRate <= 0.0)
+        return std::max<Pos> (1, len);
+    if (sync && bpm > 0.0)
     {
         const Pos beat = std::max<Pos> (1, std::llround (60.0 / bpm * sampleRate));
         return std::max<Pos> (1, std::llround (double (len) / double (beat))) * beat;

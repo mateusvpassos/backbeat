@@ -26,6 +26,10 @@ public:
         expectEquals (phase (810, 0, 400), Pos (10));
         expectEquals (phase (810, 100, 400), Pos (310));
         expectEquals (phase (5, 100, 400), Pos (305));
+        expectEquals (nextBoundary (1000, 100, 0), Pos (100), "tamanho 0: a âncora");
+        expectEquals (nextBoundary (1000, 100, -400), Pos (100), "tamanho negativo: a âncora");
+        expectEquals (phase (810, 0, 0), Pos (0));
+        expectEquals (phase (810, 0, -400), Pos (0));
 
         beginTest (L"fechar o primeiro loop");
         expectEquals (closeFirstLength (130000, true, 120.0, 4, 48000.0), Pos (96000));
@@ -33,6 +37,11 @@ public:
         expectEquals (closeFirstLength (10000, true, 120.0, 4, 48000.0), Pos (96000));
         expectEquals (closeFirstLength (5000, false, 120.0, 4, 48000.0), Pos (12000));
         expectEquals (closeFirstLength (50000, false, 120.0, 4, 48000.0), Pos (50000));
+        expectEquals (closeFirstLength (50000, true, 0.0, 4, 48000.0), Pos (50000), "BPM 0: livre");
+        expectEquals (closeFirstLength (5000, true, -120.0, 4, 48000.0), Pos (12000), "BPM negativo: livre");
+        expectEquals (closeFirstLength (130000, true, 120.0, 0, 48000.0), Pos (120000), "compasso 0 vira 1 tempo");
+        expectEquals (closeFirstLength (5000, true, 120.0, 4, 0.0), Pos (5000), "taxa 0: o gravado");
+        expectEquals (closeFirstLength (0, false, 120.0, 4, -1.0), Pos (1));
 
         beginTest (L"encaixar o tamanho ao aparar");
         expectEquals (snapTrimLength (30000, true, 120.0, 48000.0), Pos (24000));
@@ -40,6 +49,9 @@ public:
         expectEquals (snapTrimLength (59000, true, 120.0, 48000.0), Pos (48000));
         expectEquals (snapTrimLength (1000, false, 120.0, 48000.0), Pos (4800));
         expectEquals (snapTrimLength (30000, false, 120.0, 48000.0), Pos (30000));
+        expectEquals (snapTrimLength (1000, true, 0.0, 48000.0), Pos (4800), "BPM 0: livre");
+        expectEquals (snapTrimLength (1000, true, 120.0, 0.0), Pos (1000), "taxa 0: o pedido");
+        expectEquals (snapTrimLength (0, false, 120.0, -48000.0), Pos (1));
 
         beginTest (L"wrapLayer: take maior que o layer soma o excedente no começo");
         {
@@ -133,6 +145,7 @@ public:
             expectEquals (firstAbove (ch, 2, 100, 0.5f), 40);
             expectEquals (firstAbove (ch, 2, 100, 0.6f), -1);
             expectEquals (firstAbove (ch, 2, 30, 0.25f), -1);
+            expectEquals (firstAbove (ch, 2, 0, 0.25f), -1);
             expectWithinAbsoluteError (dbToLinear (-36.0f), 0.01585f, 1.0e-5f);
             expectWithinAbsoluteError (dbToLinear (0.0f), 1.0f, 1.0e-6f);
         }

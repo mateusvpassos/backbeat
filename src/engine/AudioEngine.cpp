@@ -270,12 +270,15 @@ void AudioEngine::audioDeviceAboutToStart (juce::AudioIODevice* device)
     clickData = nullptr;
     metroSamplesPerBeat = 0.0;
 
+    looper.prepare (sr, busSamples);
+
     deviceRunning.store (true);
 }
 
 void AudioEngine::audioDeviceStopped()
 {
     deviceRunning.store (false);
+    looper.deviceStopped();
 
     // O stream parou: a thread de áudio não roda mais, então dá para encerrar o transporte daqui.
     const int pending = pendingRequest.exchange (reqNone);
@@ -369,6 +372,7 @@ void AudioEngine::audioDeviceIOCallbackWithContext (const float* const* inputs, 
     recordTracks (inputs, numInputs, numSamples);
     renderTimeline (numSamples);
     mixTracks (inputs, numInputs, numSamples);
+    renderLooper (inputs, numInputs, numSamples);
     renderMetronome (numSamples);
     processMaster (outputs, numOutputs, numSamples);
     advanceTransport (numSamples);
@@ -447,6 +451,9 @@ void AudioEngine::snapshotTracks() noexcept
         b.live = t.monitor.load (std::memory_order_relaxed) && b.source.kind != tl::SourceKind::none;
         b.armed = t.armed.load (std::memory_order_relaxed) && b.source.kind != tl::SourceKind::none;
     }
+
+    const int slot = looper.recordSlotForBlock();
+    looperRecordSlot = juce::isPositiveAndBelow (slot, tl::maxTracks) ? slot : -1;
 }
 
 void AudioEngine::renderInstruments (int numSamples) noexcept
@@ -465,7 +472,7 @@ void AudioEngine::renderInstruments (int numSamples) noexcept
         const bool recordingThis = recording && activeTrackWriters[i] != nullptr
                                 && recordSources[i].kind == tl::SourceKind::instrument;
         const bool active = recordingThis
-                         || (b.source.kind == tl::SourceKind::instrument && (b.live || b.armed));
+                         || (b.source.kind == tl::SourceKind::instrument && (b.live || b.armed || i == looperRecordSlot));
         if (! active)
         {
             if (slot.wasActive)
@@ -768,14 +775,19 @@ void AudioEngine::renderMetronome (int numSamples) noexcept
 
     const bool audible = isMetronomeAudible();
     const double spb = 60.0 * sr / tempoBpm.load (std::memory_order_relaxed);
+    const bool idle = getTransportState() == TransportState::idle;
+    // Timeline parada e looper tocando: a grade é o relógio do looper (tempo 1 na âncora). A timeline manda quando anda.
+    const bool followLooper = idle && looper.blockPlaying();
 
-    if (audible && ! metroWasAudible && getTransportState() == TransportState::idle)
+    if (audible && ! metroWasAudible && idle && ! followLooper)
         metroPos = 0; // acabou de ligar: o primeiro clique sai na hora
     metroWasAudible = audible;
 
     // Mudou o andamento parado: mantém a fase dentro do tempo (sem clique extra nem salto). Tocando ou
     // gravando a grade é a da timeline (metroPos = cursor); na contagem o fim tem de cair no cursor.
-    if (metroSamplesPerBeat > 0.0 && spb != metroSamplesPerBeat && getTransportState() == TransportState::idle)
+    if (followLooper)
+        metroPos = looper.blockClock() - looper.blockAnchor();
+    else if (metroSamplesPerBeat > 0.0 && spb != metroSamplesPerBeat && idle)
         metroPos = (std::int64_t) std::llround ((double) metroPos * spb / metroSamplesPerBeat);
     metroSamplesPerBeat = spb;
 
@@ -832,6 +844,20 @@ void AudioEngine::renderMetronome (int numSamples) noexcept
                 clickData = nullptr;
         }
     }
+}
+
+void AudioEngine::renderLooper (const float* const* inputs, int numInputs, int numSamples) noexcept
+{
+    // Origem do looper = a mesma origem ao vivo antes do fader que a gravação da faixa usa (o descarte de
+    // começo da faixa vira atraso fixo no relógio da fila; ver LooperEngine::setRecordSource).
+    const float* channels[2] {};
+    int numChannels = 0;
+    if (looperRecordSlot >= 0)
+    {
+        liveSignal (looperRecordSlot, trackBlocks[looperRecordSlot].source, inputs, numInputs, channels[0], channels[1]);
+        numChannels = 2;   // indisponível: grava silêncio (mantém o alinhamento)
+    }
+    looper.render (mixBus, numSamples, channels[0] != nullptr ? channels : nullptr, numChannels);
 }
 
 void AudioEngine::endTransport()

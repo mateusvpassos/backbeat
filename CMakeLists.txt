@@ -62,6 +62,7 @@ juce_add_binary_data(BackbeatAssets
 target_sources(Backbeat PRIVATE
     src/Main.cpp
     src/engine/AudioEngine.cpp
+    src/engine/LooperEngine.cpp
     src/engine/DriftResampler.cpp
     src/engine/TimelinePlayer.cpp
     src/engine/PluginHost.cpp
@@ -171,6 +172,7 @@ target_sources(BackbeatTests PRIVATE
     tests/DrumKitTests.cpp
     tests/PlayModelTests.cpp
     tests/LooperMathTests.cpp
+    tests/LooperEngineTests.cpp
     src/instruments/BuiltinInstrument.cpp
     src/instruments/SynthPresets.cpp
     src/instruments/SynthVoice.cpp
@@ -188,6 +190,7 @@ target_sources(BackbeatTests PRIVATE
     src/timeline/WaveformPeaks.cpp
     src/looper/LooperMath.cpp
     src/engine/AudioEngine.cpp
+    src/engine/LooperEngine.cpp
     src/engine/DriftResampler.cpp
     src/engine/TimelinePlayer.cpp
     src/engine/PluginFiles.cpp

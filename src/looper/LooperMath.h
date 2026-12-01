@@ -21,6 +21,7 @@ Pos phase (Pos t, Pos anchor, Pos length) noexcept;
 // Tamanho do primeiro loop ao fechar. Sincronizado: múltiplo de compasso (arredondado, mín. 1); livre: mín. 0,25 s.
 Pos closeFirstLength (Pos recorded, bool sync, double bpm, int beatsPerBar, double sampleRate);
 // Tamanho do loop ao aparar. Sincronizado: múltiplo de tempo (mín. 1); livre: mín. 0,1 s. O teto (loop mestre) é do chamador.
+// Nas duas: BPM <= 0 cai no tamanho livre; taxa <= 0 devolve o tamanho pedido (mín. 1 amostra).
 Pos snapTrimLength (Pos len, bool sync, double bpm, double sampleRate);
 
 // Soma `take` circularmente em `layer` (tamanho = loop), começando em `startOffset` (mod tamanho). Take mono vale

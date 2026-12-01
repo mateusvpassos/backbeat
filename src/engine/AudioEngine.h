@@ -5,6 +5,7 @@
 
 #include "capture/LoopbackStream.h"
 #include "engine/DriftResampler.h"
+#include "engine/LooperEngine.h"
 #include "engine/MidiEvent.h"
 #include "mapping/MappingTable.h"
 #include "timeline/Project.h"
@@ -225,6 +226,12 @@ public:
     // está mais dentro do render do player anterior. prepare() e destruição só com o player desligado.
     void setTimelinePlayer (TimelinePlayer* player) noexcept;
 
+    // ---- Looper ----
+    // Toca depois dos canais de faixa (soma no mixBus) e recebe a origem ao vivo antes do fader do slot pedido
+    // em setRecordSource. Com a timeline parada e o looper tocando, o metrônomo segue o relógio do looper
+    // (tempo 1 na âncora); com a timeline andando, segue a timeline.
+    LooperEngine& getLooper() noexcept { return looper; }
+
     // ---- AudioIODeviceCallback ----
     void audioDeviceIOCallbackWithContext (const float* const* inputChannelData, int numInputChannels,
                                            float* const* outputChannelData, int numOutputChannels,
@@ -257,6 +264,7 @@ private:
     void mixTracks (const float* const* inputs, int numInputs, int numSamples) noexcept;
     void processMaster (float* const* outputs, int numOutputs, int numSamples) noexcept;
     void renderMetronome (int numSamples) noexcept;
+    void renderLooper (const float* const* inputs, int numInputs, int numSamples) noexcept;
     void beginRecording() noexcept;
     static void storePeak (std::atomic<float>& target, float value) noexcept;
 
@@ -381,6 +389,10 @@ private:
     // ---- Timeline ----
     std::atomic<TimelinePlayer*> timelinePlayer { nullptr };
     std::atomic<bool> timelineInUse { false };
+
+    // ---- Looper ----
+    LooperEngine looper;
+    int looperRecordSlot = -1;          // só a thread de áudio: slot que o looper grava neste bloco (-1 = nenhum)
 
     // ---- metrônomo ----
     std::atomic<bool> metronomeOn { false };
