@@ -15,7 +15,7 @@ public:
         beginTest (L"modos e atalhos");
         expectEquals (modeId (Mode::gravar), juce::String ("gravar"));
         expect (modeFromId ("gravar") == Mode::gravar);
-        expect (modeFromId ("tocar") == Mode::bateria);   // indisponível nesta fase
+        expect (modeFromId ("tocar") == Mode::tocar);
         expect (modeFromId ("lixo") == Mode::bateria);
         expect (modeFromId ("") == Mode::bateria);
         expect (modeForShortcut ('1', true, false, false) == Mode::tocar);

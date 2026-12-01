@@ -3,6 +3,7 @@
 #include "instruments/DrumKitInstrument.h"
 #include "instruments/SonsInstrument.h"
 #include "ui/PluginWindow.h"
+#include "util/BuiltinIds.h"
 
 #include <algorithm>
 #include <vector>
@@ -12,14 +13,14 @@ namespace bb
 
 bool isBuiltinPath (const juce::String& path)
 {
-    return path == "builtin:sons" || path == "builtin:bateria";
+    return path == builtin::sons || path == builtin::bateria;
 }
 
 juce::String builtinDisplayName (const juce::String& path)
 {
-    if (path == "builtin:sons")
+    if (path == builtin::sons)
         return "Sons Backbeat";
-    if (path == "builtin:bateria")
+    if (path == builtin::bateria)
         return "Bateria Backbeat";
     return {};
 }
@@ -31,9 +32,9 @@ juce::String pluginDisplayName (const juce::String& path)
 
 std::unique_ptr<juce::AudioPluginInstance> createBuiltin (const juce::String& path, juce::String& error)
 {
-    if (path == "builtin:sons")
+    if (path == builtin::sons)
         return std::make_unique<inst::SonsInstrument>();
-    if (path == "builtin:bateria")
+    if (path == builtin::bateria)
         return std::make_unique<inst::DrumKitInstrument>();
     error = L"Instrumento embutido desconhecido: " + path;
     return nullptr;
@@ -268,7 +269,7 @@ void InstrumentRack::closeAllWindows()
 
 DrumCatalog InstrumentRack::catalogFor (const juce::String& pluginPath) const
 {
-    if (pluginPath == "builtin:bateria")
+    if (pluginPath == builtin::bateria)
         return DrumCatalog::builtInBateriaBackbeat();
     const bool ssd5 = pluginPath.isNotEmpty() && ! isBuiltinPath (pluginPath) && PluginHost::isSsd5 (juce::File (pluginPath));
     return ssd5 ? ssd5Catalog : DrumCatalog::builtInGm();

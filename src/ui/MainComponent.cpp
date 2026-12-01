@@ -5,6 +5,7 @@
 #include "ui/AboutWindow.h"
 #include "timeline/AudioImporter.h"
 #include "timeline/TimelineExporter.h"
+#include "util/BuiltinIds.h"
 #include "util/DrumNames.h"
 
 #include "BackbeatAssets.h"
@@ -324,6 +325,20 @@ MainComponent::MainComponent (bool previewOnly)
     engine.setOutputPair ((int) settings.get ("saida", "par", 0));
     loadMixerSettings();
     loadMetronomeSettings();
+
+    // Tela Tocar (lÃª as configuraÃ§Ãµes tocar.*, por isso depois do settings.load()).
+    PlayContext playContext { engine, rack, projectEditor, settings, *this,
+                              [this] { createPlayTrack(); },
+                              [this]
+                              {
+                                  captureInstrumentStates();   // som, kit e knobs do instrumento vÃ£o para o projeto
+                                  project.scheduleSave();
+                              },
+                              [this] (const juce::String& text, bool isError) { setStatus (text, isError); },
+                              [this] { return metronomeOn; },
+                              [this] (const tl::Track& t) { return midiRouter.indexFor (t.source.midiInput); } };
+    playPage = std::make_unique<PlayPage> (std::move (playContext));
+    addChildComponent (*playPage);
     applyModeVisibility();
 
     if (! preview)
@@ -855,6 +870,8 @@ void MainComponent::drainMidiMonitor()
 
         if (mappingWindow != nullptr)
             mappingWindow->handleMidi (e);
+        if (mode == Mode::tocar && playPage != nullptr && m.isController())
+            playPage->handleController ((int) e.device, m.getControllerNumber(), m.getControllerValue());
 
         if (m.isNoteOn())
         {
@@ -1077,8 +1094,8 @@ void MainComponent::showPluginMenu()
     constexpr int bateriaId = 99002;
 
     juce::PopupMenu menu;
-    menu.addItem (sonsId, builtinDisplayName ("builtin:sons"), true, currentPath == "builtin:sons");
-    menu.addItem (bateriaId, builtinDisplayName ("builtin:bateria"), true, currentPath == "builtin:bateria");
+    menu.addItem (sonsId, builtinDisplayName (builtin::sons), true, currentPath == builtin::sons);
+    menu.addItem (bateriaId, builtinDisplayName (builtin::bateria), true, currentPath == builtin::bateria);
     menu.addSeparator();
     menu.addSectionHeader ("Plugins VST3 instalados");
     for (int i = 0; i < installed.size(); ++i)
@@ -1104,7 +1121,7 @@ void MainComponent::showPluginMenu()
             return;
         if (result == sonsId || result == bateriaId)
         {
-            const juce::String path = result == sonsId ? "builtin:sons" : "builtin:bateria";
+            const juce::String path = result == sonsId ? builtin::sons : builtin::bateria;
             if (path != currentPath)
                 safe->changeInstrument (trackId, path);
             return;
@@ -1332,6 +1349,8 @@ void MainComponent::resized()
     // As duas páginas têm posição sempre calculada; só a do modo ativo fica visível.
     layoutBateriaPage (area);
     layoutGravarPage (gravarArea);
+    if (playPage != nullptr)
+        playPage->setBounds (area);
 }
 
 void MainComponent::layoutBateriaPage (juce::Rectangle<int> page)
@@ -1481,12 +1500,15 @@ std::vector<juce::Component*> MainComponent::pageComponents (Mode m)
     if (m == Mode::gravar)
         return { &pageTitle, &pageInfo, &projectButton, &addTrackButton, &importButton, &exportButton, timeline.get() };
 
+    if (m == Mode::tocar)
+        return { playPage.get() };
+
     return {};
 }
 
 void MainComponent::applyModeVisibility()
 {
-    for (auto m : { Mode::bateria, Mode::gravar })
+    for (auto m : { Mode::tocar, Mode::bateria, Mode::gravar })
         for (auto* c : pageComponents (m))
             c->setVisible (m == mode);
     refreshTrackSelector();   // seletor ou aviso sem faixa de instrumento
@@ -1499,6 +1521,7 @@ void MainComponent::setMode (Mode m)
         return;
 
     mode = m;
+    releaseHeldKeys();   // teclas do perfil seguradas (a tela Tocar tem o prÃ³prio mapa de teclas)
     settings.set ("ui", "modo", modeId (m));
     settings.save();
     rail.setActiveMode (m);
@@ -1830,11 +1853,17 @@ bool MainComponent::keyPressed (const juce::KeyPress& key)
     if (mode == Mode::gravar && timeline->handleShortcut (key))
         return true;
 
+    // Tela Tocar: o teclado do PC Ã© o mapa do Overtone (notas, pads 1-8, Z/X); as teclas de nota do perfil ficam mudas.
+    if (mode == Mode::tocar && playPage != nullptr && playPage->handleKeyPressed (key))
+        return true;
+
     const auto& p = profiles.current();
 
     for (const auto& b : p.keys)
     {
         if (b.key.isEmpty() || juce::KeyPress::createFromDescription (b.key) != key)
+            continue;
+        if (mode == Mode::tocar && b.command == Command::none)
             continue;
 
         if (b.command != Command::none)
@@ -1881,6 +1910,8 @@ bool MainComponent::keyPressed (const juce::KeyPress& key)
 
 bool MainComponent::keyStateChanged (bool)
 {
+    if (playPage != nullptr)
+        playPage->handleKeyStateChanged();
     for (auto it = heldKeys.begin(); it != heldKeys.end();)
     {
         if (! juce::KeyPress::isKeyCurrentlyDown (it->first))
@@ -2195,7 +2226,7 @@ TimelineView::SourceInfo MainComponent::describeSource (int trackIndex, const tl
     else if (s.kind == tl::SourceKind::instrument && ! info.available)
         info.tooltip = ! pluginOk ? (rack.loadError (trackIndex).isNotEmpty() ? rack.loadError (trackIndex)
                                      : path.isEmpty() ? juce::String (L"Nenhum instrumento nesta faixa")
-                                                      : L"Carregando " + juce::File (path).getFileNameWithoutExtension() + "...")
+                                                      : L"Carregando " + pluginDisplayName (path) + "...")
                                   : L"Entrada MIDI desconectada: " + midiInputCaption (s) + L" (ligue e clique em Atualizar, na página Bateria)";
 
     else if (! info.available)
@@ -2335,8 +2366,8 @@ void MainComponent::showInstrumentMenu (juce::Component& target, const juce::Str
     const auto& currentPath = track->instrument.pluginPath;
     const auto currentPlugin = currentPath.isNotEmpty() && ! isBuiltinPath (currentPath) ? juce::File (currentPath) : juce::File();
     juce::PopupMenu plugins;
-    plugins.addItem (idSons, builtinDisplayName ("builtin:sons"), true, currentPath == "builtin:sons");
-    plugins.addItem (idBateria, builtinDisplayName ("builtin:bateria"), true, currentPath == "builtin:bateria");
+    plugins.addItem (idSons, builtinDisplayName (builtin::sons), true, currentPath == builtin::sons);
+    plugins.addItem (idBateria, builtinDisplayName (builtin::bateria), true, currentPath == builtin::bateria);
     plugins.addSeparator();
     for (int i = 0; i < installed.size(); ++i)
         plugins.addItem (idPlugin + i, installed[i].getFileNameWithoutExtension(), true, installed[i] == currentPlugin);
@@ -2380,7 +2411,7 @@ void MainComponent::showInstrumentMenu (juce::Component& target, const juce::Str
         else if (id == idOtherFile)   safe->choosePluginFile (trackId);
         else if (id == idSons || id == idBateria)
         {
-            const juce::String path = id == idSons ? "builtin:sons" : "builtin:bateria";
+            const juce::String path = id == idSons ? builtin::sons : builtin::bateria;
             if (t->instrument.pluginPath != path)
                 safe->changeInstrument (trackId, path);
         }
@@ -2634,6 +2665,26 @@ void MainComponent::createInstrumentTrack()
     projectEditor.dispatchPendingMessages();
     selectEditedTrack (id);   // a página Bateria passa a editar a faixa nova
     setStatus (L"Faixa de instrumento criada: escolha a entrada MIDI e o plugin.");
+}
+
+// BotÃ£o "Criar faixa de instrumento" da tela Tocar: faixa nova com o Sons Backbeat, jÃ¡ ouvindo.
+void MainComponent::createPlayTrack()
+{
+    const auto before = projectEditor.project().tracks.size();
+    createInstrumentTrack();
+    const auto& tracks = projectEditor.project().tracks;
+    if (tracks.size() == before)
+        return;   // nÃ£o criou (parado/limite): a mensagem jÃ¡ foi dada
+    const auto id = tracks.back().id;
+    changeInstrument (id, builtin::sons);
+    projectEditor.apply (L"Ouvir", [id] (tl::Project& p)
+    {
+        auto* t = tl::findTrack (p, id);
+        return t != nullptr && t->source.canMonitor() && ! t->monitor && (t->monitor = true, true);
+    });
+    projectEditor.dispatchPendingMessages();
+    if (playPage != nullptr)
+        playPage->refresh();
 }
 
 void MainComponent::refreshProfileNames()

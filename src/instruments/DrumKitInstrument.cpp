@@ -1,5 +1,7 @@
 #include "instruments/DrumKitInstrument.h"
 
+#include "util/BuiltinIds.h"
+
 #include <cmath>
 
 namespace bb::inst
@@ -191,7 +193,7 @@ private:
 };
 
 DrumKitInstrument::DrumKitInstrument (std::shared_ptr<SampleLibrary> sampleLibrary)
-    : BuiltinInstrument ("Bateria Backbeat", "builtin:bateria"), samples (std::move (sampleLibrary)),
+    : BuiltinInstrument ("Bateria Backbeat", builtin::bateria), samples (std::move (sampleLibrary)),
       voices (new Voice[maxVoices])
 {
     noteMap();   // inicializa as tabelas aqui (thread de mensagens), nunca no primeiro bloco

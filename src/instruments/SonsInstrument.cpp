@@ -1,5 +1,7 @@
 #include "instruments/SonsInstrument.h"
 
+#include "util/BuiltinIds.h"
+
 #include <cmath>
 
 namespace bb::inst
@@ -22,7 +24,7 @@ namespace
 }
 
 SonsInstrument::SonsInstrument (std::shared_ptr<SampleLibrary> sampleLibrary)
-    : BuiltinInstrument ("Sons Backbeat", "builtin:sons"), samples (std::move (sampleLibrary))
+    : BuiltinInstrument ("Sons Backbeat", builtin::sons), samples (std::move (sampleLibrary))
 {
     synthFallback (presets().front());   // monta as tabelas aqui (thread de mensagens), nunca no primeiro bloco
     if (samples != nullptr && presets().front().sample.isNotEmpty())

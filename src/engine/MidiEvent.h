@@ -25,6 +25,9 @@ struct MidiEvent
 
     // Nota de teste da janela de mapeamento ("testar"): vai só ao slot em audição, sem mapeamento.
     bool audition = false;
+
+    // Nota da tela Tocar: vai só ao slot indicado (-1 = não é endereçada), sem mapeamento.
+    std::int8_t targetSlot = -1;
 };
 
 // Mensagem MIDI numa posição em amostras (gravação e reprodução de takes).

@@ -898,6 +898,35 @@ public:
             expect (pc.receivedNotes == std::vector<int> { 46, 47 });
         }
 
+        beginTest (L"pushTargetedNote chega só ao slot alvo, sem mapeamento, e só com ouvir ou armada");
+        {
+            Harness h (0);
+            auto& pc = h.addInstrument (1, 0, 0);
+            auto& edrum = h.addInstrument (2, 0, 1);
+            h.engine.setTrackMapping (2, remap (45, 50));
+            h.engine.pushTargetedNote (2, 45, 100, true);   // nem ouvindo nem armada: ninguém recebe
+            h.runBlock();
+            expect (pc.receivedNotes.empty() && edrum.receivedNotes.empty());
+
+            h.engine.setTrackMonitor (1, true);
+            h.engine.setTrackMonitor (2, true);
+            h.engine.pushTargetedNote (2, 45, 100, true);
+            h.runBlock();
+            expect (edrum.receivedNotes == std::vector<int> { 45 }, L"sem mapeamento, mesmo com entrada de dispositivo");
+            expect (pc.receivedNotes.empty(), L"o outro slot não recebe");
+
+            h.engine.pushTargetedNote (9, 40, 100, true);   // slot sem instrumento: nada
+            h.engine.pushTargetedNote (-1, 41, 100, true);
+            h.runBlock();
+            expect (pc.receivedNotes.empty());
+            expect (edrum.receivedNotes == std::vector<int> { 45 });
+
+            h.engine.playNote (46, 100, true);   // a entrada normal do dispositivo 0 segue igual
+            h.runBlock();
+            expect (pc.receivedNotes == std::vector<int> { 46 });
+            expect (edrum.receivedNotes == std::vector<int> { 45 });
+        }
+
         beginTest (L"trocar o instrumento do slot 3 com o slot 1 tocando: slot 1 intacto, slot 3 em silêncio");
         {
             Harness h (0);

@@ -159,6 +159,10 @@ public:
     void auditionNote (int note, int velocity, bool on) noexcept;
     // Slot que recebe as notas de auditionNote (a faixa editada na página Bateria; -1 = nenhum).
     void setAuditionSlot (int slot) noexcept { auditionSlot.store (juce::isPositiveAndBelow (slot, tl::maxTracks) ? slot : -1); }
+    // Tela Tocar: nota (canal 1) ou mensagem curta só para o slot indicado, sem mapeamento e qualquer que seja a
+    // entrada MIDI dele; chega se a faixa ouve ou está armada (como o resto do MIDI do slot). Slot inválido: ignorada.
+    void pushTargetedNote (int slot, int note, int velocity, bool on) noexcept;
+    void pushTargetedMessage (int slot, int status, int data1, int data2) noexcept;
 
     // ---- Transporte (pedidos da thread de mensagens; a thread de áudio aplica no começo do próximo bloco) ----
     //
@@ -285,6 +289,7 @@ private:
         std::uint8_t size = 0;
         std::uint8_t device = 0;
         bool audition = false;
+        std::int8_t targetSlot = -1;
         int offset = 0;
     };
     static constexpr int maxBlockMidi = 1024 + 256;

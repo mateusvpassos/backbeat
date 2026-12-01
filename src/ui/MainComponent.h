@@ -18,6 +18,7 @@
 #include "timeline/WaveformPeaks.h"
 #include "ui/LevelMeter.h"
 #include "ui/MappingWindow.h"
+#include "ui/PlayPage.h"
 #include "ui/ModeRail.h"
 #include "ui/PluginWindow.h"
 #include "ui/ShellModel.h"
@@ -102,6 +103,7 @@ private:
     void refreshTrackSelector();            // itens do seletor "Faixa" (ou o aviso sem faixa de instrumento)
     void selectEditedTrack (const juce::String& trackId);   // escolha no seletor (salva em bateria.faixa)
     void createInstrumentTrack();           // "Faixa › Instrumento" e o botão da página Bateria
+    void createPlayTrack();                 // botão da tela Tocar: faixa nova com Sons Backbeat, ouvindo
     void refreshProfileNames();             // relê os perfis do disco (Atualizar e ao mostrar a página Bateria)
     void updateCompensationInfo();
     int inputCompensationSamples() const;
@@ -278,6 +280,7 @@ private:
     // Página Gravar: timeline (o PeakCache vive mais que ela).
     tl::PeakCache peakCache { [this] { if (timeline != nullptr) timeline->markDirty(); } };
     std::unique_ptr<TimelineView> timeline;
+    std::unique_ptr<PlayPage> playPage;      // modo Tocar
     juce::Label pageTitle, pageInfo;
     juce::TextButton projectButton { "Projeto" }, addTrackButton { "Faixa" }, importButton { L"Importar áudio" };
 

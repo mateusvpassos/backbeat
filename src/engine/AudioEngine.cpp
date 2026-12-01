@@ -176,6 +176,25 @@ void AudioEngine::auditionNote (int note, int velocity, bool on) noexcept
     pushUiMidi (e);
 }
 
+void AudioEngine::pushTargetedMessage (int slot, int status, int data1, int data2) noexcept
+{
+    if (! juce::isPositiveAndBelow (slot, tl::maxTracks))
+        return;
+    MidiEvent e;
+    e.size = 3;
+    e.data[0] = (std::uint8_t) status;
+    e.data[1] = (std::uint8_t) juce::jlimit (0, 127, data1);
+    e.data[2] = (std::uint8_t) juce::jlimit (0, 127, data2);
+    e.timeSec = juce::Time::getMillisecondCounterHiRes() * 0.001;
+    e.targetSlot = (std::int8_t) slot;
+    pushUiMidi (e);
+}
+
+void AudioEngine::pushTargetedNote (int slot, int note, int velocity, bool on) noexcept
+{
+    pushTargetedMessage (slot, on ? 0x90 : 0x80, note, on ? juce::jlimit (1, 127, velocity) : 0);
+}
+
 void AudioEngine::preparePlugin (juce::AudioPluginInstance& p, double sr, int bs)
 {
     p.setNonRealtime (false);
@@ -310,6 +329,7 @@ void AudioEngine::collectMidi (int numSamples, double blockStartSec)
             m.size = e.size;
             m.device = e.device;
             m.audition = e.audition;
+            m.targetSlot = e.targetSlot;
             m.offset = offset;
             for (int i = 0; i < 3; ++i)
                 m.data[i] = e.data[i];
@@ -458,8 +478,10 @@ void AudioEngine::renderInstruments (int numSamples) noexcept
         const int device = slot.midiInput.load (std::memory_order_relaxed);
         const bool audition = auditionSlot.load (std::memory_order_relaxed) == i;
         // Notas de "testar" só vão ao slot em audição; o resto, ao slot que escuta o dispositivo.
-        const auto receives = [device, audition] (const BlockMidi& m)
+        const auto receives = [device, audition, i] (const BlockMidi& m)
         {
+            if (m.targetSlot >= 0)   // nota da tela Tocar: só o slot endereçado
+                return (int) m.targetSlot == i;
             return m.audition ? audition : (int) m.device == device;
         };
         const juce::SpinLock::ScopedTryLockType lock (slot.lock);
@@ -489,7 +511,7 @@ void AudioEngine::renderInstruments (int numSamples) noexcept
             }
             slot.panicPending = false;
         }
-        if ((device >= 0 || audition) && numBlockMidi > 0)
+        if (numBlockMidi > 0)   // receives() filtra: dispositivo, audição ou nota endereçada
         {
             const auto mapping = slot.mapping.load();
             for (int k = 0; k < numBlockMidi; ++k)
