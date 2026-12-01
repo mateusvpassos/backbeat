@@ -68,6 +68,8 @@ std::unique_ptr<juce::AudioPluginInstance> AudioEngine::setTrackInstrument (int 
     const auto bs = blockSize.load();
 
     // Prepara antes de publicar: a thread de áudio ainda não enxerga o plugin novo.
+    if (newPlugin != nullptr)
+        newPlugin->setPlayHead (&engineHead);   // BPM, compasso e posição do transporte
     if (newPlugin != nullptr && deviceRunning.load() && sr > 0.0 && bs > 0)
         preparePlugin (*newPlugin, sr, bs);
 
@@ -82,9 +84,33 @@ std::unique_ptr<juce::AudioPluginInstance> AudioEngine::setTrackInstrument (int 
     }
 
     if (old != nullptr)
+    {
         old->releaseResources();
+        old->setPlayHead (nullptr);
+    }
 
     return old;
+}
+
+juce::Optional<juce::AudioPlayHead::PositionInfo> AudioEngine::EnginePlayHead::getPosition() const
+{
+    const auto state = engine.getTransportState();
+    const double bpm = engine.tempoBpm.load (std::memory_order_relaxed);
+    const double sr = engine.sampleRate.load (std::memory_order_relaxed);
+    const auto samples = (std::int64_t) engine.playhead.load (std::memory_order_relaxed);
+
+    PositionInfo info;
+    info.setBpm (bpm);
+    info.setTimeSignature (juce::AudioPlayHead::TimeSignature { engine.beatsPerBar.load (std::memory_order_relaxed), 4 });
+    info.setTimeInSamples (samples);
+    if (sr > 0.0)
+    {
+        info.setTimeInSeconds ((double) samples / sr);
+        info.setPpqPosition ((double) samples / sr * bpm / 60.0);
+    }
+    info.setIsPlaying (state == TransportState::playing || state == TransportState::recording);
+    info.setIsRecording (state == TransportState::recording);
+    return info;
 }
 
 juce::AudioPluginInstance* AudioEngine::getTrackInstrument (int slot) const noexcept

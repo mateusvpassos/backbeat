@@ -1,5 +1,7 @@
 #include "engine/InstrumentRack.h"
 
+#include "instruments/DrumKitInstrument.h"
+#include "instruments/SonsInstrument.h"
 #include "ui/PluginWindow.h"
 
 #include <algorithm>
@@ -7,6 +9,35 @@
 
 namespace bb
 {
+
+bool isBuiltinPath (const juce::String& path)
+{
+    return path == "builtin:sons" || path == "builtin:bateria";
+}
+
+juce::String builtinDisplayName (const juce::String& path)
+{
+    if (path == "builtin:sons")
+        return "Sons Backbeat";
+    if (path == "builtin:bateria")
+        return "Bateria Backbeat";
+    return {};
+}
+
+juce::String pluginDisplayName (const juce::String& path)
+{
+    return isBuiltinPath (path) ? builtinDisplayName (path) : juce::File (path).getFileNameWithoutExtension();
+}
+
+std::unique_ptr<juce::AudioPluginInstance> createBuiltin (const juce::String& path, juce::String& error)
+{
+    if (path == "builtin:sons")
+        return std::make_unique<inst::SonsInstrument>();
+    if (path == "builtin:bateria")
+        return std::make_unique<inst::DrumKitInstrument>();
+    error = L"Instrumento embutido desconhecido: " + path;
+    return nullptr;
+}
 
 InstrumentRack::InstrumentRack (AudioEngine& e, ProfileManager& p, Factory f)
     : engine (e), profiles (p), factory (std::move (f))
@@ -107,7 +138,8 @@ bool InstrumentRack::loadNext()
 
         s.pending = false;
         juce::String error;
-        auto plugin = factory != nullptr ? factory (juce::File (s.path), error) : nullptr;
+        auto plugin = isBuiltinPath (s.path) ? createBuiltin (s.path, error)
+                      : factory != nullptr ? factory (juce::File (s.path), error) : nullptr;
         if (plugin == nullptr)
         {
             s.error = error.isNotEmpty() ? error : L"Falha ao abrir " + juce::File (s.path).getFileName();
@@ -146,7 +178,7 @@ juce::String InstrumentRack::loadingName() const
 {
     for (const auto& s : slots)
         if (s.pending)
-            return juce::File (s.path).getFileNameWithoutExtension();
+            return pluginDisplayName (s.path);
     return {};
 }
 
@@ -178,7 +210,7 @@ juce::String InstrumentRack::pluginName (int slot) const
     if (auto* p = engine.getTrackInstrument (slot))
         return p->getName();
     if (juce::isPositiveAndBelow (slot, tl::maxTracks) && slots[(size_t) slot].path.isNotEmpty())
-        return juce::File (slots[(size_t) slot].path).getFileNameWithoutExtension();
+        return pluginDisplayName (slots[(size_t) slot].path);
     return {};
 }
 
@@ -236,7 +268,9 @@ void InstrumentRack::closeAllWindows()
 
 DrumCatalog InstrumentRack::catalogFor (const juce::String& pluginPath) const
 {
-    const bool ssd5 = pluginPath.isNotEmpty() && PluginHost::isSsd5 (juce::File (pluginPath));
+    if (pluginPath == "builtin:bateria")
+        return DrumCatalog::builtInBateriaBackbeat();
+    const bool ssd5 = pluginPath.isNotEmpty() && ! isBuiltinPath (pluginPath) && PluginHost::isSsd5 (juce::File (pluginPath));
     return ssd5 ? ssd5Catalog : DrumCatalog::builtInGm();
 }
 

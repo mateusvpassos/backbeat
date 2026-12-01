@@ -224,6 +224,17 @@ public:
     void audioDeviceStopped() override;
 
 private:
+    // Transporte para os instrumentos (BPM, compasso, posição, tocando): só lê atômicos, sem alocar nem travar.
+    class EnginePlayHead final : public juce::AudioPlayHead
+    {
+    public:
+        explicit EnginePlayHead (const AudioEngine& e) noexcept : engine (e) {}
+        juce::Optional<PositionInfo> getPosition() const override;
+
+    private:
+        const AudioEngine& engine;
+    };
+
     struct InstrumentSlot;
     void preparePlugin (juce::AudioPluginInstance& p, double sr, int bs);
     static void allocateSlotBuffer (InstrumentSlot&, int bs);
@@ -263,6 +274,7 @@ private:
         bool wasActive = false;
         bool rendered = false;          // canais do slot no instrumentBus valem neste bloco
     };
+    EnginePlayHead engineHead { *this };   // antes dos slots: os instrumentos guardam o ponteiro
     InstrumentSlot instruments[tl::maxTracks];
     juce::AudioBuffer<float> instrumentBus;   // saída crua do instrumento do slot i nos canais 2i, 2i+1
 

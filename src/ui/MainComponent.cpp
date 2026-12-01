@@ -897,7 +897,7 @@ void MainComponent::drainMidiMonitor()
 // Plugin
 // ---------------------------------------------------------------------------
 
-void MainComponent::changeInstrument (const juce::String& id, const juce::File& file)
+void MainComponent::changeInstrument (const juce::String& id, const juce::String& path)
 {
     if (! transportIdle())
     {
@@ -912,7 +912,6 @@ void MainComponent::changeInstrument (const juce::String& id, const juce::File& 
 
     // O estado do plugin atual entra no instantâneo: desfazer a troca volta o plugin com o kit que ele tinha.
     captureInstrumentStates();
-    const auto path = file.getFullPathName();
     projectEditor.apply (L"Trocar instrumento", [id, path] (tl::Project& p)
     {
         auto* t = tl::findTrack (p, id);
@@ -1069,12 +1068,18 @@ void MainComponent::showPluginMenu()
     if (track == nullptr)
         return;
     const auto trackId = track->id;
-    const auto current = track->instrument.pluginPath.isNotEmpty() ? juce::File (track->instrument.pluginPath) : juce::File();
+    const auto currentPath = track->instrument.pluginPath;
+    const auto current = currentPath.isNotEmpty() && ! isBuiltinPath (currentPath) ? juce::File (currentPath) : juce::File();
     constexpr int otherFileId = 100000;
     constexpr int addFolderId = 100001;
     constexpr int removeFolderBase = 200000;
+    constexpr int sonsId = 99001;
+    constexpr int bateriaId = 99002;
 
     juce::PopupMenu menu;
+    menu.addItem (sonsId, builtinDisplayName ("builtin:sons"), true, currentPath == "builtin:sons");
+    menu.addItem (bateriaId, builtinDisplayName ("builtin:bateria"), true, currentPath == "builtin:bateria");
+    menu.addSeparator();
     menu.addSectionHeader ("Plugins VST3 instalados");
     for (int i = 0; i < installed.size(); ++i)
         menu.addItem (i + 1, installed[i].getFileNameWithoutExtension(), true, installed[i] == current);
@@ -1093,10 +1098,17 @@ void MainComponent::showPluginMenu()
 
     juce::Component::SafePointer<MainComponent> safe (this);
     menu.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (&choosePluginButton),
-                        [safe, installed, extras, current, trackId] (int result)
+                        [safe, installed, extras, current, currentPath, trackId] (int result)
     {
         if (safe == nullptr || result == 0)
             return;
+        if (result == sonsId || result == bateriaId)
+        {
+            const juce::String path = result == sonsId ? "builtin:sons" : "builtin:bateria";
+            if (path != currentPath)
+                safe->changeInstrument (trackId, path);
+            return;
+        }
         if (result == otherFileId)
         {
             safe->choosePluginFile (trackId);
@@ -1119,7 +1131,7 @@ void MainComponent::showPluginMenu()
         if (! juce::isPositiveAndNotGreaterThan (result, installed.size()) || installed[result - 1] == current)
             return;
 
-        safe->changeInstrument (trackId, installed[result - 1]);   // o rack carrega na próxima volta do laço
+        safe->changeInstrument (trackId, installed[result - 1].getFullPathName());   // o rack carrega na próxima volta do laço
     });
 }
 
@@ -1143,7 +1155,7 @@ void MainComponent::choosePluginFile (const juce::String& trackId)
     {
         const auto file = fc.getResult();
         if (safe != nullptr && file != juce::File())
-            safe->changeInstrument (trackId, file);
+            safe->changeInstrument (trackId, file.getFullPathName());
     });
 }
 
@@ -2172,7 +2184,7 @@ TimelineView::SourceInfo MainComponent::describeSource (int trackIndex, const tl
                           ? tracks[(size_t) trackIndex].instrument.pluginPath : juce::String();
     TimelineView::SourceInfo info;
     // A prévia nunca carrega plugins: mostra o nome do arquivo e não marca como indisponível.
-    const auto plugin = preview ? (path.isNotEmpty() ? juce::File (path).getFileNameWithoutExtension() : juce::String())
+    const auto plugin = preview ? (path.isNotEmpty() ? pluginDisplayName (path) : juce::String())
                                 : rack.pluginName (trackIndex);
     const bool midiOpen = preview || midiRouter.isOpen (s.midiInput);
     const bool pluginOk = preview ? path.isNotEmpty() : rack.isLoaded (trackIndex);
@@ -2298,7 +2310,7 @@ void MainComponent::showInstrumentMenu (juce::Component& target, const juce::Str
     const auto midi = track->source.midiInput;
 
     // Acima dos ids de áudio (sourceMenu), que vão no "Áudio ▸".
-    enum { idPc = 9001, idNoMidi = 9002, idOpen = 9003, idOtherFile = 9004, idDevice = 10000, idPlugin = 20000 };
+    enum { idPc = 9001, idNoMidi = 9002, idOpen = 9003, idOtherFile = 9004, idSons = 9005, idBateria = 9006, idDevice = 10000, idPlugin = 20000 };
 
     // Entrada MIDI: dispositivos conectados (o da faixa, desligado, aparece marcado e desabilitado).
     const auto devices = MidiInputRouter::availableDevices();
@@ -2320,8 +2332,12 @@ void MainComponent::showInstrumentMenu (juce::Component& target, const juce::Str
 
     // Instrumento: VST3 instalados (e das pastas extras) + escolher o arquivo.
     const auto installed = PluginHost::findInstalledVst3 (extraPluginFolders());
-    const auto currentPlugin = track->instrument.pluginPath.isNotEmpty() ? juce::File (track->instrument.pluginPath) : juce::File();
+    const auto& currentPath = track->instrument.pluginPath;
+    const auto currentPlugin = currentPath.isNotEmpty() && ! isBuiltinPath (currentPath) ? juce::File (currentPath) : juce::File();
     juce::PopupMenu plugins;
+    plugins.addItem (idSons, builtinDisplayName ("builtin:sons"), true, currentPath == "builtin:sons");
+    plugins.addItem (idBateria, builtinDisplayName ("builtin:bateria"), true, currentPath == "builtin:bateria");
+    plugins.addSeparator();
     for (int i = 0; i < installed.size(); ++i)
         plugins.addItem (idPlugin + i, installed[i].getFileNameWithoutExtension(), true, installed[i] == currentPlugin);
     if (installed.isEmpty())
@@ -2362,10 +2378,16 @@ void MainComponent::showInstrumentMenu (juce::Component& target, const juce::Str
         else if (id == idNoMidi)      safe->setTrackMidiInput (trackId, {}, {});
         else if (id == idOpen)        safe->rack.openWindow ((int) (t - proj.tracks.data()));
         else if (id == idOtherFile)   safe->choosePluginFile (trackId);
+        else if (id == idSons || id == idBateria)
+        {
+            const juce::String path = id == idSons ? "builtin:sons" : "builtin:bateria";
+            if (t->instrument.pluginPath != path)
+                safe->changeInstrument (trackId, path);
+        }
         else if (id >= idPlugin)
         {
             if (juce::isPositiveAndBelow (id - idPlugin, installed.size()) && installed[id - idPlugin] != currentPlugin)
-                safe->changeInstrument (trackId, installed[id - idPlugin]);
+                safe->changeInstrument (trackId, installed[id - idPlugin].getFullPathName());
         }
         else if (juce::isPositiveAndBelow (id - idDevice, devices.size()))
             safe->setTrackMidiInput (trackId, devices[id - idDevice].identifier, devices[id - idDevice].name);

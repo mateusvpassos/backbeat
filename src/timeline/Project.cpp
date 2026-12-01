@@ -49,6 +49,10 @@ juce::String sourceDefaultName (const Source& s)
 
 juce::String instrumentDefaultName (const juce::String& pluginPath)
 {
+    if (pluginPath == "builtin:sons")
+        return "Sons";
+    if (pluginPath == "builtin:bateria")
+        return "Bateria";
     auto name = pluginPath.replaceCharacter ('\\', '/').fromLastOccurrenceOf ("/", false, false);
     if (name.containsChar ('.'))
         name = name.upToLastOccurrenceOf (".", false, false);

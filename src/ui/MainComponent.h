@@ -164,7 +164,7 @@ private:
     void applyPreferredAsioSetup();
     void updateMidiCombo();
     void applyBateriaLocks();                         // entrada MIDI e Trocar plugin travados ao tocar/gravar
-    void changeInstrument (const juce::String& trackId, const juce::File& file);   // "Trocar instrumento", com desfazer
+    void changeInstrument (const juce::String& trackId, const juce::String& path);   // "Trocar instrumento", com desfazer (path: .vst3 ou "builtin:...")
 
     // Persistência
     void saveDeviceState();

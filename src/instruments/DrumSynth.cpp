@@ -141,11 +141,11 @@ namespace
 
     const Recipe& recipe (bool kit808, int drum)
     {
-        static const DrumLayer cowbell { S::squares, 0, 0, 0, { 545.0f, 815.0f, 0, 0, 0, 0 }, F::bandpass,
+        static constexpr DrumLayer cowbell { S::squares, 0, 0, 0, { 545.0f, 815.0f, 0, 0, 0, 0 }, F::bandpass,
                                          2100.0f, 1.4f, 0, E::expo, 0.35f, 0.3f };
-        static const DrumLayer clap { S::noise, 0, 0, 0, none6, F::bandpass, 1500.0f, 0.9f, 0, E::clap, 1.0f, 0.24f };
+        static constexpr DrumLayer clap { S::noise, 0, 0, 0, none6, F::bandpass, 1500.0f, 0.9f, 0, E::clap, 1.0f, 0.24f };
 
-        static const Recipe electronic[8] = {
+        static constexpr Recipe electronic[8] = {
             { 2, { tone (S::sine, 160, 42, 0.11f, 0.5f, 1.0f), noiseHp (3000, 0.02f, 0.25f) } },
             { 2, { noiseHp (1400, 0.22f, 0.6f), tone (S::triangle, 220, 160, 0.08f, 0.12f, 0.5f) } },
             { 1, { noiseHp (7500, 0.055f, 0.35f) } },
@@ -155,7 +155,7 @@ namespace
             { 1, { cowbell } },
             { 2, { noiseHp (4200, 1.6f, 0.45f), noiseBp (3000, 0.6f, 0.25f, 0.2f) } },
         };
-        static const Recipe b808[8] = {
+        static constexpr Recipe b808[8] = {
             { 1, { tone (S::sine, 125, 48, 0.07f, 1.1f, 1.1f) } },
             { 3, { tone (S::triangle, 185, 0, 0, 0.12f, 0.45f), tone (S::triangle, 330, 0, 0, 0.08f, 0.3f),
                    noiseHp (2200, 0.18f, 0.45f) } },

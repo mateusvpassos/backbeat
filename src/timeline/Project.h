@@ -37,7 +37,7 @@ Source instrumentSource (const juce::String& midiInput = {}, const juce::String&
 Source inputSource (int left, int right = -1);
 Source appSource (const juce::String& exe);
 juce::String sourceDefaultName (const Source&);   // "Instrumento", "Entrada 1", "Entrada 1+2", "chrome", "Faixa"
-juce::String instrumentDefaultName (const juce::String& pluginPath);   // nome do plugin sem extensão, ou "Instrumento"
+juce::String instrumentDefaultName (const juce::String& pluginPath);   // nome do plugin sem extensão ("Sons"/"Bateria" nos embutidos), ou "Instrumento"
 std::uint32_t sourceColour (SourceKind);
 
 struct Clip

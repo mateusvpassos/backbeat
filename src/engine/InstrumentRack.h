@@ -19,6 +19,13 @@ namespace bb
 
 class PluginWindow;
 
+// Instrumentos embutidos: o "caminho" da faixa é "builtin:sons" (Sons Backbeat) ou "builtin:bateria" (Bateria
+// Backbeat); não passam pelo PluginHost nem pela fábrica injetável.
+bool isBuiltinPath (const juce::String& path);
+juce::String builtinDisplayName (const juce::String& path);   // "Sons Backbeat" / "Bateria Backbeat"; "" se não é embutido
+juce::String pluginDisplayName (const juce::String& path);    // embutido: o nome dele; VST3: nome do arquivo sem extensão
+std::unique_ptr<juce::AudioPluginInstance> createBuiltin (const juce::String& path, juce::String& error);
+
 // Instrumentos das faixas (thread de mensagens): um plugin VST3 por faixa de instrumento, no slot da faixa
 // (slot i = faixa i). sync() segue o projeto: descarrega o que saiu, move o plugin de uma faixa que mudou de
 // posição e enfileira o que falta carregar (um por volta do laço de mensagens, para a interface não travar).

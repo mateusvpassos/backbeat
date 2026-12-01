@@ -3,6 +3,10 @@
 #include <juce_core/juce_core.h>
 
 #include "engine/InstrumentRack.h"
+#include "instruments/DrumKitInstrument.h"
+#include "instruments/SonsInstrument.h"
+#include "ui/ShellModel.h"
+#include "TestHelpers.h"
 #include "timeline/ProjectEditor.h"
 #include "timeline/ProjectJson.h"
 #include "timeline/ProjectSession.h"
@@ -327,6 +331,194 @@ public:
             expect (rack.catalogFor (pluginPath ("SSDSampler5.vst3")).isSsd5);
             expect (! rack.catalogFor (pluginPath ("Outro.vst3")).isSsd5);
             expect (! rack.catalogFor ({}).isSsd5);
+        }
+
+        beginTest ("builtin:sons carrega sem PluginHost; preset e knobs voltam por salvar/reler o projeto");
+        {
+            AudioEngine engine;
+            ProfileManager profiles (data);
+            Counters c;
+            InstrumentRack rack (engine, profiles, fakeFactory (c));
+            auto p = withInstrument ("builtin:sons");
+            expect (isBuiltinPath ("builtin:sons") && isBuiltinPath ("builtin:bateria") && ! isBuiltinPath (pluginPath ("x.vst3")));
+
+            rack.sync (p);
+            expectEquals (rack.loadingName(), juce::String ("Sons Backbeat"));
+            rack.loadAllPending();
+            expectEquals (c.opened.size(), 0);
+            expect (rack.isLoaded (0) && rack.loadError (0).isEmpty());
+            auto* sons = dynamic_cast<inst::SonsInstrument*> (engine.getTrackInstrument (0));
+            expect (sons != nullptr);
+            if (sons == nullptr)
+                return;
+            inst::Knobs k;
+            k.cutoff = .8f; k.delay = .55f;
+            sons->setPreset ("strings");
+            sons->setKnobs (k);
+
+            ProjectEditor editor;
+            editor.reset (p);
+            rack.captureStates (editor);
+            juce::String error;
+            Project reread;
+            expect (fromVar (toVar (editor.project()), reread, error), error);
+            expectEquals (reread.tracks[0].instrument.pluginPath, juce::String ("builtin:sons"));
+
+            AudioEngine engine2;
+            InstrumentRack rack2 (engine2, profiles, fakeFactory (c));
+            rack2.sync (reread);
+            rack2.loadAllPending();
+            auto* again = dynamic_cast<inst::SonsInstrument*> (engine2.getTrackInstrument (0));
+            expect (again != nullptr);
+            if (again != nullptr)
+            {
+                expectEquals (again->getPresetId(), juce::String ("strings"));
+                expectWithinAbsoluteError (again->getKnobs().cutoff, .8f, 1e-6f);
+                expectWithinAbsoluteError (again->getKnobs().delay, .55f, 1e-6f);
+            }
+            expectEquals (c.opened.size(), 0);
+        }
+
+        beginTest ("builtin:bateria: kit salvo e relido; legenda e catalogo da Bateria Backbeat");
+        {
+            AudioEngine engine;
+            ProfileManager profiles (data);
+            Counters c;
+            InstrumentRack rack (engine, profiles, fakeFactory (c));
+            auto p = withInstrument ("builtin:bateria");
+            rack.sync (p);
+            rack.loadAllPending();
+            auto* kit = dynamic_cast<inst::DrumKitInstrument*> (engine.getTrackInstrument (0));
+            expect (kit != nullptr);
+            if (kit == nullptr)
+                return;
+            kit->setKit (inst::Kit::b808);
+
+            ProjectEditor editor;
+            editor.reset (p);
+            rack.captureStates (editor);
+            Project reread;
+            juce::String error;
+            expect (fromVar (toVar (editor.project()), reread, error), error);
+
+            AudioEngine engine2;
+            InstrumentRack rack2 (engine2, profiles, fakeFactory (c));
+            rack2.sync (reread);
+            rack2.loadAllPending();
+            auto* again = dynamic_cast<inst::DrumKitInstrument*> (engine2.getTrackInstrument (0));
+            expect (again != nullptr && again->getKit() == inst::Kit::b808);
+            expectEquals (c.opened.size(), 0);
+
+            expectEquals (sourceCaption (instrumentSource ("usb-1", "EDRUM"), {}, rack.pluginName (0)),
+                          juce::String (L"EDRUM · Bateria Backbeat"));
+            expectEquals (rack.catalogFor ("builtin:bateria").sourceDescription, juce::String ("Bateria Backbeat"));
+            expect (! rack.catalogFor ("builtin:bateria").isSsd5);
+            expectEquals (instrumentDefaultName ("builtin:sons"), juce::String ("Sons"));
+            expectEquals (instrumentDefaultName ("builtin:bateria"), juce::String ("Bateria"));
+        }
+
+        beginTest ("trocar VST3 por embutido descarrega o antigo");
+        {
+            AudioEngine engine;
+            ProfileManager profiles (data);
+            Counters c;
+            InstrumentRack rack (engine, profiles, fakeFactory (c));
+            juce::String id;
+            auto p = withInstrument (pluginPath ("Kit.vst3"), &id);
+            rack.sync (p);
+            rack.loadAllPending();
+            expectEquals (c.created - c.destroyed, 1);
+            findTrack (p, id)->instrument.pluginPath = "builtin:bateria";
+            rack.sync (p);
+            expectEquals (c.destroyed, 1);
+            rack.loadAllPending();
+            expect (dynamic_cast<inst::DrumKitInstrument*> (engine.getTrackInstrument (0)) != nullptr);
+            expectEquals (rack.pluginName (0), juce::String ("Bateria Backbeat"));
+        }
+
+        beginTest ("motor entrega BPM, compasso e transporte ao instrumento (eco do Sons: 0,75 s a 60 BPM, 0,375 s a 120)");
+        {
+            const double sr = 48000.0;
+            constexpr int block = 256;
+            const auto echoSeconds = [&] (double bpm)
+            {
+                testing::FakeDevice device (sr, block);
+                AudioEngine engine;
+                engine.setTempo (bpm);
+                engine.setBeatsPerBar (3);
+                engine.audioDeviceAboutToStart (&device);
+                ProfileManager profiles (data);
+                Counters c;
+                InstrumentRack rack (engine, profiles, fakeFactory (c));
+                rack.sync (withInstrument ("builtin:sons"));
+                rack.loadAllPending();
+                auto* sons = dynamic_cast<inst::SonsInstrument*> (engine.getTrackInstrument (0));
+                expect (sons != nullptr);
+                if (sons == nullptr)
+                    return -1.0;
+
+                const auto* head = sons->getPlayHead();
+                expect (head != nullptr);
+                if (head != nullptr)
+                {
+                    const auto pos = head->getPosition();
+                    expect (pos.hasValue());
+                    if (pos.hasValue())
+                    {
+                        expectWithinAbsoluteError (*pos->getBpm(), bpm, 1e-9);
+                        expectEquals (pos->getTimeSignature()->numerator, 3);
+                        expect (! pos->getIsPlaying());
+                    }
+                }
+
+                sons->setPreset ("chip");
+                inst::Knobs k;
+                k.reverb = 0; k.delay = 1; k.release = 0;
+                sons->setKnobs (k);
+                engine.setTrackSource (0, { SourceKind::instrument });
+                engine.setTrackMidiInput (0, 0);
+                engine.setTrackMonitor (0, true);
+
+                MidiEvent on;
+                on.size = 3; on.data[0] = 0x90; on.data[1] = 69; on.data[2] = 110;
+                MidiEvent off = on;
+                off.data[0] = 0x80; off.data[2] = 0;
+
+                juce::AudioBuffer<float> out (2, block);
+                std::vector<float> rendered;
+                const int total = (int) (1.4 * sr) / block;
+                for (int b = 0; b < total; ++b)
+                {
+                    if (b == 0) engine.pushUiMidi (on);
+                    if (b == 4) engine.pushUiMidi (off);
+                    out.clear();
+                    engine.audioDeviceIOCallbackWithContext (nullptr, 0, out.getArrayOfWritePointers(), 2, block, {});
+                    for (int i = 0; i < block; ++i)
+                        rendered.push_back (out.getSample (0, i));
+                }
+                engine.audioDeviceStopped();
+
+                // RMS em janelas de 10 ms: o eco é a primeira janela com energia depois do som direto.
+                const int win = (int) (0.01 * sr);
+                float maxRms = 0;
+                std::vector<float> rms;
+                for (size_t s = 0; s + (size_t) win <= rendered.size(); s += (size_t) win)
+                {
+                    double sum = 0;
+                    for (int i = 0; i < win; ++i)
+                        sum += rendered[s + (size_t) i] * rendered[s + (size_t) i];
+                    rms.push_back ((float) std::sqrt (sum / win));
+                    maxRms = std::max (maxRms, rms.back());
+                }
+                for (size_t w = 20; w < rms.size(); ++w)   // 200 ms: o som direto já acabou
+                    if (rms[w] > maxRms * 0.05f)
+                        return (double) w * 0.01;
+                return -1.0;
+            };
+
+            const double slow = echoSeconds (60.0), fast = echoSeconds (120.0);
+            expectWithinAbsoluteError (slow, 0.75, 0.04);
+            expectWithinAbsoluteError (fast, 0.375, 0.04);
         }
 
         data.deleteRecursively();
