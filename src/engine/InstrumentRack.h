@@ -63,6 +63,7 @@ public:
     juce::String loadingName() const;        // nome do próximo plugin a carregar
 
     juce::String captureState (int slot);    // estado atual do plugin do slot ("" sem plugin)
+    void captureStateOf (tl::ProjectEditor&, int slot);   // só o plugin desse slot (-1 ou sem plugin = nada)
     void captureStates (tl::ProjectEditor&); // estado de cada plugin carregado -> projeto (sem desfazer)
 
     bool isLoaded (int slot) const;

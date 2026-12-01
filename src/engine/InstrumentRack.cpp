@@ -189,6 +189,12 @@ juce::String InstrumentRack::captureState (int slot)
     return p != nullptr ? PluginHost::getStateBase64 (*p) : juce::String();
 }
 
+void InstrumentRack::captureStateOf (tl::ProjectEditor& editor, int slot)
+{
+    if (juce::isPositiveAndBelow (slot, tl::maxTracks) && isLoaded (slot))
+        editor.setInstrumentState (slots[(size_t) slot].trackId, captureState (slot));
+}
+
 void InstrumentRack::captureStates (tl::ProjectEditor& editor)
 {
     for (int i = 0; i < tl::maxTracks; ++i)

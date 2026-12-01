@@ -329,9 +329,12 @@ MainComponent::MainComponent (bool previewOnly)
     // Tela Tocar (lê as configurações tocar.*, por isso depois do settings.load()).
     PlayContext playContext { engine, rack, projectEditor, settings, *this,
                               [this] { createPlayTrack(); },
-                              [this]
+                              [this] (int mainSlot, int padSlot)
                               {
-                                  captureInstrumentStates();   // som, kit e knobs do instrumento vão para o projeto
+                                  // som, kit e knobs do instrumento vão para o projeto (só os slots da tela Tocar)
+                                  rack.captureStateOf (projectEditor, mainSlot);
+                                  if (padSlot != mainSlot)
+                                      rack.captureStateOf (projectEditor, padSlot);
                                   project.scheduleSave();
                               },
                               [this] (const juce::String& text, bool isError) { setStatus (text, isError); },
@@ -2682,7 +2685,7 @@ void MainComponent::createPlayTrack()
     const auto source = tl::instrumentSource();
     if (! projectEditor.apply (L"Nova faixa", [&] (tl::Project& p)
     {
-        id = tl::addTrack (p, source, tl::sourceDefaultName (source));
+        id = tl::addTrack (p, source, tl::instrumentDefaultName (builtin::sons));
         if (id.isEmpty())
             return false;
         if (auto* t = tl::findTrack (p, id))

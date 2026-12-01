@@ -26,7 +26,7 @@ struct PlayContext
     Settings& settings;
     TransportControl& transport;
     std::function<void()> createTrack;                            // "Criar faixa de instrumento"
-    std::function<void()> instrumentStateChanged;                 // capturar o estado dos instrumentos e agendar o salvamento
+    std::function<void (int mainSlot, int padSlot)> instrumentStateChanged;   // capturar o estado só desses slots (-1 = nenhum) e agendar o salvamento
     std::function<void (const juce::String&, bool isError)> setStatus;
     std::function<bool()> metronomeOn;
     std::function<int (const tl::Track&)> midiDeviceOf;           // índice do dispositivo MIDI da faixa (-1 = nenhum)

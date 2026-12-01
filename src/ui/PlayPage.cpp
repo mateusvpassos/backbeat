@@ -749,7 +749,7 @@ void PlayPage::flushDirty()
         return;
     stateDirty = false;
     if (ctx.instrumentStateChanged)
-        ctx.instrumentStateChanged();
+        ctx.instrumentStateChanged (mainSlot(), padSlot());
 }
 
 // ---------------------------------------------------------------------------
@@ -772,7 +772,11 @@ void PlayPage::chooseSound (int row)
                 k->setKit ((inst::Kit) i);
     }
     else
+    {
+        if (ctx.setStatus)
+            ctx.setStatus (L"Carregando instrumento...", false);
         return;
+    }
     markDirty();
     refresh();
 }
