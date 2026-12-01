@@ -114,7 +114,8 @@ target_sources(Backbeat PRIVATE
     src/timeline/ProjectSession.cpp
     src/timeline/AudioImporter.cpp
     src/timeline/TimelineExporter.cpp
-    src/timeline/WaveformPeaks.cpp)
+    src/timeline/WaveformPeaks.cpp
+    src/looper/LooperMath.cpp)
 
 target_include_directories(Backbeat PRIVATE src)
 
@@ -169,6 +170,7 @@ target_sources(BackbeatTests PRIVATE
     tests/SampleLibraryTests.cpp
     tests/DrumKitTests.cpp
     tests/PlayModelTests.cpp
+    tests/LooperMathTests.cpp
     src/instruments/BuiltinInstrument.cpp
     src/instruments/SynthPresets.cpp
     src/instruments/SynthVoice.cpp
@@ -184,6 +186,7 @@ target_sources(BackbeatTests PRIVATE
     src/timeline/AudioImporter.cpp
     src/timeline/TimelineExporter.cpp
     src/timeline/WaveformPeaks.cpp
+    src/looper/LooperMath.cpp
     src/engine/AudioEngine.cpp
     src/engine/DriftResampler.cpp
     src/engine/TimelinePlayer.cpp
