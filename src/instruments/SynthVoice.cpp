@@ -74,6 +74,7 @@ void SynthVoice::start (const Preset& p, int midiNote, int velocity, float attac
     peak = 0.3f * force;
 
     sampleData = nullptr;
+    sampleEnded = false;
     if (zone != nullptr && zone->audio.getNumSamples() > 1)
     {
         // como o sampleOsc do Overtone: taxa 2^(Δ/12) a partir da nota gravada (com o shift do preset),
@@ -228,21 +229,32 @@ void SynthVoice::render (float* out, int numSamples, const VoiceControls& ctl)
             if (sampleData != nullptr)
             {
                 // amostra com interpolação linear; o órgão repete o trecho [loopStart, loopEnd) enquanto soar
-                const int i0 = (int) samplePos;
-                const float frac = (float) (samplePos - i0);
-                const float s0 = sampleData[i0];
-                const float s1 = i0 + 1 < sampleLength ? sampleData[i0 + 1] : 0.0f;
-                x = sampleGain * (s0 + (s1 - s0) * frac);
-
-                samplePos += sampleStep * pitch;
-                if (sampleLooping)
+                if (sampleEnded)
                 {
-                    while (samplePos >= loopEnd)
-                        samplePos -= loopEnd - loopStart;
+                    x = sampleGain * sampleData[sampleLength - 1];
                 }
-                else if (samplePos >= sampleLength)
+                else
                 {
-                    active = false;   // fim da gravação: a voz para (BufferSource do Overtone)
+                    const int i0 = (int) samplePos;
+                    const float frac = (float) (samplePos - i0);
+                    const float s0 = sampleData[i0];
+                    const float s1 = i0 + 1 < sampleLength ? sampleData[i0 + 1] : 0.0f;
+                    x = sampleGain * (s0 + (s1 - s0) * frac);
+
+                    samplePos += sampleStep * pitch;
+                    if (sampleLooping)
+                    {
+                        while (samplePos >= loopEnd)
+                            samplePos -= loopEnd - loopStart;
+                    }
+                    else if (samplePos >= sampleLength)
+                    {
+                        // fim da gravação (BufferSource do Overtone): segura o último valor e some em 5 ms
+                        // (cortar para 0 de uma vez estala)
+                        sampleEnded = true;
+                        stage = Stage::fade;
+                        fadeStep = std::max (1.0e-9f, level / (float) (0.005 * sr));
+                    }
                 }
             }
 

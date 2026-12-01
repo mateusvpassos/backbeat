@@ -16,11 +16,14 @@ struct Zone
 {
     int note = 60;
     bool soft = false;
+    juce::String group;   // bateria: id da peça (kick, snare...); vazio nos instrumentos
     juce::AudioBuffer<float> audio;
     double sampleRate = 44100.0;
 };
 
 // Amostras dos sons gravados (samples/<inst>/<nota>_<hard|soft>.ogg, manifesto samples.json do Overtone).
+// A bateria vem da chave "drums" do manifesto ({ "kick": ["drums/kick_1.ogg", ...] }) e é o "instrumento"
+// "drums": uma zona por arquivo, na ordem do manifesto, com Zone::group = id da peça.
 // O manifesto é lido no construtor; cada instrumento é carregado na memória numa juce::Thread própria quando
 // pedido e publicado por um ponteiro atômico (a thread de áudio só lê: nunca espera nem aloca). As zonas vivem
 // até a biblioteca ser destruída; quem toca segura o shared_ptr.
@@ -45,6 +48,7 @@ private:
         int note;
         bool soft;
         juce::String file;
+        juce::String group;
     };
 
     struct Entry

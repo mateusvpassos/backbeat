@@ -43,8 +43,17 @@ SampleLibrary::SampleLibrary (const juce::File& samplesDir) : dir (samplesDir)
                 for (const auto& z : *list)
                     entry.files.push_back ({ (int) z.getProperty ("note", 60),
                                              z.getProperty ("layer", "hard").toString() == "soft",
-                                             z.getProperty ("file", "").toString() });
+                                             z.getProperty ("file", "").toString(), {} });
         }
+    }
+
+    if (auto* drums = manifest.getProperty ("drums", {}).getDynamicObject())
+    {
+        auto& entry = entries["drums"];
+        for (const auto& prop : drums->getProperties())
+            if (const auto* list = prop.value.getArray())
+                for (const auto& f : *list)
+                    entry.files.push_back ({ 0, false, f.toString(), prop.name.toString() });
     }
 }
 
@@ -156,6 +165,7 @@ std::unique_ptr<std::vector<Zone>> SampleLibrary::load (const Entry& entry)
         Zone z;
         z.note = f.note;
         z.soft = f.soft;
+        z.group = f.group;
         z.sampleRate = reader->sampleRate;
         z.audio.setSize (1, length);
         z.audio.copyFrom (0, 0, raw, 0, 0, length);

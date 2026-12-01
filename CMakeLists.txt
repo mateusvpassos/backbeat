@@ -73,6 +73,8 @@ target_sources(Backbeat PRIVATE
     src/instruments/SampleLibrary.cpp
     src/instruments/FxChain.cpp
     src/instruments/SonsInstrument.cpp
+    src/instruments/DrumSynth.cpp
+    src/instruments/DrumKitInstrument.cpp
     src/capture/ProcessLoopbackCapture.cpp
     src/capture/AppCaptures.cpp
     src/engine/MidiInputRouter.cpp
@@ -161,12 +163,15 @@ target_sources(BackbeatTests PRIVATE
     tests/InstrumentRackTests.cpp
     tests/BuiltinSynthTests.cpp
     tests/SampleLibraryTests.cpp
+    tests/DrumKitTests.cpp
     src/instruments/BuiltinInstrument.cpp
     src/instruments/SynthPresets.cpp
     src/instruments/SynthVoice.cpp
     src/instruments/SampleLibrary.cpp
     src/instruments/FxChain.cpp
     src/instruments/SonsInstrument.cpp
+    src/instruments/DrumSynth.cpp
+    src/instruments/DrumKitInstrument.cpp
     src/timeline/Project.cpp
     src/timeline/ProjectJson.cpp
     src/timeline/ProjectEditor.cpp

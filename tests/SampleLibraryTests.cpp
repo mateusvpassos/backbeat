@@ -272,6 +272,33 @@ public:
             expectEquals (peak (piano.left, (size_t) samples (1.6), (size_t) samples (2.5)), 0.0f);
             expectEquals (piano.synth.getActiveVoiceCount(), 0);
         }
+
+        beginTest (L"fim da gravação sem loop não estala (fade em vez de corte)");
+        {
+            // 441,25 Hz por 0,5 s: o arquivo termina no meio de um ciclo (amplitude alta no último ponto)
+            juce::TemporaryFile temp;
+            const auto dir = temp.getFile();
+            dir.createDirectory();
+            writeSine (dir.getChildFile ("piano/60_hard.wav"), 48000.0, 441.25, 0.5);
+            dir.getChildFile ("samples.json").replaceWithText (R"({ "drums": {}, "instruments": {
+                "piano": [ { "note": 60, "layer": "hard", "file": "piano/60_hard.wav" } ] } })");
+
+            auto lib = std::make_shared<SampleLibrary> (dir);
+            lib->requestLoad ("piano");
+            expect (waitLoaded (*lib, "piano") != nullptr);
+
+            Rig piano (lib);
+            piano.synth.setPreset ("grand");
+            piano.noteOn (60, 127);
+            piano.render (samples (1.0));
+
+            float maxStep = 0;
+            for (size_t i = 1; i < piano.left.size(); ++i)
+                maxStep = std::max (maxStep, std::abs (piano.left[i] - piano.left[i - 1]));
+            expect (maxStep < 0.05f, "salto maximo " + juce::String (maxStep));
+            expectEquals (piano.synth.getActiveVoiceCount(), 0);
+            dir.deleteRecursively();
+        }
     }
 };
 

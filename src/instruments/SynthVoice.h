@@ -70,6 +70,7 @@ private:
     int sampleLength = 0;
     float sampleGain = 0;
     bool sampleLooping = false;
+    bool sampleEnded = false;   // fim da gravação sem loop: segura o último valor e some pelo Stage::fade
 
     // passa-baixa (biquad RBJ, coeficientes recalculados a cada 16 amostras)
     float b0 = 1, b1 = 0, b2 = 0, a1 = 0, a2 = 0, z1 = 0, z2 = 0;

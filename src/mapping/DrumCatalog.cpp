@@ -1,5 +1,6 @@
 #include "mapping/DrumCatalog.h"
 
+#include "instruments/DrumSynth.h"
 #include "util/DrumNames.h"
 
 #include <map>
@@ -98,6 +99,18 @@ DrumCatalog DrumCatalog::builtInGm()
             c.add (n, name, groupFor (n));
 
     c.sortByGroup();
+    return c;
+}
+
+DrumCatalog DrumCatalog::builtInBateriaBackbeat()
+{
+    DrumCatalog c;
+    c.isSsd5 = false;
+    c.sourceDescription = "Bateria Backbeat";
+
+    for (const auto& d : inst::drumTable())
+        if (inst::drumIndexFor (d.id) != inst::drumGhost)
+            c.add (d.gmNote, juce::String (d.name), juce::String (d.group));
     return c;
 }
 
