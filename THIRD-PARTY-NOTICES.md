@@ -92,6 +92,17 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
+## Amostras dos Sons Backbeat
+
+`assets/samples/` (instalado em `samples/` ao lado do executável). Todas em domínio público (CC0 1.0), convertidas para OGG e aparadas (vêm do Overtone).
+
+- **VCSL — Versilian Community Sample Library** (https://github.com/sgossner/VCSL), CC0 1.0: piano de cauda, piano de armário, cravo, órgão de tubos, vibrafone, harpa de concerto, sax tenor, bateria e percussão.
+- **FreePats** (https://freepats.zenvoid.org/), CC0 1.0:
+  - violão nylon (Nylon-String Acoustic Guitar), criado por roberto@zenvoid.org para o projeto FreePats;
+  - baixo elétrico limpo (Clean Electric Bass), amostras de Andrea Biasior.
+
+A CC0 não exige atribuição; os créditos acima são uma cortesia.
+
 ## Marcas citadas
 
 Steven Slate Drums, SSD5, Songsterr, Behringer, Chrome, Windows e FL Studio são marcas dos seus donos. O Backbeat não tem vínculo com eles. O SSD5 e suas amostras não acompanham o Backbeat.

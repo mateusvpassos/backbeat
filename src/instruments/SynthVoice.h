@@ -1,5 +1,6 @@
 #pragma once
 
+#include "instruments/SampleLibrary.h"
 #include "instruments/SynthPresets.h"
 
 #include <array>
@@ -16,8 +17,8 @@ struct VoiceControls
     const float* pitch = nullptr; // por amostra: 2^((bend + vibrato) / 1200)
 };
 
-// Uma voz do Sons Backbeat (thread de áudio, sem alocação): osciladores com FM opcional → passa-baixa com
-// envelope → ADSR do Overtone. Saída mono somada no buffer.
+// Uma voz do Sons Backbeat (thread de áudio, sem alocação): osciladores com FM opcional (ou uma amostra
+// reamostrada) → passa-baixa com envelope → ADSR do Overtone. Saída mono somada no buffer.
 class SynthVoice
 {
 public:
@@ -26,8 +27,9 @@ public:
     void prepare (double sampleRate);
 
     // ataque × 2^((attack − 0,5) × 7) já aplicado em attackMul. Se a voz ainda soava (roubada), o último
-    // valor some em 2 ms para não estalar.
-    void start (const Preset&, int note, int velocity, float attackMul, std::uint64_t age);
+    // valor some em 2 ms para não estalar. Com zone, toca a amostra (som gravado: preset.sample != "") no lugar
+    // dos osciladores; a zona precisa viver enquanto a voz soar (ela é da SampleLibrary).
+    void start (const Preset&, int note, int velocity, float attackMul, std::uint64_t age, const Zone* zone = nullptr);
     void release (float releaseMul);   // note-off
     void kill();
 
@@ -61,6 +63,13 @@ private:
     // FM: modulador senoidal (Hz somados à frequência das portadoras)
     double modPhase = 0;
     float modFreq = 0, modDepth = 0, modTarget = 0, modCoef = 0;
+
+    // amostra: posição em amostras do arquivo, passo por amostra do dispositivo (antes do pitch bend/vibrato)
+    const float* sampleData = nullptr;
+    double samplePos = 0, sampleStep = 0, loopStart = 0, loopEnd = 0;
+    int sampleLength = 0;
+    float sampleGain = 0;
+    bool sampleLooping = false;
 
     // passa-baixa (biquad RBJ, coeficientes recalculados a cada 16 amostras)
     float b0 = 1, b1 = 0, b2 = 0, a1 = 0, a2 = 0, z1 = 0, z2 = 0;

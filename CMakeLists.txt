@@ -34,6 +34,7 @@ set(BACKBEAT_COMMON_DEFS
     JUCE_PLUGINHOST_LADSPA=0
     JUCE_PLUGINHOST_LV2=0
     JUCE_USE_CURL=0
+    JUCE_USE_OGGVORBIS=1        # amostras dos Sons Backbeat (assets/samples, .ogg)
     JUCE_WEB_BROWSER=0
     JUCE_STRICT_REFCOUNTEDPOINTER=1)
 
@@ -69,6 +70,7 @@ target_sources(Backbeat PRIVATE
     src/instruments/BuiltinInstrument.cpp
     src/instruments/SynthPresets.cpp
     src/instruments/SynthVoice.cpp
+    src/instruments/SampleLibrary.cpp
     src/instruments/FxChain.cpp
     src/instruments/SonsInstrument.cpp
     src/capture/ProcessLoopbackCapture.cpp
@@ -118,6 +120,12 @@ target_compile_definitions(Backbeat PRIVATE
     JUCE_APPLICATION_NAME_STRING="$<TARGET_PROPERTY:Backbeat,JUCE_PRODUCT_NAME>"
     JUCE_APPLICATION_VERSION_STRING="$<TARGET_PROPERTY:Backbeat,JUCE_VERSION>")
 
+# Amostras dos sons gravados (VCSL/FreePats, CC0) ao lado do exe: o app procura <pasta do exe>/samples.
+add_custom_command(TARGET Backbeat POST_BUILD
+    COMMAND ${CMAKE_COMMAND} -E copy_directory_if_different
+            "${CMAKE_CURRENT_SOURCE_DIR}/assets/samples" "$<TARGET_FILE_DIR:Backbeat>/samples"
+    VERBATIM)
+
 target_link_libraries(Backbeat
     PRIVATE
         BackbeatAssets
@@ -152,9 +160,11 @@ target_sources(BackbeatTests PRIVATE
     tests/TimelineExporterTests.cpp
     tests/InstrumentRackTests.cpp
     tests/BuiltinSynthTests.cpp
+    tests/SampleLibraryTests.cpp
     src/instruments/BuiltinInstrument.cpp
     src/instruments/SynthPresets.cpp
     src/instruments/SynthVoice.cpp
+    src/instruments/SampleLibrary.cpp
     src/instruments/FxChain.cpp
     src/instruments/SonsInstrument.cpp
     src/timeline/Project.cpp
@@ -185,7 +195,7 @@ target_sources(BackbeatTests PRIVATE
 
 target_include_directories(BackbeatTests PRIVATE src)
 target_compile_options(BackbeatTests PRIVATE /utf-8)
-target_compile_definitions(BackbeatTests PRIVATE JUCE_USE_CURL=0 JUCE_WEB_BROWSER=0
+target_compile_definitions(BackbeatTests PRIVATE JUCE_USE_CURL=0 JUCE_WEB_BROWSER=0 JUCE_USE_OGGVORBIS=1
     JUCE_PLUGINHOST_VST3=0 JUCE_PLUGINHOST_AU=0 JUCE_PLUGINHOST_LADSPA=0 JUCE_PLUGINHOST_LV2=0)
 target_link_libraries(BackbeatTests
     PRIVATE juce::juce_core juce::juce_audio_basics juce::juce_audio_formats

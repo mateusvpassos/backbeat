@@ -2,11 +2,13 @@
 
 #include "instruments/BuiltinInstrument.h"
 #include "instruments/FxChain.h"
+#include "instruments/SampleLibrary.h"
 #include "instruments/SynthPresets.h"
 #include "instruments/SynthVoice.h"
 
 #include <array>
 #include <atomic>
+#include <memory>
 
 namespace bb::inst
 {
@@ -17,17 +19,17 @@ struct Knobs
     float cutoff = .5f, reso = .15f, attack = .5f, release = .5f, reverb = .25f, delay = 0, vibrato = 0;
 };
 
-// "Sons Backbeat": o sintetizador do Overtone (27 sons; os gravados tocam o fallback sintetizado enquanto não
-// há amostras). 32 vozes (rouba a mais antiga), pitch bend ±200 cents, mod wheel e knob de vibrato (× 45
+// "Sons Backbeat": o sintetizador do Overtone (27 sons; os 9 gravados tocam amostras da SampleLibrary, e o
+// fallback sintetizado enquanto elas não carregam). 32 vozes (rouba a mais antiga), pitch bend ±200 cents, mod wheel e knob de vibrato (× 45
 // cents), CC64 sustain, CC120/123 soltam tudo. Reverb + delay sincronizado ao BPM do AudioPlayHead.
 class SonsInstrument final : public BuiltinInstrument
 {
 public:
     static constexpr int maxVoices = 32;
 
-    SonsInstrument();
+    explicit SonsInstrument (std::shared_ptr<SampleLibrary> samples = SampleLibrary::shared());
 
-    void setPreset (const juce::String& id);      // thread de mensagens; vale no próximo note-on
+    void setPreset (const juce::String& id);      // thread de mensagens; vale no próximo note-on (pede as amostras)
     juce::String getPresetId() const;
     void setKnobs (const Knobs&);                 // atômicos; lidos no bloco
     Knobs getKnobs() const;
@@ -48,6 +50,7 @@ private:
     void releaseAll();
     void renderChunk (float* left, float* right, int numSamples);
 
+    const std::shared_ptr<SampleLibrary> samples;
     std::atomic<int> presetIndex { 0 };
     std::atomic<float> cutoff { .5f }, reso { .15f }, attack { .5f }, release { .5f },
                        reverb { .25f }, delay { 0.0f }, vibrato { 0.0f };

@@ -55,7 +55,7 @@ void SynthVoice::prepare (double sampleRate)
     kill();
 }
 
-void SynthVoice::start (const Preset& p, int midiNote, int velocity, float attackMul, std::uint64_t voiceAge)
+void SynthVoice::start (const Preset& p, int midiNote, int velocity, float attackMul, std::uint64_t voiceAge, const Zone* zone)
 {
     if (isActive())
     {
@@ -73,7 +73,26 @@ void SynthVoice::start (const Preset& p, int midiNote, int velocity, float attac
     force = std::pow (juce::jlimit (0, 127, velocity) / 127.0f, 1.4f);
     peak = 0.3f * force;
 
-    numOsc = std::min ((int) p.osc.size(), maxOsc);
+    sampleData = nullptr;
+    if (zone != nullptr && zone->audio.getNumSamples() > 1)
+    {
+        // como o sampleOsc do Overtone: taxa 2^(Δ/12) a partir da nota gravada (com o shift do preset),
+        // corrigida pela taxa do arquivo; ganho soft = ganho × 0,8 (sem ganho: soft 2,2 / hard 2,8)
+        const int played = midiNote + p.sampleShift;
+        sampleData = zone->audio.getReadPointer (0);
+        sampleLength = zone->audio.getNumSamples();
+        samplePos = 0;
+        sampleStep = std::pow (2.0, (played - zone->note) / 12.0) * zone->sampleRate / sr;
+        sampleGain = p.sampleGain > 0 ? (zone->soft ? p.sampleGain * 0.8f : p.sampleGain) : (zone->soft ? 2.2f : 2.8f);
+        const double duration = sampleLength / zone->sampleRate;
+        sampleLooping = p.sampleLoop && duration > 1.0;
+        loopStart = 0.6 * zone->sampleRate;
+        loopEnd = (duration - 0.15) * zone->sampleRate;
+        if (loopEnd <= loopStart)
+            sampleLooping = false;
+    }
+
+    numOsc = sampleData != nullptr ? 0 : std::min ((int) p.osc.size(), maxOsc);
     for (int o = 0; o < numOsc; ++o)
     {
         const auto& osc = p.osc[(size_t) o];
@@ -204,6 +223,27 @@ void SynthVoice::render (float* out, int numSamples, const VoiceControls& ctl)
                 const double p = phase[(size_t) o];
                 x += oscGain[(size_t) o] * wave (oscWave[(size_t) o], p, std::min (0.5, std::abs (inc)));
                 phase[(size_t) o] = wrap (p + inc);
+            }
+
+            if (sampleData != nullptr)
+            {
+                // amostra com interpolação linear; o órgão repete o trecho [loopStart, loopEnd) enquanto soar
+                const int i0 = (int) samplePos;
+                const float frac = (float) (samplePos - i0);
+                const float s0 = sampleData[i0];
+                const float s1 = i0 + 1 < sampleLength ? sampleData[i0 + 1] : 0.0f;
+                x = sampleGain * (s0 + (s1 - s0) * frac);
+
+                samplePos += sampleStep * pitch;
+                if (sampleLooping)
+                {
+                    while (samplePos >= loopEnd)
+                        samplePos -= loopEnd - loopStart;
+                }
+                else if (samplePos >= sampleLength)
+                {
+                    active = false;   // fim da gravação: a voz para (BufferSource do Overtone)
+                }
             }
 
             const float filtered = b0 * x + z1;

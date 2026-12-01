@@ -50,6 +50,10 @@ New-Item -ItemType Directory -Force $target, $desktopDir | Out-Null
 Copy-Item $exe (Join-Path $target 'Backbeat Studio.exe') -Force
 Copy-Item (Join-Path $root 'README.md') (Join-Path $target 'LEIA-ME.md') -Force
 foreach ($doc in 'LICENSE', 'THIRD-PARTY-NOTICES.md') { Copy-Item (Join-Path $root $doc) $target -Force }
+# amostras dos sons gravados (o app procura <pasta do exe>\samples)
+$samplesTarget = Join-Path $target 'samples'
+Remove-Item $samplesTarget -Recurse -Force -ErrorAction SilentlyContinue
+Copy-Item (Join-Path $root 'assets\samples') $samplesTarget -Recurse -Force
 Remove-Item $oldLinks -ErrorAction SilentlyContinue
 Remove-Item $oldTarget -Recurse -Force -ErrorAction SilentlyContinue
 

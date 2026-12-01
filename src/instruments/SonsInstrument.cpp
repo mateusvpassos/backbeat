@@ -21,9 +21,12 @@ namespace
     }
 }
 
-SonsInstrument::SonsInstrument() : BuiltinInstrument ("Sons Backbeat", "builtin:sons")
+SonsInstrument::SonsInstrument (std::shared_ptr<SampleLibrary> sampleLibrary)
+    : BuiltinInstrument ("Sons Backbeat", "builtin:sons"), samples (std::move (sampleLibrary))
 {
     synthFallback (presets().front());   // monta as tabelas aqui (thread de mensagens), nunca no primeiro bloco
+    if (samples != nullptr && presets().front().sample.isNotEmpty())
+        samples->requestLoad (presets().front().sample);
 }
 
 void SonsInstrument::setPreset (const juce::String& id)
@@ -31,6 +34,8 @@ void SonsInstrument::setPreset (const juce::String& id)
     const int i = indexOf (id);
     if (i >= 0)
     {
+        if (const auto& sample = presets()[(size_t) i].sample; samples != nullptr && sample.isNotEmpty())
+            samples->requestLoad (sample);
         presetIndex.store (i);
         // como o Overtone (setPreset): a profundidade do vibrato muda já, sem esperar o note-on
         pendingVib.store (synthFallback (presets()[(size_t) i]).vib);
@@ -89,7 +94,13 @@ void SonsInstrument::prepareToPlay (double sampleRate, int)
 void SonsInstrument::noteOn (int note, int velocity)
 {
     const auto& chosen = presets()[(size_t) presetIndex.load (std::memory_order_relaxed)];
-    const auto& p = synthFallback (chosen);
+
+    // som gravado com amostras já na memória: zona mais próxima (com o shift); senão o fallback sintetizado
+    const Zone* zone = nullptr;
+    if (chosen.sample.isNotEmpty() && samples != nullptr)
+        if (const auto* zones = samples->zonesIfLoaded (chosen.sample))
+            zone = pickZone (*zones, note + chosen.sampleShift, velocity);
+    const auto& p = zone != nullptr ? chosen : synthFallback (chosen);
 
     // voz livre; senão rouba a mais antiga (soando ou soltando)
     SynthVoice* target = nullptr;
@@ -107,7 +118,7 @@ void SonsInstrument::noteOn (int note, int velocity)
                 target = &v;
     }
 
-    target->start (p, note, velocity, attackMul, nextAge++);
+    target->start (p, note, velocity, attackMul, nextAge++, zone);
     presetVib = p.vib;   // como o Overtone: a profundidade do vibrato segue o último som tocado
 }
 
