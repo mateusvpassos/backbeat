@@ -63,6 +63,7 @@ target_sources(Backbeat PRIVATE
     src/Main.cpp
     src/engine/AudioEngine.cpp
     src/engine/LooperEngine.cpp
+    src/engine/PracticeEngine.cpp
     src/engine/DriftResampler.cpp
     src/engine/TimelinePlayer.cpp
     src/engine/PluginHost.cpp
@@ -192,6 +193,7 @@ target_sources(BackbeatTests PRIVATE
     tests/LooperSessionTests.cpp
     tests/PracticeChartTests.cpp
     tests/PracticeJudgeTests.cpp
+    tests/PracticeEngineTests.cpp
     src/instruments/BuiltinInstrument.cpp
     src/instruments/SynthPresets.cpp
     src/instruments/SynthVoice.cpp
@@ -217,6 +219,7 @@ target_sources(BackbeatTests PRIVATE
     src/practice/Judge.cpp
     src/engine/AudioEngine.cpp
     src/engine/LooperEngine.cpp
+    src/engine/PracticeEngine.cpp
     src/engine/DriftResampler.cpp
     src/engine/TimelinePlayer.cpp
     src/engine/PluginFiles.cpp

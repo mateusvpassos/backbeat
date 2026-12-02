@@ -7,6 +7,7 @@
 #include "engine/DriftResampler.h"
 #include "engine/LooperEngine.h"
 #include "engine/MidiEvent.h"
+#include "engine/PracticeEngine.h"
 #include "mapping/MappingTable.h"
 #include "timeline/Project.h"
 #include "util/SeqLock.h"
@@ -235,6 +236,12 @@ public:
     // (tempo 1 na âncora); com a timeline andando, segue a timeline.
     LooperEngine& getLooper() noexcept { return looper; }
 
+    // ---- Praticar ----
+    // Relógio da música, banda e contagem: toca depois dos canais de faixa (soma no mixBus). O MIDI que o slot do
+    // jogador (PracticeEngine::setPlayerSlot) recebe no bloco vai para PracticeEngine::capture (só quando o
+    // instrumento do slot roda: ouvir ou armada, com plugin).
+    PracticeEngine& getPractice() noexcept { return practice; }
+
     // ---- AudioIODeviceCallback ----
     void audioDeviceIOCallbackWithContext (const float* const* inputChannelData, int numInputChannels,
                                            float* const* outputChannelData, int numOutputChannels,
@@ -396,6 +403,9 @@ private:
     // ---- Looper ----
     LooperEngine looper;
     int looperRecordSlot = -1;          // só a thread de áudio: slot que o looper grava neste bloco (-1 = nenhum)
+
+    // ---- Praticar ----
+    PracticeEngine practice;
 
     // ---- metrônomo ----
     std::atomic<bool> metronomeOn { false };

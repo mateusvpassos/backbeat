@@ -296,6 +296,7 @@ void AudioEngine::audioDeviceAboutToStart (juce::AudioIODevice* device)
     metroSamplesPerBeat = 0.0;
 
     looper.prepare (sr, busSamples);
+    practice.prepare (sr, busSamples);
 
     deviceRunning.store (true);
 }
@@ -304,6 +305,7 @@ void AudioEngine::audioDeviceStopped()
 {
     deviceRunning.store (false);
     looper.deviceStopped();
+    practice.deviceStopped();
 
     // O stream parou: a thread de áudio não roda mais, então dá para encerrar o transporte daqui.
     const int pending = pendingRequest.exchange (reqNone);
@@ -397,6 +399,7 @@ void AudioEngine::audioDeviceIOCallbackWithContext (const float* const* inputs, 
     recordTracks (inputs, numInputs, numSamples);
     renderTimeline (numSamples);
     mixTracks (inputs, numInputs, numSamples);
+    practice.render (mixBus, numSamples);
     renderLooper (inputs, numInputs, numSamples);
     renderMetronome (numSamples);
     processMaster (outputs, numOutputs, numSamples);
@@ -484,6 +487,7 @@ void AudioEngine::snapshotTracks() noexcept
 void AudioEngine::renderInstruments (int numSamples) noexcept
 {
     const bool recording = getTransportState() == TransportState::recording;
+    const int practiceSlot = practice.getPlayerSlot();
 
     for (int i = 0; i < tl::maxTracks; ++i)
     {
@@ -560,6 +564,9 @@ void AudioEngine::renderInstruments (int numSamples) noexcept
                     midiBuffer.addEvent (e.data, (int) e.size, m.offset);
             }
         }
+
+        if (i == practiceSlot)
+            practice.capture (midiBuffer, numSamples);   // notas do jogador (posição na música marcada no render)
 
         instrumentBus.clear (2 * i, 0, numSamples);
         instrumentBus.clear (2 * i + 1, 0, numSamples);
