@@ -11,7 +11,7 @@ namespace bb
 
 void LooperEngine::prepare (double sampleRate, int maxBlockSize)
 {
-    rampStep = sampleRate > 0.0 ? float (1.0 / (0.010 * sampleRate)) : 1.0f;
+    rampLength = juce::jmax (1, (int) std::lround (0.010 * sampleRate));
     bus.setSize (2, juce::jmax (maxBlockSize, 4096), false, true, false);
 
     const int capacity = juce::jmax (2, (int) std::ceil (2.0 * sampleRate) + 1);   // 2 s (o AbstractFifo usa n - 1)
@@ -28,10 +28,16 @@ void LooperEngine::prepare (double sampleRate, int maxBlockSize)
     {
         l.buffer = l.pending.load();
         l.length = l.pendingLength.load();
-        l.currentGain = l.mute.load() ? 0.0f : l.gain.load();
+        l.previous = nullptr;
+        l.fading = false;
+        l.level.snap (l.mute.load() ? 0.0f : l.gain.load());
     }
-    anchorPos = anchorValue.load();
-    currentMaster = masterGain.load();
+    anchorPos = previousAnchor = anchorValue.load();
+    master.snap (masterGain.load());
+    if (stopping)
+        isRunning = stopping = false;
+    run.snap (isRunning ? 1.0f : 0.0f);
+    ackPending = false;
     adoptedSeq = updateSeq.load();
     ackSeq.store (adoptedSeq);
     audioRunning.store (true);
@@ -100,7 +106,7 @@ void LooperEngine::releaseRetired()
 void LooperEngine::setLoopGain (int loop, float linear) noexcept
 {
     if (juce::isPositiveAndBelow (loop, maxLoops))
-        loops[loop].gain.store (juce::jmax (0.0f, linear));
+        loops[loop].gain.store (juce::jlimit (0.0f, maxLoopGain, linear));
 }
 
 void LooperEngine::setLoopMute (int loop, bool muted) noexcept
@@ -111,7 +117,7 @@ void LooperEngine::setLoopMute (int loop, bool muted) noexcept
 
 void LooperEngine::setMasterGain (float linear) noexcept
 {
-    masterGain.store (juce::jmax (0.0f, linear));
+    masterGain.store (juce::jlimit (0.0f, maxMasterGain, linear));
 }
 
 void LooperEngine::requestPlay (Pos atClock) noexcept
@@ -133,12 +139,10 @@ void LooperEngine::setRecordSource (int slot, int skipSamples) noexcept
         recordSourcePacked.store ((std::int64_t (slot) << 32) | std::int64_t (std::uint32_t (juce::jmax (0, skipSamples))));
 }
 
-int LooperEngine::recordSlotForBlock() const noexcept
+int LooperEngine::recordSlotForBlock() noexcept
 {
-    if (! recording.load (std::memory_order_relaxed))
-        return -1;
-    const auto packed = recordSourcePacked.load (std::memory_order_relaxed);
-    return packed < 0 ? -1 : int (packed >> 32);
+    blockRecordPacked = recording.load (std::memory_order_relaxed) ? recordSourcePacked.load (std::memory_order_relaxed) : -1;
+    return blockRecordPacked < 0 ? -1 : int (blockRecordPacked >> 32);
 }
 
 bool LooperEngine::popRecorded (Buffer& dest, Chunk& info)
@@ -169,6 +173,9 @@ bool LooperEngine::popRecorded (Buffer& dest, Chunk& info)
 void LooperEngine::adoptPublished() noexcept
 {
     // seq_cst em tudo: se o contador for o mesmo (e par) antes e depois da cópia, ela é de uma versão completa.
+    // Com crossfade em andamento o buffer anterior ainda toca: a versão nova espera.
+    if (ackPending)
+        return;
     const auto s1 = updateSeq.load();
     if ((s1 & 1) != 0 || s1 == adoptedSeq)
         return;
@@ -184,21 +191,48 @@ void LooperEngine::adoptPublished() noexcept
     if (updateSeq.load() != s1)
         return;   // atualização no meio da cópia: fica com a versão anterior neste bloco
 
+    bool anyFade = false;
     for (int i = 0; i < maxLoops; ++i)
     {
         auto& l = loops[i];
-        if (l.buffer == nullptr && buffers[i] != nullptr)
-            l.currentGain = l.mute.load (std::memory_order_relaxed) ? 0.0f : l.gain.load (std::memory_order_relaxed);
+        const bool changed = buffers[i] != l.buffer || lengths[i] != l.length || (a != anchorPos && l.buffer != nullptr);
+        if (isRunning && changed)
+        {
+            l.previous = l.buffer;   // nulo: o novo entra do silêncio
+            l.previousLength = l.length;
+            l.fading = true;
+            l.fadePos = 0;
+            anyFade = true;
+        }
         l.buffer = buffers[i];
         l.length = lengths[i];
     }
+    previousAnchor = anchorPos;
     anchorPos = a;
     adoptedSeq = s1;
-    ackSeq.store (s1);   // daqui em diante os buffers anteriores podem ser soltos pela thread de mensagens
+    if (anyFade)
+        ackPending = true;   // confirma no fim do crossfade (os anteriores ainda tocam)
+    else
+        ackSeq.store (s1);   // daqui em diante os buffers anteriores podem ser soltos pela thread de mensagens
+}
+
+void LooperEngine::finishFades() noexcept
+{
+    for (auto& l : loops)
+    {
+        l.fading = false;
+        l.previous = nullptr;
+    }
+    if (ackPending)
+    {
+        ackPending = false;
+        ackSeq.store (adoptedSeq);
+    }
 }
 
 void LooperEngine::render (Buffer& mixBus, int numSamplesIn, const float* const* recordSource, int recordChannels) noexcept
 {
+    jassert (numSamplesIn <= bus.getNumSamples());
     adoptPublished();
 
     const int request = pendingRequest.exchange (reqNone);
@@ -209,16 +243,23 @@ void LooperEngine::render (Buffer& mixBus, int numSamplesIn, const float* const*
             clockPos = at;
         if (! isRunning)
         {
-            for (auto& l : loops)   // começa no volume certo (a rampa é para mudanças tocando)
-                l.currentGain = l.mute.load (std::memory_order_relaxed) ? 0.0f : l.gain.load (std::memory_order_relaxed);
-            currentMaster = masterGain.load (std::memory_order_relaxed);
+            for (auto& l : loops)   // ganhos já no alvo; o som sobe pela rampa de tocar
+                l.level.snap (l.mute.load (std::memory_order_relaxed) ? 0.0f : l.gain.load (std::memory_order_relaxed));
+            master.snap (masterGain.load (std::memory_order_relaxed));
+            run.snap (0.0f);
         }
+        run.aim (1.0f, rampLength);
         isRunning = true;
+        stopping = false;
         playing.store (true);
     }
     else if (request == reqStop)
     {
-        isRunning = false;
+        if (isRunning)
+        {
+            run.aim (0.0f, rampLength);   // desce em 10 ms; o relógio congela no fim
+            stopping = true;
+        }
         playing.store (false);
     }
 
@@ -232,33 +273,43 @@ void LooperEngine::render (Buffer& mixBus, int numSamplesIn, const float* const*
 
     if (recordChannels > 0)
     {
-        const auto packed = recordSourcePacked.load (std::memory_order_relaxed);
-        const int skip = packed < 0 ? 0 : int (std::uint32_t (packed & 0xffffffff));
+        const int skip = blockRecordPacked < 0 ? 0 : int (std::uint32_t (blockRecordPacked & 0xffffffff));
         pushRecorded (clockPos - skip, numSamples, recordSource, recordChannels);
     }
 
-    if (isRunning)
+    if (! isRunning)
+        return;
+
+    renderLoops (numSamples);
+    master.aim (masterGain.load (std::memory_order_relaxed), rampLength);
+    if (mixBus.getNumChannels() >= 2 && mixBus.getNumSamples() >= numSamples)
     {
-        renderLoops (numSamples);
-        if (mixBus.getNumChannels() >= 2 && mixBus.getNumSamples() >= numSamples)
+        const float* bl = bus.getReadPointer (0);
+        const float* br = bus.getReadPointer (1);
+        float* ml = mixBus.getWritePointer (0);
+        float* mr = mixBus.getWritePointer (1);
+        for (int i = 0; i < numSamples; ++i)
         {
-            const float target = masterGain.load (std::memory_order_relaxed);
-            const float* bl = bus.getReadPointer (0);
-            const float* br = bus.getReadPointer (1);
-            float* ml = mixBus.getWritePointer (0);
-            float* mr = mixBus.getWritePointer (1);
-            float g = currentMaster;
-            for (int i = 0; i < numSamples; ++i)
-            {
-                if (g != target)
-                    g += juce::jlimit (-rampStep, rampStep, target - g);
-                ml[i] += bl[i] * g;
-                mr[i] += br[i] * g;
-            }
-            currentMaster = g;
+            const float g = master.next() * run.next();
+            ml[i] += bl[i] * g;
+            mr[i] += br[i] * g;
         }
-        clockPos += numSamples;
-        clockValue.store (clockPos, std::memory_order_release);
+    }
+    clockPos += numSamples;
+    clockValue.store (clockPos, std::memory_order_release);
+
+    if (stopping && run.value == 0.0f)
+    {
+        isRunning = stopping = false;
+        finishFades();   // em silêncio: o anterior sai já, a versão é confirmada
+    }
+    else if (ackPending)
+    {
+        bool anyFading = false;
+        for (const auto& l : loops)
+            anyFading = anyFading || l.fading;
+        if (! anyFading)
+            finishFades();
     }
 }
 
@@ -267,32 +318,58 @@ void LooperEngine::renderLoops (int numSamples) noexcept
     bus.clear (0, numSamples);
     float* outL = bus.getWritePointer (0);
     float* outR = bus.getWritePointer (1);
+    const float fadeLen = float (rampLength);
 
     for (auto& l : loops)
     {
-        const float target = l.mute.load (std::memory_order_relaxed) ? 0.0f : l.gain.load (std::memory_order_relaxed);
-        if (l.buffer == nullptr || l.length <= 0)
+        l.level.aim (l.mute.load (std::memory_order_relaxed) ? 0.0f : l.gain.load (std::memory_order_relaxed), rampLength);
+        const bool hasCurrent = l.buffer != nullptr && l.length > 0;
+        const bool hasPrevious = l.fading && l.previous != nullptr && l.previousLength > 0;
+        if (! hasCurrent && ! hasPrevious)
         {
-            l.currentGain = target;
+            l.fading = false;
+            l.previous = nullptr;
+            l.level.snap (l.level.target);   // nada tocando: rampa sem efeito
             continue;
         }
-        const float* srcL = l.buffer->getReadPointer (0);
-        const float* srcR = l.buffer->getReadPointer (juce::jmin (1, l.buffer->getNumChannels() - 1));
-        const Pos len = l.length;
-        Pos p = looper::phase (clockPos, anchorPos, len);
-        float g = l.currentGain;
-        if (g == 0.0f && target == 0.0f)
-            continue;   // mudo e já em silêncio
+
+        const auto right = [] (const Buffer* b) { return b->getReadPointer (juce::jmin (1, b->getNumChannels() - 1)); };
+        const float* curL = hasCurrent ? l.buffer->getReadPointer (0) : nullptr;
+        const float* curR = hasCurrent ? right (l.buffer) : nullptr;
+        const float* prevL = hasPrevious ? l.previous->getReadPointer (0) : nullptr;
+        const float* prevR = hasPrevious ? right (l.previous) : nullptr;
+        Pos p = hasCurrent ? looper::phase (clockPos, anchorPos, l.length) : 0;
+        Pos q = hasPrevious ? looper::phase (clockPos, previousAnchor, l.previousLength) : 0;
+
         for (int i = 0; i < numSamples; ++i)
         {
-            if (g != target)
-                g += juce::jlimit (-rampStep, rampStep, target - g);
-            outL[i] += srcL[p] * g;
-            outR[i] += srcR[p] * g;
-            if (++p == len)
-                p = 0;
+            const float g = l.level.next();
+            float x = 1.0f;   // peso do buffer atual (crossfade linear)
+            if (l.fading)
+            {
+                x = float (l.fadePos) / fadeLen;
+                if (++l.fadePos >= rampLength)
+                {
+                    l.fading = false;
+                    l.previous = nullptr;
+                }
+            }
+            if (hasCurrent)
+            {
+                outL[i] += curL[p] * g * x;
+                outR[i] += curR[p] * g * x;
+                if (++p == l.length)
+                    p = 0;
+            }
+            if (hasPrevious)
+            {
+                const float y = 1.0f - x;
+                outL[i] += prevL[q] * g * y;
+                outR[i] += prevR[q] * g * y;
+                if (++q == l.previousLength)
+                    q = 0;
+            }
         }
-        l.currentGain = g;
     }
 }
 

@@ -6,6 +6,7 @@
 #include "util/SpscQueue.h"
 
 #include <atomic>
+#include <cmath>
 #include <memory>
 #include <vector>
 
@@ -40,12 +41,15 @@ public:
     // Troca o buffer do loop (nulo = loop sem som). O tamanho do buffer já é mestre × múltiplo; `loopLength` é o
     // tamanho tocado (limitado ao do buffer). Canal único vale para os dois lados.
     void publish (int loop, std::shared_ptr<const Buffer> mix, Pos loopLength);
+    // Ganho (0..maxLoopGain) e mudo com rampa de duração fixa (10 ms, qualquer que seja o salto).
+    static constexpr float maxLoopGain = 1.2f, maxMasterGain = 2.0f;
     void setLoopGain (int loop, float linear) noexcept;
-    void setLoopMute (int loop, bool muted) noexcept;   // ganho e mudo com rampa (10 ms de 0 a 1)
+    void setLoopMute (int loop, bool muted) noexcept;
     void setMasterGain (float linear) noexcept;
 
     // Pedidos aplicados no começo do próximo bloco. `atClock` >= 0 posiciona o relógio; -1 continua de onde parou.
-    // O relógio só anda tocando (a sessão também liga o relógio para gravar o primeiro loop).
+    // O relógio só anda tocando (a sessão também liga o relógio para gravar o primeiro loop). Parar desce o som em
+    // 10 ms e só então congela o relógio; tocar de novo sobe em 10 ms. isPlaying() muda já no pedido aplicado.
     void requestPlay (Pos atClock = -1) noexcept;
     void requestStop() noexcept;
 
@@ -66,8 +70,9 @@ public:
     // vai para a fila marcado com `clock - skipSamples` (atraso fixo; o consumidor alinha pelo relógio).
     void setRecordSource (int slot, int skipSamples = 0) noexcept;
     void setRecording (bool on) noexcept         { recording.store (on); }
-    // Slot a capturar neste bloco (-1 = não grava). Thread de áudio (o AudioEngine resolve o sinal desse slot).
-    int recordSlotForBlock() const noexcept;
+    // Slot a capturar neste bloco (-1 = não grava). Thread de áudio, uma vez por bloco antes do render: fotografa
+    // slot e descarte juntos; o render usa o descarte desta mesma leitura.
+    int recordSlotForBlock() noexcept;
 
     struct Chunk
     {
@@ -84,6 +89,9 @@ public:
     // ---- thread de áudio (chamado pelo AudioEngine) ----
     // Aplica pedidos/publicações, soma os loops no mixBus e anda o relógio. `recordChannels` > 0 = este bloco vai
     // para a fila (com `recordSource` nulo grava silêncio, para manter o alinhamento).
+    // Troca de buffer tocando (novo, trocado, removido ou âncora mudada) = crossfade de 10 ms entre o buffer
+    // anterior e o novo; o anterior continua em uso até o fim do crossfade, e só então a versão é confirmada
+    // (ackSeq). Enquanto há crossfade, versões novas esperam.
     void render (Buffer& mixBus, int numSamples, const float* const* recordSource, int recordChannels) noexcept;
     // Relógio/âncora/tocando no começo do último render (para o metrônomo, na mesma thread).
     Pos blockClock() const noexcept      { return blockStartClock; }
@@ -94,6 +102,27 @@ private:
     void adoptPublished() noexcept;
     void pushRecorded (Pos clockTag, int numSamples, const float* const* src, int numChannels) noexcept;
     void renderLoops (int numSamples) noexcept;
+    void finishFades() noexcept;
+
+    // Rampa linear de duração fixa: o passo é calculado quando o alvo muda.
+    struct Ramp
+    {
+        float value = 0.0f, target = 0.0f, step = 0.0f;
+        void snap (float t) noexcept { value = target = t; step = 0.0f; }
+        void aim (float t, int length) noexcept
+        {
+            if (t == target)
+                return;
+            target = t;
+            step = juce::jmax (1.0e-9f, std::abs (t - value) / float (juce::jmax (1, length)));
+        }
+        float next() noexcept
+        {
+            if (value != target)
+                value += juce::jlimit (-step, step, target - value);
+            return value;
+        }
+    };
 
     struct Loop
     {
@@ -107,7 +136,11 @@ private:
         // só a thread de áudio
         const Buffer* buffer = nullptr;
         Pos length = 0;
-        float currentGain = 0.0f;
+        const Buffer* previous = nullptr;   // saindo no crossfade (nulo = entra do silêncio)
+        Pos previousLength = 0;
+        bool fading = false;
+        int fadePos = 0;
+        Ramp level;                        // ganho com rampa (alvo = mudo ? 0 : gain)
     };
     Loop loops[maxLoops];
 
@@ -144,10 +177,12 @@ private:
 
     // só a thread de áudio
     Buffer bus;                      // soma dos loops antes do ganho geral
-    float rampStep = 0.0f;           // ganho por amostra (1 em 10 ms)
-    float currentMaster = 1.0f;
-    Pos clockPos = 0, anchorPos = 0;
-    bool isRunning = false;
+    int rampLength = 1;              // 10 ms em amostras (rampas e crossfade)
+    Ramp master, run;                // volume geral; tocar/parar (0..1)
+    Pos clockPos = 0, anchorPos = 0, previousAnchor = 0;
+    bool isRunning = false, stopping = false;
+    bool ackPending = false;         // versão adotada, confirmação esperando o fim dos crossfades
+    std::int64_t blockRecordPacked = -1;
     std::uint64_t adoptedSeq = ~std::uint64_t (0);
     Pos blockStartClock = 0, blockStartAnchor = 0;
     bool blockWasPlaying = false;

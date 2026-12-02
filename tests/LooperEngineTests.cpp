@@ -16,6 +16,7 @@ namespace
 {
     constexpr double rate = 48000.0;
     constexpr int block = 256;
+    constexpr int fade = 480;   // 10 ms a 48 kHz: rampas e crossfade
 
     struct LooperRig
     {
@@ -51,6 +52,51 @@ namespace
         int rendered = 0;
     };
 
+    // Seno de período `length` (passo natural máx. 0,8 * 2pi / 400 = 0,013 por amostra).
+    std::shared_ptr<juce::AudioBuffer<float>> sine (int length, float amplitude = 0.8f)
+    {
+        auto b = std::make_shared<juce::AudioBuffer<float>> (1, length);
+        for (int i = 0; i < length; ++i)
+            b->setSample (0, i, amplitude * (float) std::sin (juce::MathConstants<double>::twoPi * i / length));
+        return b;
+    }
+
+    float maxJump (const std::vector<float>& v, int from, int to)
+    {
+        float m = 0.0f;
+        for (int i = juce::jmax (1, from); i < to; ++i)
+            m = juce::jmax (m, std::abs (v[(size_t) i] - v[(size_t) i - 1]));
+        return m;
+    }
+
+    // Instrumento falso: saída constante 0,25 nos dois canais.
+    class ConstantPlugin final : public juce::AudioPluginInstance
+    {
+    public:
+        ConstantPlugin() : juce::AudioPluginInstance (BusesProperties().withOutput ("Saida", juce::AudioChannelSet::stereo(), true)) {}
+        void fillInPluginDescription (juce::PluginDescription& d) const override { d.name = "Constante"; d.isInstrument = true; }
+        const juce::String getName() const override { return "Constante"; }
+        void prepareToPlay (double, int) override {}
+        void releaseResources() override {}
+        void processBlock (juce::AudioBuffer<float>& buffer, juce::MidiBuffer&) override
+        {
+            for (int c = 0; c < buffer.getNumChannels(); ++c)
+                juce::FloatVectorOperations::fill (buffer.getWritePointer (c), 0.25f, buffer.getNumSamples());
+        }
+        double getTailLengthSeconds() const override { return 0.0; }
+        bool acceptsMidi() const override { return true; }
+        bool producesMidi() const override { return false; }
+        juce::AudioProcessorEditor* createEditor() override { return nullptr; }
+        bool hasEditor() const override { return false; }
+        int getNumPrograms() override { return 1; }
+        int getCurrentProgram() override { return 0; }
+        void setCurrentProgram (int) override {}
+        const juce::String getProgramName (int) override { return {}; }
+        void changeProgramName (int, const juce::String&) override {}
+        void getStateInformation (juce::MemoryBlock&) override {}
+        void setStateInformation (const void*, int) override {}
+    };
+
     std::shared_ptr<juce::AudioBuffer<float>> ramp (int length, float step, float offset = 0.0f)
     {
         auto b = std::make_shared<juce::AudioBuffer<float>> (1, length);
@@ -80,7 +126,7 @@ public:
             rig.run (4);
             expect (rig.looper().isPlaying());
             bool ok = true;
-            for (int k = 0; k < 4 * block; ++k)
+            for (int k = fade; k < 4 * block; ++k)   // depois da subida de 10 ms
             {
                 const float want = buf->getSample (0, (1000 + k) % 400);
                 ok = ok && std::abs (rig.outL[(size_t) (2 * block + k)] - want) < 1.0e-6f
@@ -90,15 +136,15 @@ public:
             expectEquals (rig.looper().clock(), LooperEngine::Pos (1000 + 4 * block));
 
             rig.looper().requestStop();
-            rig.run (1);
+            rig.run (3);   // desce em 480 amostras (2 blocos) e congela
             expect (! rig.looper().isPlaying());
-            expectEquals (rig.looper().clock(), LooperEngine::Pos (1000 + 4 * block), "relógio para");
+            expectEquals (rig.looper().clock(), LooperEngine::Pos (1000 + 6 * block), "relógio para depois da descida");
             expectEquals (rig.outL.back(), 0.0f);
 
             rig.looper().requestPlay();   // -1 = continua de onde parou
-            rig.run (1);
-            expectEquals (rig.looper().clock(), LooperEngine::Pos (1000 + 5 * block));
-            expectWithinAbsoluteError (rig.outL[(size_t) (7 * block)], buf->getSample (0, (1000 + 4 * block) % 400), 1.0e-6f);
+            rig.run (3);
+            expectEquals (rig.looper().clock(), LooperEngine::Pos (1000 + 9 * block));
+            expectWithinAbsoluteError (rig.outL.back(), buf->getSample (0, (1000 + 9 * block - 1) % 400), 1.0e-6f);
         }
 
         beginTest (L"dois loops (400 e 800) alinhados pela mesma âncora");
@@ -112,7 +158,7 @@ public:
             rig.looper().requestPlay (0);
             rig.run (8);
             bool ok = true;
-            for (int k = 0; k < 8 * block; ++k)
+            for (int k = fade; k < 8 * block; ++k)
             {
                 const auto pa = looper::phase (k, 100, 400), pb = looper::phase (k, 100, 800);
                 const float want = a->getSample (0, (int) pa) + b->getSample (0, (int) pb);
@@ -159,12 +205,12 @@ public:
         beginTest (L"aparar (buffers recortados + shiftAnchor no mesmo bloco) mantém a amostra contínua");
         {
             LooperRig rig;
-            auto old = ramp (400, 1.0e-3f);
-            rig.looper().publish (0, old, 400);
+            auto old = ramp (2000, 1.0e-4f);
+            rig.looper().publish (0, old, 2000);
             rig.looper().requestPlay (0);
-            rig.run (5);   // relógio em 1280: fase 80
+            rig.run (5);   // relógio em 1280
 
-            constexpr int start = 50, len = 200;   // região [50, 250) contém a fase atual
+            constexpr int start = 1200, len = 600;   // região [1200, 1800) contém a fase atual e o crossfade
             auto cropped = std::make_shared<juce::AudioBuffer<float>> (looper::rotateCrop (*old, start, len));
             rig.looper().beginUpdate();
             rig.looper().publish (0, cropped, len);
@@ -174,7 +220,7 @@ public:
             rig.run (4);
 
             const int c0 = 5 * block;
-            expectWithinAbsoluteError (rig.outL[(size_t) c0] - rig.outL[(size_t) c0 - 1], 1.0e-3f, 1.0e-6f);
+            expectWithinAbsoluteError (rig.outL[(size_t) c0] - rig.outL[(size_t) c0 - 1], 1.0e-4f, 1.0e-6f);
             bool ok = true;
             for (int k = c0; k < rig.rendered; ++k)
                 ok = ok && std::abs (rig.outL[(size_t) k] - old->getSample (0, start + (int) looper::phase (k, start, len))) < 1.0e-6f;
@@ -194,8 +240,97 @@ public:
             expect (! weak.expired(), "a thread de áudio ainda pode estar usando");
             rig.run (1);
             rig.looper().releaseRetired();
+            expect (! weak.expired(), "crossfade em andamento: o antigo ainda toca");
+            rig.run (1);   // crossfade de 480 amostras acabou neste bloco
+            rig.looper().releaseRetired();
             expect (weak.expired(), "confirmado: solto na thread de mensagens");
-            expectWithinAbsoluteError (rig.outL.back(), 2.0e-3f * float ((2 * block - 1) % 400), 1.0e-6f);
+            expectWithinAbsoluteError (rig.outL.back(), 2.0e-3f * float ((3 * block - 1) % 400), 1.0e-6f);
+        }
+
+        beginTest (L"tocando: publicar num loop vazio, trocar e remover sem estalo");
+        {
+            LooperRig rig;
+            auto a = sine (400);
+            auto inverted = std::make_shared<juce::AudioBuffer<float>> (*a);
+            inverted->applyGain (-1.0f);   // difere na fase atual
+            std::weak_ptr<juce::AudioBuffer<float>> weakInverted = inverted;
+            rig.looper().requestPlay (0);
+            rig.run (2);
+
+            int at = rig.rendered;
+            rig.looper().publish (0, a, 400);
+            rig.run (4);
+            expect (maxJump (rig.outL, at, rig.rendered) <= 0.05f, "entrar: " + juce::String (maxJump (rig.outL, at, rig.rendered)));
+            expectWithinAbsoluteError (rig.outL.back(), a->getSample (0, (rig.rendered - 1) % 400), 1.0e-6f);
+
+            at = rig.rendered;
+            rig.looper().publish (0, std::move (inverted), 400);
+            rig.run (4);
+            expect (maxJump (rig.outL, at, rig.rendered) <= 0.05f, "trocar: " + juce::String (maxJump (rig.outL, at, rig.rendered)));
+            expectWithinAbsoluteError (rig.outL.back(), -a->getSample (0, (rig.rendered - 1) % 400), 1.0e-6f);
+
+            at = rig.rendered;
+            rig.looper().publish (0, nullptr, 0);
+            rig.run (4);
+            expect (maxJump (rig.outL, at, rig.rendered) <= 0.05f, "remover: " + juce::String (maxJump (rig.outL, at, rig.rendered)));
+            expectEquals (rig.outL.back(), 0.0f);
+            rig.looper().releaseRetired();
+            expect (weakInverted.expired(), "removido e solto depois do crossfade");
+        }
+
+        beginTest (L"parar desce e tocar sobe sem estalo");
+        {
+            LooperRig rig;
+            rig.looper().publish (0, sine (400), 400);
+            rig.looper().requestPlay (0);
+            rig.run (4);
+            expect (maxJump (rig.outL, 1, rig.rendered) <= 0.05f, "início");
+
+            int at = rig.rendered;
+            rig.looper().requestStop();
+            rig.run (3);
+            expect (maxJump (rig.outL, at, rig.rendered) <= 0.05f, "parar");
+            float tail = 0.0f;
+            for (int i = at + fade / 2; i < at + fade; ++i)
+                tail = juce::jmax (tail, std::abs (rig.outL[(size_t) i]));
+            expect (tail > 0.05f && tail < 0.5f, "ainda descendo na metade dos 10 ms");
+            expectEquals (rig.outL[(size_t) at + fade + 1], 0.0f);
+            const auto frozen = rig.looper().clock();
+            rig.run (2);
+            expectEquals (rig.looper().clock(), frozen, "relógio congelado");
+
+            at = rig.rendered;
+            rig.looper().requestPlay();
+            rig.run (3);
+            expect (maxJump (rig.outL, at, rig.rendered) <= 0.05f, "voltar");
+            expect (rig.looper().isPlaying());
+        }
+
+        beginTest (L"rampa de 10 ms qualquer que seja o salto; ganhos limitados");
+        {
+            LooperRig rig;
+            auto one = std::make_shared<juce::AudioBuffer<float>> (1, 400);
+            juce::FloatVectorOperations::fill (one->getWritePointer (0), 1.0f, 400);
+            rig.looper().publish (0, one, 400);
+            rig.looper().setLoopGain (0, 0.9f);
+            rig.looper().requestPlay (0);
+            rig.run (4);
+
+            const int at = rig.rendered;
+            rig.looper().setLoopGain (0, 0.45f);
+            rig.run (3);
+            expectWithinAbsoluteError (rig.outL[(size_t) at + fade / 2 - 1], 0.675f, 0.005f);
+            expectWithinAbsoluteError (rig.outL[(size_t) at + fade + 10], 0.45f, 1.0e-5f);
+
+            rig.looper().setLoopGain (0, 5.0f);
+            rig.run (3);
+            expectWithinAbsoluteError (rig.outL.back(), LooperEngine::maxLoopGain, 1.0e-5f);
+            rig.looper().setMasterGain (100.0f);
+            rig.run (3);
+            expectWithinAbsoluteError (rig.outL.back(), LooperEngine::maxLoopGain * LooperEngine::maxMasterGain, 1.0e-4f);
+            rig.looper().setLoopGain (0, -1.0f);
+            rig.run (3);
+            expectEquals (rig.outL.back(), 0.0f);
         }
 
         beginTest (L"fila de gravação: entrada do slot de origem com o relógio certo");
@@ -256,6 +391,29 @@ public:
             }
             expectEquals (total, 2 * block);
             expectEquals (peak, 0.0f);
+        }
+
+        beginTest (L"fila de gravação: instrumento sem ouvir nem armar ainda grava");
+        {
+            LooperRig rig;
+            rig.engine.setTrackInstrument (1, std::make_unique<ConstantPlugin>());
+            rig.engine.setTrackSource (1, { tl::SourceKind::instrument });
+            rig.looper().setRecordSource (1);
+            rig.looper().setRecording (true);
+            rig.run (3);
+            juce::AudioBuffer<float> chunk;
+            LooperEngine::Chunk info;
+            int total = 0;
+            bool ok = true;
+            while (rig.looper().popRecorded (chunk, info))
+            {
+                for (int i = 0; i < info.numSamples; ++i)
+                    ok = ok && chunk.getSample (0, i) == 0.25f && chunk.getSample (1, i) == 0.25f;
+                total += info.numSamples;
+            }
+            expectEquals (total, 3 * block);
+            expect (ok, "saída do instrumento na fila");
+            expectEquals (rig.outL.back(), 0.0f, "sem ouvir: não soa");
         }
 
         beginTest (L"metrônomo segue o relógio do looper com a timeline parada");
