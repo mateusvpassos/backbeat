@@ -133,7 +133,12 @@ namespace
     bool isGenericTrackName (const juce::String& name)
     {
         const auto s = name.toStdString();
-        if (s.size() < 5 || juce::String (s.substr (0, 5)).compareIgnoreCase ("track") != 0)
+        // bytes ASCII em minuscula (substr + juce::String poderia cortar um caractere UTF-8)
+        static constexpr char word[] = "track";
+        bool prefix = s.size() >= 5;
+        for (size_t k = 0; prefix && k < 5; ++k)
+            prefix = std::tolower ((unsigned char) s[k]) == word[k];
+        if (! prefix)
             return false;
         size_t i = 5;
         while (i < s.size() && std::isspace ((unsigned char) s[i])) ++i;

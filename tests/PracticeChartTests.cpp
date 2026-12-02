@@ -104,13 +104,22 @@ public:
         expectEquals (laneForGmDrum (49), 7);
         expectEquals (laneForGmDrum (0), -1);
 
+        beginTest (L"títulos acentuados sobrevivem ao JSON");
+        const std::pair<const char*, const wchar_t*> titles[] = { { "frere", L"Frère Jacques" }, { "elise", L"Für Elise" }, { "canon", L"Cânone em Ré" },
+                                                                    { "parabens", L"Parabéns pra Você" }, { "ode", L"Ode à Alegria" } };
+        for (const auto& [id, title] : titles)
+        {
+            const auto* song = findSong (songs, id);
+            expect (song != nullptr && song->title == juce::String (title), juce::String (id) + ": título");
+        }
+
         beginTest (L"mão esquerda e banda");
         if (const auto* elise = findSong (songs, "elise"))
         {
             const auto hard = buildChart (*elise, Mode::keys, Difficulty::hard, -1, { 36, 96 });
             const auto small = buildChart (*elise, Mode::keys, Difficulty::hard, -1, { 48, 72 });
             expect (hard.notes.size() > small.notes.size(), "a mão esquerda entra com 37+ teclas");
-            expect (small.acc.size() > 0 || hard.acc.size() >= 0);
+            expect (small.acc.size() > hard.acc.size(), "o que o jogador cobre sai da banda");
         }
         else
             expect (false, "elise não encontrada");
