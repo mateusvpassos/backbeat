@@ -1,0 +1,135 @@
+[
+ {
+  "id": "aquecimento",
+  "title": "Aquecimento",
+  "artist": "Escala, arpejos e acordes em Dó",
+  "kind": "keys",
+  "file": "aquecimento.json"
+ },
+ {
+  "id": "brilha",
+  "title": "Brilha, Brilha, Estrelinha",
+  "artist": "Canção tradicional",
+  "kind": "keys",
+  "file": "brilha.json"
+ },
+ {
+  "id": "frere",
+  "title": "Frère Jacques",
+  "artist": "Canção tradicional francesa",
+  "kind": "keys",
+  "file": "frere.json"
+ },
+ {
+  "id": "parabens",
+  "title": "Parabéns pra Você",
+  "artist": "Mildred e Patty Hill",
+  "kind": "keys",
+  "file": "parabens.json"
+ },
+ {
+  "id": "ode",
+  "title": "Ode à Alegria",
+  "artist": "Ludwig van Beethoven",
+  "kind": "keys",
+  "file": "ode.json"
+ },
+ {
+  "id": "jingle",
+  "title": "Jingle Bells",
+  "artist": "James Lord Pierpont",
+  "kind": "keys",
+  "file": "jingle.json"
+ },
+ {
+  "id": "minueto",
+  "title": "Minueto em Sol",
+  "artist": "Christian Petzold",
+  "kind": "keys",
+  "file": "minueto.json"
+ },
+ {
+  "id": "greensleeves",
+  "title": "Greensleeves",
+  "artist": "Tradicional inglesa",
+  "kind": "keys",
+  "file": "greensleeves.json"
+ },
+ {
+  "id": "korobeiniki",
+  "title": "Korobeiniki",
+  "artist": "Folclore russo (o tema do Tetris)",
+  "kind": "keys",
+  "file": "korobeiniki.json"
+ },
+ {
+  "id": "elise",
+  "title": "Für Elise",
+  "artist": "Ludwig van Beethoven",
+  "kind": "keys",
+  "file": "elise.json"
+ },
+ {
+  "id": "canon",
+  "title": "Cânone em Ré",
+  "artist": "Johann Pachelbel",
+  "kind": "keys",
+  "file": "canon.json"
+ },
+ {
+  "id": "montanha",
+  "title": "Na Gruta do Rei da Montanha",
+  "artist": "Edvard Grieg — acelera a cada volta",
+  "kind": "keys",
+  "file": "montanha.json"
+ },
+ {
+  "id": "primeiro-groove",
+  "title": "Primeiro Groove",
+  "artist": "Groove do Rubato",
+  "kind": "pads",
+  "file": "primeiro-groove.json"
+ },
+ {
+  "id": "bola-de-espelhos",
+  "title": "Bola de Espelhos",
+  "artist": "Disco do Rubato",
+  "kind": "pads",
+  "file": "bola-de-espelhos.json"
+ },
+ {
+  "id": "bossa-da-praia",
+  "title": "Bossa da Praia",
+  "artist": "Bossa do Rubato",
+  "kind": "pads",
+  "file": "bossa-da-praia.json"
+ },
+ {
+  "id": "baiao-de-pad",
+  "title": "Baião de Pad",
+  "artist": "Baião do Rubato",
+  "kind": "pads",
+  "file": "baiao-de-pad.json"
+ },
+ {
+  "id": "funk-de-sexta",
+  "title": "Funk de Sexta",
+  "artist": "Funk do Rubato",
+  "kind": "pads",
+  "file": "funk-de-sexta.json"
+ },
+ {
+  "id": "dembow",
+  "title": "Dembow",
+  "artist": "Reggaeton do Rubato",
+  "kind": "pads",
+  "file": "dembow.json"
+ },
+ {
+  "id": "rock-de-garagem",
+  "title": "Rock de Garagem",
+  "artist": "Rock do Rubato",
+  "kind": "pads",
+  "file": "rock-de-garagem.json"
+ }
+]

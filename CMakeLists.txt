@@ -122,7 +122,10 @@ target_sources(Backbeat PRIVATE
     src/looper/LooperMath.cpp
     src/looper/LayerFiles.cpp
     src/looper/LooperProject.cpp
-    src/looper/LooperSession.cpp)
+    src/looper/LooperSession.cpp
+    src/practice/Song.cpp
+    src/practice/TempoMap.cpp
+    src/practice/Chart.cpp)
 
 target_include_directories(Backbeat PRIVATE src)
 
@@ -138,6 +141,12 @@ target_compile_definitions(Backbeat PRIVATE
 add_custom_command(TARGET Backbeat POST_BUILD
     COMMAND ${CMAKE_COMMAND} -E copy_directory_if_different
             "${CMAKE_CURRENT_SOURCE_DIR}/assets/samples" "$<TARGET_FILE_DIR:Backbeat>/samples"
+    VERBATIM)
+
+# Músicas embutidas do modo Praticar (exportadas do Rubato): o app procura <pasta do exe>/songs.
+add_custom_command(TARGET Backbeat POST_BUILD
+    COMMAND ${CMAKE_COMMAND} -E copy_directory_if_different
+            "${CMAKE_CURRENT_SOURCE_DIR}/assets/songs" "$<TARGET_FILE_DIR:Backbeat>/songs"
     VERBATIM)
 
 target_link_libraries(Backbeat
@@ -180,6 +189,7 @@ target_sources(BackbeatTests PRIVATE
     tests/LooperMathTests.cpp
     tests/LooperEngineTests.cpp
     tests/LooperSessionTests.cpp
+    tests/PracticeChartTests.cpp
     src/instruments/BuiltinInstrument.cpp
     src/instruments/SynthPresets.cpp
     src/instruments/SynthVoice.cpp
@@ -199,6 +209,9 @@ target_sources(BackbeatTests PRIVATE
     src/looper/LayerFiles.cpp
     src/looper/LooperProject.cpp
     src/looper/LooperSession.cpp
+    src/practice/Song.cpp
+    src/practice/TempoMap.cpp
+    src/practice/Chart.cpp
     src/engine/AudioEngine.cpp
     src/engine/LooperEngine.cpp
     src/engine/DriftResampler.cpp
@@ -222,6 +235,7 @@ target_sources(BackbeatTests PRIVATE
     src/util/DrumNames.cpp)
 
 target_include_directories(BackbeatTests PRIVATE src)
+target_compile_definitions(BackbeatTests PRIVATE BACKBEAT_SONGS_DIR="${CMAKE_CURRENT_SOURCE_DIR}/assets/songs")
 target_compile_options(BackbeatTests PRIVATE /utf-8)
 target_compile_definitions(BackbeatTests PRIVATE JUCE_USE_CURL=0 JUCE_WEB_BROWSER=0 JUCE_USE_OGGVORBIS=1
     JUCE_PLUGINHOST_VST3=0 JUCE_PLUGINHOST_AU=0 JUCE_PLUGINHOST_LADSPA=0 JUCE_PLUGINHOST_LV2=0)

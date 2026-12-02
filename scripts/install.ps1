@@ -54,6 +54,10 @@ foreach ($doc in 'LICENSE', 'THIRD-PARTY-NOTICES.md') { Copy-Item (Join-Path $ro
 $samplesTarget = Join-Path $target 'samples'
 Remove-Item $samplesTarget -Recurse -Force -ErrorAction SilentlyContinue
 Copy-Item (Join-Path $root 'assets\samples') $samplesTarget -Recurse -Force
+# músicas embutidas do Praticar (o app procura <pasta do exe>\songs)
+$songsTarget = Join-Path $target 'songs'
+Remove-Item $songsTarget -Recurse -Force -ErrorAction SilentlyContinue
+Copy-Item (Join-Path $root 'assets\songs') $songsTarget -Recurse -Force
 Remove-Item $oldLinks -ErrorAction SilentlyContinue
 Remove-Item $oldTarget -Recurse -Force -ErrorAction SilentlyContinue
 
