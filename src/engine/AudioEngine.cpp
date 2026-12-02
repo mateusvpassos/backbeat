@@ -1,5 +1,6 @@
 #include "engine/AudioEngine.h"
 
+#include "engine/ClickSound.h"
 #include "engine/TimelinePlayer.h"
 #include "rec/DiskWriter.h"
 
@@ -278,20 +279,9 @@ void AudioEngine::audioDeviceAboutToStart (juce::AudioIODevice* device)
     numDeviceInputs.store (device->getActiveInputChannels().countNumberOfSetBits());
 
     // Metrônomo: dois cliques curtos (tempo 1 mais agudo), sintetizados uma vez aqui.
-    clickLength = juce::jmax (1, juce::roundToInt (0.035 * sr));
-    const auto makeClick = [&] (juce::AudioBuffer<float>& b, double freq, float level)
-    {
-        b.setSize (1, clickLength, false, true, false);
-        auto* d = b.getWritePointer (0);
-        for (int i = 0; i < clickLength; ++i)
-        {
-            const double t = i / sr;
-            const double env = (1.0 - std::exp (-t / 0.0006)) * std::exp (-t / 0.008);
-            d[i] = level * (float) (env * std::sin (juce::MathConstants<double>::twoPi * freq * t));
-        }
-    };
-    makeClick (clickAccent, 2000.0, 0.9f);
-    makeClick (clickBeat, 1300.0, 0.7f);
+    clickLength = clickLengthFor (sr);
+    makeClick (clickAccent, sr, clickAccentHz, clickAccentLevel);
+    makeClick (clickBeat, sr, clickBeatHz, clickBeatLevel);
     clickData = nullptr;
     metroSamplesPerBeat = 0.0;
 

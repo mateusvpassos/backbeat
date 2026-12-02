@@ -5,6 +5,7 @@
 #include "engine/PracticeEngine.h"
 #include "TestHelpers.h"
 
+#include <algorithm>
 #include <cmath>
 #include <memory>
 #include <vector>
@@ -313,6 +314,62 @@ public:
             rig.runSeconds (1.0);
             expectEquals ((int) rig.hits().size(), 2);
             expect (rig.band[1]->noteOns == std::vector<int> { 62 });
+        }
+
+        beginTest (L"parar solta as notas da banda");
+        {
+            Rig rig;
+            rig.loadBand ({ ev (0.1, 60, true), ev (0.1, 64, true), ev (3.0, 60, false) });
+            rig.practice().setBandOn (true);
+            rig.practice().start (0.0, 0.0, 1.0);
+            rig.runSeconds (0.5);
+            expect (rig.band[0]->noteOffs.empty());
+            rig.practice().stop();
+            rig.run (1);
+            auto offs = rig.band[0]->noteOffs;
+            std::sort (offs.begin(), offs.end());
+            expect (offs == std::vector<int> { 60, 64 });
+        }
+
+        beginTest (L"desligar a banda solta as notas que soavam");
+        {
+            Rig rig;
+            rig.loadBand ({ ev (0.1, 60, true), ev (3.0, 60, false), ev (1.0, 62, true) });
+            rig.practice().setBandOn (true);
+            rig.practice().start (0.0, 0.0, 1.0);
+            rig.runSeconds (0.5);
+            rig.practice().setBandOn (false);
+            rig.runSeconds (1.0);
+            expect (rig.band[0]->noteOffs == std::vector<int> { 60 });
+            expect (rig.band[0]->noteOns == std::vector<int> { 60 }, "desligada: nada novo");
+        }
+
+        beginTest (L"contagem a 0,5×: cliques no dobro do tempo; nota do jogador na contagem tem posição negativa");
+        {
+            Rig rig;
+            auto player = std::make_unique<ImpulseInstrument>();
+            rig.engine.setTrackInstrument (0, std::move (player));
+            LiveSource src;
+            src.kind = tl::SourceKind::instrument;
+            rig.engine.setTrackSource (0, src);
+            rig.engine.setTrackMidiInput (0, 0);
+            rig.engine.setTrackGain (0, 0.0f);   // só a captura: o impulso do jogador não entra na saída
+            rig.engine.setTrackMonitor (0, true);
+            rig.practice().setPlayerSlot (0);
+
+            rig.practice().start (0.5, 1.0, 0.5, 4);   // posição começa em -0,5
+            rig.run (10);
+            rig.engine.pushTargetedNote (0, 60, 100, true);
+            rig.runSeconds (2.2);
+            PracticeEngine::PlayerNote n {};
+            expect (rig.practice().popPlayerNote (n));
+            expectWithinAbsoluteError (n.sec, -0.5 + 10 * block * 0.5 / rate, 1.0e-12);
+            expect (n.sec < 0.0);
+
+            for (const int at : { 0, 24000, 48000, 72000 })
+                expect (rig.peak (at, at + 300) > 0.1f, "clique em " + juce::String (at));
+            expectEquals (rig.peak (2000, 24000), 0.0f);
+            expectEquals (rig.peak (74000, (int) rig.outL.size()), 0.0f);
         }
 
         beginTest (L"instrumentos embutidos de verdade: Sons Backbeat por parte e Bateria Backbeat no kit");

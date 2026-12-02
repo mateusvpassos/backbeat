@@ -1,5 +1,6 @@
 #include "engine/PracticeEngine.h"
 
+#include "engine/ClickSound.h"
 #include "instruments/DrumKitInstrument.h"
 #include "instruments/SonsInstrument.h"
 
@@ -15,7 +16,7 @@ namespace
     constexpr double eventEpsilon = 1.0e-9;   // evento "na" amostra: tolera o arredondamento de base + n × passo
     constexpr float clickGain = 0.5f;
     constexpr double tailSeconds = 3.0;       // depois de parar, a banda ainda roda isto (cauda do reverb/release)
-    constexpr int partMidiBytes = 1024 * 8;
+    constexpr int midiBytesPerEvent = 16;      // MidiBuffer: posição + tamanho + 3 bytes, com folga
 
     inst::Kit kitFromName (const juce::String& name)
     {
@@ -58,6 +59,14 @@ PracticeEngine::~PracticeEngine()
 
 void PracticeEngine::prepare (double sampleRate, int maxBlockSize)
 {
+    // Dispositivo reaberto no meio da prática: o relógio continua de onde estava (na taxa nova).
+    if (state != State::idle)
+    {
+        base = curPos;
+        elapsed = 1;
+    }
+    if (sr > 0.0 && tailRemaining > 0)
+        tailRemaining = (std::int64_t) ((double) tailRemaining * sampleRate / sr);
     sr = sampleRate;
     maxBlock = juce::jmax (1, maxBlockSize);
     preparedRate = sampleRate;
@@ -68,20 +77,9 @@ void PracticeEngine::prepare (double sampleRate, int maxBlockSize)
     levelStep = (float) (1.0 / juce::jmax (1.0, 0.010 * sampleRate));   // 0..1 em 10 ms
 
     // Cliques da contagem: os mesmos do metrônomo (tempo 1 mais agudo).
-    clickLength = juce::jmax (1, juce::roundToInt (0.035 * sampleRate));
-    const auto makeClick = [&] (juce::AudioBuffer<float>& b, double freq, float amp)
-    {
-        b.setSize (1, clickLength, false, true, false);
-        auto* d = b.getWritePointer (0);
-        for (int i = 0; i < clickLength; ++i)
-        {
-            const double t = i / sampleRate;
-            const double env = (1.0 - std::exp (-t / 0.0006)) * std::exp (-t / 0.008);
-            d[i] = amp * (float) (env * std::sin (juce::MathConstants<double>::twoPi * freq * t));
-        }
-    };
-    makeClick (clickAccent, 2000.0, 0.9f);
-    makeClick (clickBeat, 1300.0, 0.7f);
+    clickLength = clickLengthFor (sampleRate);
+    makeClick (clickAccent, sampleRate, clickAccentHz, clickAccentLevel);
+    makeClick (clickBeat, sampleRate, clickBeatHz, clickBeatLevel);
     clickData = nullptr;
 
     if (band != nullptr)
@@ -130,7 +128,7 @@ void PracticeEngine::load (std::shared_ptr<const std::vector<BandEvent>> events,
         p.drums = i < partIsDrums.size() && partIsDrums[i];
         p.plugin = factory != nullptr ? factory (partPresets[i], p.drums, kit)
                                       : createBandInstrument (partPresets[i], p.drums, kit);
-        p.midi.ensureSize (partMidiBytes);
+        p.midi.ensureSize ((size_t) ((128 + 2 * maxNoteOnsPerBlock) * midiBytesPerEvent));
     }
     if (preparedRate > 0.0)
         prepareBand (*next, preparedRate, preparedBlock);
@@ -150,9 +148,12 @@ void PracticeEngine::load (std::shared_ptr<const std::vector<BandEvent>> events,
                 p.plugin->releaseResources();
 }   // a banda anterior é destruída aqui
 
-void PracticeEngine::push (const Command& c) noexcept
+bool PracticeEngine::push (const Command& c) noexcept
 {
-    commands.push (c);   // 32 pedidos entre dois blocos: só se a thread de áudio estiver parada
+    // 32 pedidos entre dois blocos: só com a thread de áudio parada (pedido perdido).
+    const bool ok = commands.push (c);
+    jassert (ok);
+    return ok;
 }
 
 void PracticeEngine::start (double fromSec, double countInSec, double speedFactor, int countInBeats)
@@ -268,11 +269,16 @@ void PracticeEngine::capture (const juce::MidiBuffer& slotMidi, int numSamples) 
 {
     for (const auto m : slotMidi)
     {
-        if (m.numBytes < 3 || numStashed >= maxStashed)
+        if (m.numBytes < 3)
             continue;
         const int type = m.data[0] & 0xf0;
         if (type != 0x90 && type != 0x80)
             continue;
+        if (numStashed >= maxStashed)
+        {
+            playerDropped.fetch_add (1, std::memory_order_relaxed);
+            continue;
+        }
         auto& s = stashed[(size_t) numStashed++];
         s.offset = juce::jlimit (0, juce::jmax (0, numSamples - 1), m.samplePosition);
         s.note = (std::uint8_t) (m.data[1] & 0x7f);
@@ -300,7 +306,10 @@ void PracticeEngine::render (juce::AudioBuffer<float>& mixBus, int numSamples) n
     }
     if (b != nullptr)
         for (auto& part : b->parts)
+        {
             part.midi.clear();
+            part.noteOnsThisBlock = 0;
+        }
 
     applyCommands (b);
 
@@ -368,8 +377,9 @@ void PracticeEngine::render (juce::AudioBuffer<float>& mixBus, int numSamples) n
                 const std::uint8_t channel = part.drums ? 9 : 0;
                 if (e.on && e.velocity > 0)
                 {
-                    if (! on)
-                        continue;   // banda desligada: nenhuma nota nova
+                    if (! on || part.noteOnsThisBlock >= maxNoteOnsPerBlock)
+                        continue;   // banda desligada (ou bloco cheio): nenhuma nota nova
+                    ++part.noteOnsThisBlock;
                     const std::uint8_t d[3] = { (std::uint8_t) (0x90 | channel), (std::uint8_t) note,
                                                 (std::uint8_t) juce::jmin (127, (int) e.velocity) };
                     part.midi.addEvent (d, 3, i);

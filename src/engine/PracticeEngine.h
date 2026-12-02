@@ -100,6 +100,7 @@ private:
             std::unique_ptr<juce::AudioPluginInstance> plugin;
             juce::MidiBuffer midi;
             std::array<bool, 128> sounding {};
+            int noteOnsThisBlock = 0;
             bool drums = false;
         };
         std::uint64_t id = 0;
@@ -119,7 +120,7 @@ private:
     struct LoopRange { double from = 0, to = 0; };
     enum class State { idle, running, paused };
 
-    void push (const Command&) noexcept;
+    bool push (const Command&) noexcept;
     void applyCommands (Band*) noexcept;
     void releaseSounding (Band*, int offset) noexcept;
     std::size_t firstEventFrom (const Band*, double sec, bool inclusive) const noexcept;
@@ -158,11 +159,15 @@ private:
     bool frozen = false;
     std::size_t eventIndex = 0;
     std::uint64_t activeBandId = 0;
-    bool releasePending = false;
     bool wasBandOn = false;
     std::int64_t tailRemaining = 0;
     float level = 0.0f;                // volume da banda com rampa
     float levelStep = 0.0f;
+
+    // Por parte e por bloco: no máximo isto de note-ons (o resto do bloco é descartado). Cada note-off fecha uma nota
+    // que soava antes do bloco (<= 128) ou foi ligada nele, então o MidiBuffer da parte nunca passa de
+    // 128 + 2 × maxNoteOnsPerBlock eventos (reservado no load: a thread de áudio não aloca).
+    static constexpr int maxNoteOnsPerBlock = 256;
 
     struct Stashed { int offset; std::uint8_t note, velocity; bool on; };
     static constexpr int maxStashed = 256;
