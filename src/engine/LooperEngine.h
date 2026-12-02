@@ -58,6 +58,11 @@ public:
     // Aparar sem pulo: âncora += delta (dentro de beginUpdate/endUpdate com os buffers recortados).
     void shiftAnchor (Pos delta);
 
+    // Contagem antes do primeiro loop: com a timeline parada e o looper tocando, o metrônomo soa (mesmo desligado)
+    // nos tempos antes deste relógio. -1 = sem contagem.
+    void setCountInEnd (Pos clockValueAtEnd) noexcept { countInEndValue.store (clockValueAtEnd); }
+    Pos countInEnd() const noexcept                   { return countInEndValue.load (std::memory_order_relaxed); }
+
     void beginUpdate() noexcept;
     void endUpdate();
 
@@ -156,6 +161,7 @@ private:
     std::atomic<bool> audioRunning { false };
     std::atomic<Pos> anchorValue { 0 };
     std::atomic<Pos> masterLen { 0 };
+    std::atomic<Pos> countInEndValue { -1 };
     std::atomic<float> masterGain { 1.0f };
 
     enum Request { reqNone = 0, reqPlay, reqStop };

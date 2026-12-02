@@ -60,6 +60,25 @@ namespace
         }
         return clips;
     }
+
+    // Camadas do looper (audio/looper/<id>-<n>.wav) que o projeto salvo não usa mais (nem como camada nem como
+    // clipe). As que ainda estão na memória (refazer, aparar) são regravadas pelo LooperSession se voltarem.
+    void deleteUnusedLayerFiles (const juce::File& audio, const Project& p)
+    {
+        const auto dir = audio.getChildFile ("looper");
+        if (! dir.isDirectory())
+            return;
+        juce::StringArray used;
+        for (const auto& l : p.looper.loops)
+            for (const auto& f : l.layers)
+                used.add (f);
+        for (const auto& t : p.tracks)
+            for (const auto& c : t.clips)
+                used.add (c.file);
+        for (const auto& f : dir.findChildFiles (juce::File::findFiles, false, "*.wav"))
+            if (looper::isLayerFileName (f.getFileName()) && ! used.contains ("looper/" + f.getFileName()))
+                f.deleteFile();
+    }
 }
 
 ProjectSession::ProjectSession (ProjectEditor& e) : editor (e) {}
@@ -359,7 +378,10 @@ bool ProjectSession::saveNow (juce::String& error)
     }
     if (beforeSave)
         beforeSave();
-    return saveProject (editor.project(), projectFolder.getChildFile (projectFileName), error);
+    if (! saveProject (editor.project(), projectFolder.getChildFile (projectFileName), error))
+        return false;
+    deleteUnusedLayerFiles (audioDir(), editor.project());
+    return true;
 }
 
 void ProjectSession::timerCallback()

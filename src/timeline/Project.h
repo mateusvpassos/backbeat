@@ -2,6 +2,8 @@
 
 #include <juce_core/juce_core.h>
 
+#include "looper/LooperProject.h"
+
 #include <cstdint>
 #include <vector>
 
@@ -77,6 +79,7 @@ struct Project
     SamplePos loopStart = 0, loopEnd = 0;
     bool loopOn = false;
     std::vector<Track> tracks;
+    looper::LooperProject looper;   // fora do desfazer (como tempo e compasso)
 };
 
 juce::String newId();

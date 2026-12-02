@@ -53,7 +53,8 @@ public:
     bool placeCopiedTake (const TakeFiles& copied, juce::String& error);
 
     void scheduleSave();
-    bool saveNow (juce::String& error);         // salva já (cancela o pendente)
+    // Salva já (cancela o pendente); depois apaga de audio/looper/ as camadas que o projeto não usa mais.
+    bool saveNow (juce::String& error);
 
     std::function<void (const juce::String& error)> onSaveError;
     // Logo antes de cada salvamento (thread de mensagens): pôr no projeto o que mora fora dele (estado dos plugins).

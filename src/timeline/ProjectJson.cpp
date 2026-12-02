@@ -113,6 +113,7 @@ juce::var toVar (const Project& p)
         tracks.add (obj (to));
     }
     root->setProperty ("faixas", tracks);
+    root->setProperty ("looper", looper::toVar (p.looper));
     return obj (root);
 }
 
@@ -187,6 +188,8 @@ bool fromVar (const juce::var& v, Project& out, juce::String& error, const Legac
             std::stable_sort (t.clips.begin(), t.clips.end(), [] (const Clip& a, const Clip& b) { return a.start < b.start; });
             p.tracks.push_back (std::move (t));
         }
+
+    p.looper = looper::fromVar (v.getProperty ("looper", {}));
 
     out = std::move (p);
     return true;

@@ -15,7 +15,7 @@ namespace
         bool undo() override    { restore (before); return true; }
 
     private:
-        // Tempo, compasso, perfil e estado do plugin ficam fora do desfazer: o instantâneo não os traz de volta
+        // Tempo, compasso, looper, perfil e estado do plugin ficam fora do desfazer: o instantâneo não os traz de volta
         // (o estado só fica o atual se o plugin da faixa for o mesmo; desfazer a troca de plugin volta o antigo
         // com o estado que ele tinha).
         void restore (const Project& state)
@@ -24,6 +24,7 @@ namespace
             project = state;
             project.bpm = previous.bpm;
             project.beatsPerBar = previous.beatsPerBar;
+            project.looper = previous.looper;
             for (auto& t : project.tracks)
                 if (const auto* old = findTrack (previous, t.id))
                 {

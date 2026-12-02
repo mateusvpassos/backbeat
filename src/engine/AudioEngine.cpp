@@ -5,6 +5,7 @@
 
 #include <cmath>
 #include <cstring>
+#include <limits>
 #include <thread>
 #include <utility>
 
@@ -778,6 +779,10 @@ void AudioEngine::renderMetronome (int numSamples) noexcept
     const bool idle = getTransportState() == TransportState::idle;
     // Timeline parada e looper tocando: a grade é o relógio do looper (tempo 1 na âncora). A timeline manda quando anda.
     const bool followLooper = idle && looper.blockPlaying();
+    // Contagem do primeiro loop: clica (mesmo com o metrônomo desligado) só nos tempos antes do fim da contagem.
+    const auto countInEnd = looper.countInEnd();
+    const bool looperCountIn = ! audible && followLooper && countInEnd >= 0 && looper.blockClock() < countInEnd;
+    const std::int64_t clickLimit = looperCountIn ? countInEnd - looper.blockAnchor() : std::numeric_limits<std::int64_t>::max();
 
     if (audible && ! metroWasAudible && idle && ! followLooper)
         metroPos = 0; // acabou de ligar: o primeiro clique sai na hora
@@ -808,7 +813,7 @@ void AudioEngine::renderMetronome (int numSamples) noexcept
             break;
 
         metronomeBeat.store (beat, std::memory_order_relaxed);
-        if (numTriggers < maxTriggers)
+        if (numTriggers < maxTriggers && at < clickLimit)
         {
             triggerAt[numTriggers] = (int) (at - metroPos);
             triggerAccent[numTriggers] = ((beat % bpb) + bpb) % bpb == 0;
@@ -816,7 +821,7 @@ void AudioEngine::renderMetronome (int numSamples) noexcept
         }
     }
 
-    if (! audible)
+    if (! audible && ! looperCountIn)
     {
         clickData = nullptr;
         return;

@@ -17,6 +17,8 @@ public:
     void reset (Project);                                                   // limpa o histórico
     bool apply (const juce::String& actionName, std::function<bool (Project&)> edit);   // false = nada mudou
     bool setMeta (double bpm, int beatsPerBar);   // tempo/compasso: muda o projeto sem entrar no desfazer
+    // Modelo do looper (sem desfazer e sem aviso: o LooperSession põe aqui antes de salvar).
+    void setLooper (looper::LooperProject l) { current.looper = std::move (l); }
     // Estado do plugin da faixa (sem desfazer e sem aviso de mudança: só vai para o próximo salvamento).
     bool setInstrumentState (const juce::String& trackId, const juce::String& stateBase64);
     // Perfil de mapeamento da faixa (sem desfazer, avisa).
