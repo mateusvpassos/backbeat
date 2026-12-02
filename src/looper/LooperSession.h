@@ -106,6 +106,13 @@ public:
     int lastTouched() const { return lastLoop; }
     juce::AudioBuffer<float> mixOf (int loop) const;   // soma das camadas (vazio sem camadas)
 
+    // Manda a soma de cada loop com camadas para a timeline (índices; vazio = todos): WAV audio/looper/<id>-mix-<n>.wav
+    // gravado na hora (disco síncrono: ação única do usuário), faixa nova sem origem com o nome do loop e `repeats`
+    // clipes seguidos a partir de `cursor`, tudo num passo de desfazer ("Loop para a timeline"). Loop sem camadas é
+    // ignorado. Sem lugar para as faixas (maxTracks) ou falha de disco: nada muda e `error` diz o motivo.
+    // Devolve quantas faixas criou.
+    int sendToTimeline (const std::vector<int>& loops, std::int64_t cursor, int repeats, juce::String& error);
+
     std::function<void()> onChanged;
     // Camada que não pôde ser gravada no disco (thread de mensagens, no poll/store); o próximo store tenta de novo.
     std::function<void (const juce::String& message)> onError;

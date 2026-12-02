@@ -42,6 +42,8 @@ public:
         expectEquals (lm::loopSizeText (96000, 48000.0, 120.0, 4), juce::String (L"1 compasso · 2,00 s"));
         expectEquals (lm::loopSizeText (192000, 48000.0, 120.0, 4), juce::String (L"2 compassos · 4,00 s"));
         expectEquals (lm::loopSizeText (100000, 48000.0, 120.0, 4), juce::String (L"2,08 s"));
+        expect (lm::isBusy (looper::LoopState::armed) && lm::isBusy (looper::LoopState::recording) && lm::isBusy (looper::LoopState::overdub));
+        expect (! lm::isBusy (looper::LoopState::empty) && ! lm::isBusy (looper::LoopState::playing));
         expectEquals (lm::barsText (0), juce::String (L"Livre"));
         expectEquals (lm::barsText (1), juce::String (L"1 compasso"));
         expectEquals (lm::barsText (16), juce::String (L"16 compassos"));

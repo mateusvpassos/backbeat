@@ -466,6 +466,75 @@ public:
             dir.deleteRecursively();
         }
 
+        beginTest (L"para a timeline: faixa por loop, 4 clipes a partir do cursor, um desfazer, vazio ignorado, limite de faixas");
+        {
+            const auto dir = juce::File::getSpecialLocation (juce::File::tempDirectory).getNonexistentChildFile ("looper-teste", "");
+            SessionRig rig;
+            tl::ProjectSession project (rig.editor);
+            juce::String error;
+            expect (project.create (dir, 48000, error), error);
+            rig.addInputTrack();
+            rig.s().store (project.audioDir());
+            const int a = rig.recordFirst (48000);
+            const int b = rig.s().addLoop();
+            rig.s().rename (b, "Segundo");
+            rig.s().setSource (b, rig.trackId);
+            rig.s().setMult (b, 2);
+            rig.s().press (b);
+            rig.runUntilClock (192000 + block);
+            rig.s().poll();
+            rig.s().addLoop();   // vazio
+            rig.s().poll();
+            const int tracksBefore = (int) rig.editor.project().tracks.size();
+            const auto mixA = rig.s().mixOf (a);
+            const auto lenB = rig.s().mixOf (b).getNumSamples();
+            expect (lenB > 0);
+
+            const Pos cursor = 12345;
+            const auto n = rig.s().sendToTimeline ({}, cursor, 4, error);
+            expectEquals (n, 2);
+            expect (error.isEmpty(), error);
+            const auto& tracks = rig.editor.project().tracks;
+            expectEquals ((int) tracks.size(), tracksBefore + 2);
+            const auto& ta = tracks[(size_t) tracksBefore];
+            expectEquals (ta.name, rig.info (a).name);
+            expect (ta.source.kind == tl::SourceKind::none);
+            expectEquals ((int) ta.clips.size(), 4);
+            for (int r = 0; r < 4; ++r)
+            {
+                expectEquals ((juce::int64) ta.clips[(size_t) r].start, (juce::int64) cursor + (juce::int64) r * 48000);
+                expectEquals ((juce::int64) ta.clips[(size_t) r].length, (juce::int64) 48000);
+            }
+            expect (project.audioDir().getChildFile (ta.clips[0].file).existsAsFile(), "WAV da soma gravado");
+            expect (ta.clips[0].file.contains ("-mix-"));
+            juce::AudioBuffer<float> back;
+            expect (looper::readLayerWav (project.audioDir().getChildFile (ta.clips[0].file), back));
+            expectEquals (back.getNumSamples(), mixA.getNumSamples());
+            expectEquals (back.getSample (0, 100), mixA.getSample (0, 100));
+            const auto& tb = tracks[(size_t) tracksBefore + 1];
+            expectEquals (tb.name, juce::String ("Segundo"));
+            expectEquals ((juce::int64) tb.clips[3].start, (juce::int64) cursor + 3 * (juce::int64) lenB);
+
+            expect (rig.editor.undo());
+            expectEquals ((int) rig.editor.project().tracks.size(), tracksBefore);
+
+            // segunda vez: outro nome de arquivo (-mix-2), o antigo continua
+            expectEquals (rig.s().sendToTimeline ({ a }, 0, 4, error), 1);
+            expect (rig.editor.project().tracks.back().clips[0].file.contains ("-mix-2"));
+
+            // limite de faixas: nada muda
+            rig.editor.apply ("encher", [] (tl::Project& p)
+            {
+                while (! tl::addTrack (p, tl::Source{}, "x").isEmpty()) {}
+                return true;
+            });
+            const auto count = rig.editor.project().tracks.size();
+            expectEquals (rig.s().sendToTimeline ({ a }, 0, 4, error), 0);
+            expect (error.isNotEmpty());
+            expectEquals ((int) rig.editor.project().tracks.size(), (int) count);
+            dir.deleteRecursively();
+        }
+
         beginTest (L"até 12 loops; nome padrão = primeiro \"Loop N\" livre");
         {
             SessionRig rig;

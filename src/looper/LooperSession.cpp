@@ -936,4 +936,74 @@ juce::AudioBuffer<float> LooperSession::mixOf (int i) const
     return *loopList[(size_t) i].mix;
 }
 
+int LooperSession::sendToTimeline (const std::vector<int>& loops, std::int64_t cursor, int repeats, juce::String& error)
+{
+    error.clear();
+    std::vector<int> todo = loops;
+    if (todo.empty())
+        for (int i = 0; i < numLoops(); ++i)
+            todo.push_back (i);
+
+    std::vector<int> valid;
+    for (const int i : todo)
+        if (juce::isPositiveAndBelow (i, numLoops()) && loopList[(size_t) i].mix != nullptr
+            && loopList[(size_t) i].mix->getNumSamples() > 0 && std::find (valid.begin(), valid.end(), i) == valid.end())
+            valid.push_back (i);
+    if (valid.empty())
+        return 0;
+
+    if (audioFolder == juce::File())
+    {
+        error = L"Abra um projeto para mandar loops para a timeline.";
+        return 0;
+    }
+    if ((int) editor.project().tracks.size() + (int) valid.size() > tl::maxTracks)
+    {
+        error = L"A timeline não tem lugar para mais faixas (limite de " + juce::String (tl::maxTracks) + L").";
+        return 0;
+    }
+
+    struct Item { juce::String name, file; std::int64_t length; };
+    std::vector<Item> items;
+    for (const int i : valid)
+    {
+        const auto& l = loopList[(size_t) i];
+        int n = 1;
+        juce::String rel;
+        do rel = "looper/" + l.id + "-mix-" + juce::String (n++) + ".wav";
+        while (audioFolder.getChildFile (rel).exists());
+        if (! writeLayerWav (audioFolder.getChildFile (rel), *l.mix, sampleRate()))
+        {
+            error = L"Não foi possível gravar " + rel + L".";
+            return 0;
+        }
+        items.push_back ({ l.name, rel, (std::int64_t) l.mix->getNumSamples() });
+    }
+
+    const int reps = juce::jmax (1, repeats);
+    int created = 0;
+    editor.apply (L"Loop para a timeline", [&] (tl::Project& p)
+    {
+        for (const auto& it : items)
+        {
+            const auto trackId = tl::addTrack (p, tl::Source{}, it.name);
+            if (trackId.isEmpty())
+                break;
+            ++created;
+            for (int r = 0; r < reps; ++r)
+            {
+                tl::Clip c;
+                c.id = tl::newId();
+                c.file = it.file;
+                c.start = cursor + (std::int64_t) r * it.length;
+                c.length = it.length;
+                c.fileLength = it.length;
+                tl::placeClip (p, trackId, c);
+            }
+        }
+        return created > 0;
+    });
+    return created;
+}
+
 } // namespace bb::looper

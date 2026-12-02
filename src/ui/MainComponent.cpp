@@ -2865,7 +2865,23 @@ void MainComponent::setupLooper()
 
     LooperContext context { looperSession, engine, projectEditor, settings,
                             [this] (const juce::String& text, bool isError) { setStatus (text, isError); },
-                            {} };   // toTimeline: ligado na tarefa "Para a timeline"
+                            [this] (int loop)
+                            {
+                                if (! project.isOpen())
+                                    return;
+                                if (! transportIdle())
+                                {
+                                    setStatus (L"Pare o transporte para mandar loops para a timeline.", true);
+                                    return;
+                                }
+                                juce::String error;
+                                const auto n = looperSession.sendToTimeline (loop < 0 ? std::vector<int>{} : std::vector<int> { loop },
+                                                                             engine.getPlayhead(), 4, error);
+                                if (error.isNotEmpty())
+                                    setStatus (error, true);
+                                else if (n > 0)
+                                    setStatus (n == 1 ? juce::String (L"Loop na timeline.") : juce::String (n) + L" loops na timeline.", false);
+                            } };
     looperPage = std::make_unique<LooperPage> (std::move (context));
     addChildComponent (*looperPage);
     applyModeVisibility();
