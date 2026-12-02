@@ -55,6 +55,8 @@ private:
     float trimX (looper::Pos samples) const;
     Handle handleAt (juce::Point<int>) const;
     void layoutFooter (juce::Rectangle<int> footer);
+    void syncControls (const LoopCardView&);
+    static bool sameStructure (const LoopCardView&, const LoopCardView&);
 
     LoopCardView view;
     std::vector<float> peaks;
@@ -68,6 +70,7 @@ private:
     juce::Rectangle<int> badgeRect;
 
     Handle dragging = Handle::none;
+    bool blinkOn = true;   // fase do pisca do texto de gravação (a cada 400 ms)
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (LoopCard)
 };

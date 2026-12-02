@@ -31,6 +31,9 @@ juce::String trimText (looper::Pos length, double sampleRate);
 // Teclas 1..9 -> loop 0..8; -1 para as outras (ignora teclas com o bit 0x10000 do JUCE).
 int loopIndexForKey (int keyCode);
 
+// Armado, gravando ou em overdub (o loop ocupa a gravação).
+bool isBusy (looper::LoopState);
+
 // Rótulos 1×/2×/4×/8×.
 juce::String multText (int mult);
 

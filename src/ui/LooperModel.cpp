@@ -70,6 +70,11 @@ int loopIndexForKey (int keyCode)
     return keyCode - '1';
 }
 
+bool isBusy (looper::LoopState s)
+{
+    return s == looper::LoopState::armed || s == looper::LoopState::recording || s == looper::LoopState::overdub;
+}
+
 juce::String multText (int mult)
 {
     return juce::String (mult) + juce::String (juce::CharPointer_UTF8 ("\xc3\x97"));

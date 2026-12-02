@@ -112,10 +112,43 @@ LoopCard::LoopCard()
         addAndMakeVisible (*c);
 }
 
+bool LoopCard::sameStructure (const LoopCardView& a, const LoopCardView& b)
+{
+    const auto &x = a.info, &y = b.info;
+    return x.id == y.id && x.name == y.name && x.colour == y.colour && x.sourceTrackId == y.sourceTrackId
+           && x.mult == y.mult && x.gain == y.gain && x.muted == y.muted && x.layers == y.layers && x.state == y.state
+           && x.waitingForSound == y.waitingForSound && a.index == b.index && a.sourceMissing == b.sourceMissing
+           && a.countingIn == b.countingIn && a.countBeats == b.countBeats && a.canChangeMult == b.canChangeMult
+           && a.canTrim == b.canTrim && a.trimming == b.trimming && a.trimOwner == b.trimOwner && a.master == b.master
+           && a.trimStart == b.trimStart && a.trimLength == b.trimLength && a.sampleRate == b.sampleRate
+           && a.sourceNames == b.sourceNames && a.sourceIds == b.sourceIds;
+}
+
 void LoopCard::update (const LoopCardView& v)
 {
+    // Só mexe nos controles e repinta quando algo que aparece mudou (o cursor só no pixel em que está).
+    const bool structural = ! sameStructure (view, v);
+    const int w = juce::jmax (1, waveArea().getWidth());
+    const bool phaseChanged = (view.phase < 0.0f) != (v.phase < 0.0f)
+                              || (v.phase >= 0.0f && (int) (view.phase * (float) w) != (int) (v.phase * (float) w));
+    const bool elapsedChanged = (int) (view.elapsed * 100.0) != (int) (v.elapsed * 100.0);
+    const bool blinking = lm::isBusy (v.info.state);
+    const bool blinkNow = (juce::Time::getMillisecondCounter() / 400) % 2 == 0;
+    const bool blinkChanged = blinking && blinkNow != blinkOn;
+    blinkOn = blinkNow;
+
     const bool prevTrimOwner = view.trimOwner;
+    if (structural)
+        syncControls (v);
     view = v;
+    if (prevTrimOwner != v.trimOwner)
+        resized();
+    if (structural || phaseChanged || elapsedChanged || blinkChanged)
+        repaint();
+}
+
+void LoopCard::syncControls (const LoopCardView& v)
+{
     const auto& info = v.info;
 
     if (! nameLabel.isBeingEdited() && nameLabel.getText() != info.name)
@@ -144,7 +177,7 @@ void LoopCard::update (const LoopCardView& v)
     sourceCombo.setColour (juce::ComboBox::textColourId, sourceBad ? theme::danger : theme::text);
     const bool active = info.state == looper::LoopState::recording || info.state == looper::LoopState::overdub;
     const bool armed = info.state == looper::LoopState::armed;
-    sourceCombo.setEnabled (! (active || armed));
+    sourceCombo.setEnabled (! lm::isBusy (info.state));
 
     // rodapé
     recButton.setToggleState (active || armed, juce::dontSendNotification);
@@ -165,10 +198,6 @@ void LoopCard::update (const LoopCardView& v)
 
     if (v.trimOwner)
         trimInfo.setText (lm::trimText (v.trimLength, v.sampleRate), juce::dontSendNotification);
-
-    if (prevTrimOwner != v.trimOwner)
-        resized();
-    repaint();
 }
 
 void LoopCard::setPeaks (std::vector<float> p)
@@ -368,20 +397,22 @@ void LoopCard::paint (juce::Graphics& g)
 
     // estado (canto esquerdo) e camadas (direito)
     const auto caption = lm::loopStateCaption (info.state, info.waitingForSound, view.countingIn, view.elapsed, view.countBeats);
-    const bool blink = (juce::Time::getMillisecondCounter() / 400) % 2 == 0;
-    if (caption.isNotEmpty() && (info.state == LoopState::armed || blink))
+    // Textos sobre a forma de onda ficam num chip (fundo --field) para continuarem legíveis.
+    const auto chip = [&g, &wave] (const juce::String& text, const juce::Font& font, juce::Colour colour, bool left)
     {
-        g.setColour (info.state == LoopState::armed ? theme::warn : theme::danger);
-        g.setFont (theme::mono (10.5f));
-        g.drawText (theme::upper (caption), wave.reduced (9, 6).withHeight (14), juce::Justification::topLeft);
-    }
+        const int tw = juce::roundToInt (juce::GlyphArrangement::getStringWidth (font, text)) + 12;
+        const auto box = juce::Rectangle<int> (left ? wave.getX() + 6 : wave.getRight() - 6 - tw, wave.getY() + 5, tw, 17);
+        g.setColour (theme::field.withAlpha (0.88f));
+        g.fillRoundedRectangle (box.toFloat(), 5.0f);
+        g.setColour (colour);
+        g.setFont (font);
+        g.drawText (text, box, juce::Justification::centred);
+    };
+    if (caption.isNotEmpty() && (info.state == LoopState::armed || blinkOn))
+        chip (theme::upper (caption), theme::mono (10.5f), info.state == LoopState::armed ? theme::warn : theme::danger, true);
     const auto layers = lm::layersText (info.layers);
     if (layers.isNotEmpty())
-    {
-        g.setColour (theme::muted);
-        g.setFont (theme::font (10.5f));
-        g.drawText (layers, wave.reduced (9, 6).withHeight (14), juce::Justification::topRight);
-    }
+        chip (layers, theme::font (10.5f), theme::muted, false);
 }
 
 } // namespace bb

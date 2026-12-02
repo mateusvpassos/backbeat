@@ -46,10 +46,11 @@ private:
 
     int layoutBar (int width, bool apply);
     void rebuildCards (int count);
-    void updateBar (const std::vector<looper::LoopInfo>&);
     void pressLoop (int i);
     void addLoop();
     void confirmClearAll();
+    void confirmLoopAction (int loop, const juce::String& title, const juce::String& message, const juce::String& button,
+                            std::function<void (int)> action);
     void saveWaitSettings();
     std::vector<float> computePeaks (int loop) const;
     double sampleRate() const;
@@ -57,7 +58,7 @@ private:
     LooperContext ctx;
 
     juce::TextButton playButton { "Tocar" }, allToTimelineButton { "Tudo para a timeline" }, clearAllButton { "Limpar" };
-    juce::Label infoLabel, barsLabel, volumeLabel;
+    juce::Label infoLabel, barsLabel, volumeLabel, thresholdValue;
     juce::ToggleButton syncToggle { "Sincronizar com o BPM" }, waitToggle { "Esperar som" };
     juce::ComboBox barsCombo;
     juce::Slider thresholdSlider, volumeSlider;
@@ -67,6 +68,7 @@ private:
     std::unique_ptr<Grid> grid;
     std::vector<std::unique_ptr<LoopCard>> cards;
     std::vector<juce::String> peakSignatures;
+    juce::StringArray sourceIds, sourceNames;   // faixas com origem ao vivo (refeito só quando mudam)
 
     int barHeight = 100;
     int trimOwner = -1;

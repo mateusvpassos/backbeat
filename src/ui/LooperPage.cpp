@@ -211,8 +211,13 @@ LooperPage::LooperPage (LooperContext c)
     thresholdSlider.setPopupDisplayEnabled (true, false, nullptr);
     thresholdSlider.setTextValueSuffix (" dB");
     thresholdSlider.setTooltip (L"Limiar do esperar som");
+    thresholdValue.setFont (theme::mono (12.0f));
+    thresholdValue.setColour (juce::Label::textColourId, theme::muted);
+    thresholdValue.setText (juce::String (juce::roundToInt (thresholdSlider.getValue())) + " dB", juce::dontSendNotification);
+    thresholdValue.setJustificationType (juce::Justification::centredLeft);
     thresholdSlider.onValueChange = [this]
     {
+        thresholdValue.setText (juce::String (juce::roundToInt (thresholdSlider.getValue())) + " dB", juce::dontSendNotification);
         ctx.session.setWaitForSound (waitToggle.getToggleState(), (float) thresholdSlider.getValue());
         if (! thresholdSlider.isMouseButtonDown())
             saveWaitSettings();
@@ -238,7 +243,7 @@ LooperPage::LooperPage (LooperContext c)
     grid->onAdd = [this] { addLoop(); };
 
     for (juce::Component* comp : std::initializer_list<juce::Component*> {
-             &playButton, &infoLabel, progress.get(), &syncToggle, &barsLabel, &barsCombo, &waitToggle, &thresholdSlider,
+             &playButton, &infoLabel, progress.get(), &syncToggle, &barsLabel, &barsCombo, &waitToggle, &thresholdSlider, &thresholdValue,
              &volumeLabel, &volumeSlider, &allToTimelineButton, &clearAllButton, &viewport })
         addAndMakeVisible (*comp);
 
@@ -286,11 +291,11 @@ int LooperPage::layoutBar (int width, bool apply)
     }
 
     // linha 2 (quebra de linha se não couber): opções e ações
-    struct Item { juce::Component* a; int wa; juce::Component* b = nullptr; int wb = 0; };
+    struct Item { juce::Component* a; int wa; juce::Component* b = nullptr; int wb = 0; juce::Component* c = nullptr; int wc = 0; };
     const std::vector<Item> left {
         { &syncToggle, switchWidth (syncToggle.getButtonText()) },
         { &barsLabel, textWidth (L"COMPASSOS", 11.0f) + 14, &barsCombo, 118 },
-        { &waitToggle, switchWidth (waitToggle.getButtonText()), &thresholdSlider, 96 },
+        { &waitToggle, switchWidth (waitToggle.getButtonText()), &thresholdSlider, 84, &thresholdValue, 54 },
         { &volumeLabel, textWidth (L"VOLUME", 11.0f) + 14, &volumeSlider, 110 },
     };
     const int rightGroupW = textWidth (allToTimelineButton.getButtonText(), 12.5f) + 45 + 8 + 90;
@@ -298,7 +303,7 @@ int LooperPage::layoutBar (int width, bool apply)
     int x = padX;
     for (const auto& it : left)
     {
-        const int w = it.wa + (it.b != nullptr ? 6 + it.wb : 0);
+        const int w = it.wa + (it.b != nullptr ? 6 + it.wb : 0) + (it.c != nullptr ? 4 + it.wc : 0);
         if (x > padX && x + w > right)
         {
             x = padX;
@@ -309,6 +314,8 @@ int LooperPage::layoutBar (int width, bool apply)
             it.a->setBounds (x, y, it.wa, rowH);
             if (it.b != nullptr)
                 it.b->setBounds (x + it.wa + 6, y, it.wb, rowH);
+            if (it.c != nullptr)
+                it.c->setBounds (x + it.wa + 6 + it.wb + 4, y, it.wc, rowH);
         }
         x += w + 18;
     }
@@ -379,8 +386,17 @@ void LooperPage::rebuildCards (int count)
             ctx.session.setSource (k, ctx.session.loops()[(size_t) k].sourceTrackId);   // marca o loop como o último mexido
             ctx.session.undo();
         };
-        c->onClear = [this, indexOf] { ctx.session.clearLoop (indexOf()); };
-        c->onRemove = [this, indexOf] { ctx.session.removeLoop (indexOf()); };
+        // Limpar e remover não têm desfazer na sessão: com camadas gravadas, pedem confirmação.
+        c->onClear = [this, indexOf]
+        {
+            confirmLoopAction (indexOf(), "Limpar o loop", L"Apagar a gravação deste loop? Isso não pode ser desfeito.", "Limpar",
+                               [this] (int k) { ctx.session.clearLoop (k); });
+        };
+        c->onRemove = [this, indexOf]
+        {
+            confirmLoopAction (indexOf(), "Remover o loop", L"Remover este loop e a gravação dele? Isso não pode ser desfeito.", "Remover",
+                               [this] (int k) { ctx.session.removeLoop (k); });
+        };
         c->onMute = [this, indexOf]
         {
             const int k = indexOf();
@@ -457,8 +473,7 @@ void LooperPage::pressLoop (int i)
     if (! juce::isPositiveAndBelow (i, (int) infos.size()))
         return;
     const auto& info = infos[(size_t) i];
-    const bool busy = info.state == looper::LoopState::armed || info.state == looper::LoopState::recording
-                      || info.state == looper::LoopState::overdub;
+    const bool busy = lm::isBusy (info.state);
     if (! busy)
     {
         bool ok = false;
@@ -471,6 +486,32 @@ void LooperPage::pressLoop (int i)
         }
     }
     ctx.session.press (i);
+}
+
+void LooperPage::confirmLoopAction (int loop, const juce::String& title, const juce::String& message, const juce::String& button,
+                                    std::function<void (int)> action)
+{
+    const auto infos = ctx.session.loops();
+    if (! juce::isPositiveAndBelow (loop, (int) infos.size()))
+        return;
+    if (infos[(size_t) loop].layers == 0 && ! lm::isBusy (infos[(size_t) loop].state))
+    {
+        action (loop);   // vazio: nada a perder
+        return;
+    }
+    const auto id = infos[(size_t) loop].id;
+    juce::Component::SafePointer<LooperPage> safe (this);
+    juce::AlertWindow::showOkCancelBox (
+        juce::MessageBoxIconType::QuestionIcon, title, message, button, "Cancelar", nullptr,
+        juce::ModalCallbackFunction::create ([safe, id, action] (int result)
+        {
+            if (result != 1 || safe == nullptr)
+                return;
+            const auto now = safe->ctx.session.loops();   // o índice pode ter mudado com o diálogo aberto
+            for (int k = 0; k < (int) now.size(); ++k)
+                if (now[(size_t) k].id == id)
+                    action (k);
+        }));
 }
 
 void LooperPage::confirmClearAll()
@@ -512,19 +553,35 @@ void LooperPage::refresh()
     const bool enginePlaying = le.isPlaying();
     const auto clock = le.clock(), anchor = le.anchor();
 
-    juce::StringArray ids, names;
-    for (const auto& t : project.tracks)
-        if (t.source.canRecord())
+    {
+        // Lista de faixas com origem ao vivo: só refaz quando muda (evita montar strings a cada quadro).
+        int n = 0;
+        bool same = true;
+        for (const auto& t : project.tracks)
+            if (t.source.canRecord())
+            {
+                same = same && n < sourceIds.size() && sourceIds[n] == t.id && sourceNames[n] == t.name;
+                ++n;
+            }
+        if (! same || n != sourceIds.size())
         {
-            ids.add (t.id);
-            names.add (t.name);
+            sourceIds.clear();
+            sourceNames.clear();
+            for (const auto& t : project.tracks)
+                if (t.source.canRecord())
+                {
+                    sourceIds.add (t.id);
+                    sourceNames.add (t.name);
+                }
         }
+    }
+    const auto& ids = sourceIds;
+    const auto& names = sourceNames;
 
     bool anyBusy = false, anyLayers = false, allSingle = true;
     for (const auto& l : infos)
     {
-        anyBusy = anyBusy || l.state == looper::LoopState::armed || l.state == looper::LoopState::recording
-                  || l.state == looper::LoopState::overdub;
+        anyBusy = anyBusy || lm::isBusy (l.state);
         anyLayers = anyLayers || l.layers > 0;
         allSingle = allSingle && (l.layers == 0 || l.mult == 1);
     }
@@ -548,7 +605,7 @@ void LooperPage::refresh()
         const bool recording = info.state == looper::LoopState::recording || info.state == looper::LoopState::overdub;
         if (recording)
             v.elapsed = juce::jmax (0.0, (double) (clock - info.recordStart) / sr);
-        if (info.state == looper::LoopState::armed && ! info.waitingForSound && master == 0)
+        if (info.state == looper::LoopState::armed && ! info.waitingForSound && master == 0 && info.recordStart > clock)
         {
             v.countingIn = true;
             v.countBeats = (int) std::ceil ((double) juce::jmax<looper::Pos> (0, info.recordStart - clock) / (double) beatSamples);
@@ -574,7 +631,7 @@ void LooperPage::refresh()
     }
 
     // barra
-    const bool playing = s.playing();
+    const bool playing = enginePlaying;
     if (playButton.getButtonText() != (playing ? "Parar" : "Tocar"))
     {
         playButton.setButtonText (playing ? "Parar" : "Tocar");
@@ -595,7 +652,10 @@ void LooperPage::refresh()
         waitToggle.setToggleState (s.waitForSound(), juce::dontSendNotification);
     thresholdSlider.setEnabled (s.waitForSound());
     if (std::abs (thresholdSlider.getValue() - s.waitThresholdDb()) > 0.5 && ! thresholdSlider.isMouseButtonDown())
+    {
         thresholdSlider.setValue (s.waitThresholdDb(), juce::dontSendNotification);
+        thresholdValue.setText (juce::String (juce::roundToInt (s.waitThresholdDb())) + " dB", juce::dontSendNotification);
+    }
     if (std::abs (volumeSlider.getValue() - s.masterGain()) > 0.004 && ! volumeSlider.isMouseButtonDown())
         volumeSlider.setValue (s.masterGain(), juce::dontSendNotification);
     syncToggle.setEnabled (! anyBusy);
