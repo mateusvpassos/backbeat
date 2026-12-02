@@ -974,6 +974,8 @@ int LooperSession::sendToTimeline (const std::vector<int>& loops, std::int64_t c
         while (audioFolder.getChildFile (rel).exists());
         if (! writeLayerWav (audioFolder.getChildFile (rel), *l.mix, sampleRate()))
         {
+            for (const auto& done : items)
+                audioFolder.getChildFile (done.file).deleteFile();   // nada fica órfão se uma gravação falha no meio
             error = L"Não foi possível gravar " + rel + L".";
             return 0;
         }

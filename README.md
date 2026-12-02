@@ -1,6 +1,6 @@
 # Backbeat Studio
 
-Backbeat Studio: app de música para Windows: bateria, teclado (modo Tocar), gravação e, nas próximas fases, looper e prática. Faixas de instrumento (entrada MIDI + plugin VST3, feito para o **Steven Slate Drums 5** mas aceita qualquer VST3) tocam pelo ASIO da sua interface, com o menor atraso possível. Junto, captura o áudio de programas (navegador, Spotify...) sem cabo virtual e grava tudo em faixas alinhadas amostra a amostra, prontas para abrir numa DAW.
+Backbeat Studio: app de música para Windows: bateria, teclado (modo Tocar), gravação, looper e, na próxima fase, prática. Faixas de instrumento (entrada MIDI + plugin VST3, feito para o **Steven Slate Drums 5** mas aceita qualquer VST3) tocam pelo ASIO da sua interface, com o menor atraso possível. Junto, captura o áudio de programas (navegador, Spotify...) sem cabo virtual e grava tudo em faixas alinhadas amostra a amostra, prontas para abrir numa DAW.
 
 C++20 / JUCE 8 / CMake. Interface em português do Brasil.
 
@@ -15,7 +15,7 @@ C++20 / JUCE 8 / CMake. Interface em português do Brasil.
 
 ## Recursos
 
-- **Modos e transporte:** trilho lateral com os modos Tocar, Bateria, Gravar, Looper e Praticar (por enquanto funcionam Tocar, Bateria e Gravar; Looper e Praticar ainda não); `Ctrl+1` a `Ctrl+5` trocam de modo. A barra de transporte (voltar, tocar, gravar, relógio, andamento, metrônomo, contagem, VU) fica fixa no rodapé em todos os modos.
+- **Modos e transporte:** trilho lateral com os modos Tocar, Bateria, Gravar, Looper e Praticar (funcionam Tocar, Bateria, Gravar e Looper; Praticar ainda não); `Ctrl+1` a `Ctrl+5` trocam de modo. A barra de transporte (voltar, tocar, gravar, relógio, andamento, metrônomo, contagem, VU) fica fixa no rodapé em todos os modos.
 - **Instrumentos embutidos** (sem plugin, aparecem primeiro no **Instrumento ▸** da faixa):
   - **Sons Backbeat** (`builtin:sons`): 27 sons do Overtone (18 sintetizados + 9 gravados: pianos, órgão de tubos, violão, baixo, vibrafone, harpa, sax...), com filtro, ressonância, ataque, release, vibrato, reverb e delay sincronizado ao andamento do projeto.
   - **Bateria Backbeat** (`builtin:bateria`): 23 peças, kits Acústico, Eletrônico, 808 e Lo-fi, mapa General MIDI (a caixa fantasma é a nota 38 com força baixa).
@@ -39,6 +39,16 @@ C++20 / JUCE 8 / CMake. Interface em português do Brasil.
 
 - **Timeline (modo Gravar):** faixas e clipes com forma de onda. Grave no cursor ouvindo o que já foi gravado (a faixa armada decide o que entra), importe áudio (botão ou soltando arquivos na timeline), mova, apare e divida clipes com desfazer/refazer, marque um trecho de loop na régua e exporte a timeline em `mixagem.wav`. **Tocar** toca o áudio gravado, não refaz o instrumento pelo MIDI. O projeto fica numa pasta com `projeto.json` e `audio/`.
 - **Teclas do modo Gravar:** `S` divide o clipe selecionado no cursor, `Delete` (ou `Backspace`) apaga o clipe selecionado, `Ctrl+Z` / `Ctrl+Y` (ou `Ctrl+Shift+Z`) desfazem e refazem, `Ctrl`+roda dá zoom, `Shift`+roda rola no tempo, `Alt` desliga o ímã (snap) enquanto arrasta. `S` e `Delete` agem no clipe selecionado e, nesse caso, têm prioridade sobre teclas de bateria mapeadas nas mesmas teclas.
+- **Looper (`Ctrl+4`):** até 12 loops sobrepostos, cada um com uma **faixa de origem** (o sinal ao vivo da faixa antes do fader: entrada, programa ou instrumento; ela não precisa estar armada nem com ouvir). Substitui o looper do Riff (o caderno de acordes e tablaturas não vem). Gravar e tocar o loop não passam pela timeline.
+  - **Primeiro loop:** apertar o botão (ou `1`) grava; apertar de novo fecha e ele passa a ser o loop mestre. **Sincronizar** arredonda o tamanho para compassos inteiros do BPM do projeto (mínimo 1 compasso; livre: mínimo 0,25 s). **Compassos** = N fecha sozinho depois de N compassos; 0 = livre. **Contagem** (a da barra de transporte) dá os tempos antes de começar. **Esperar som** só começa a gravar quando a entrada passa do **limiar** (dB), mantendo 30 ms antes do pico; os dois ajustes ficam nas configurações do app, não no projeto.
+  - **Outros loops:** armam e começam na próxima volta do mestre, gravam exatamente o tamanho do mestre × o **múltiplo** (1×, 2×, 4× ou 8×, escolhido com o loop vazio) e fecham sozinhos.
+  - **Overdub:** apertar num loop tocando grava uma camada nova por cima (apertar de novo fecha). As camadas somam sem normalizar. `Ctrl+Z` / `Ctrl+Y` desfazem e refazem a última camada do último loop mexido (ou o último **Aparar**); camada nova limpa o refazer. Desfazer e refazer não ficam salvos no projeto.
+  - **Aparar:** com todos os loops em 1× e nada gravando, escolhe o trecho que fica (início e tamanho, encaixados nos tempos com sincronizar); `Enter` corta todos os loops, `Esc` cancela. Sai do aparar ao trocar de modo.
+  - **Por loop:** volume, mudo, nome (duplo clique), limpar (apaga as gravações) e remover, ambos com confirmação (não dá para desfazer). Volume geral do looper salvo no projeto.
+  - **→ Timeline** manda a soma das camadas do loop para uma faixa nova (4 clipes seguidos a partir do cursor, um passo de desfazer "Loop para a timeline"); **Tudo para a timeline** faz o mesmo com todos os loops que têm camadas, uma faixa por loop. Pede o transporte parado e um projeto aberto.
+  - **Teclas:** `Espaço` toca/para; `1`-`9` apertam o loop (gravar, overdub, fechar, cancelar); `Shift+1`-`9` mudo; `Ctrl+Z` / `Ctrl+Y`; `Enter` / `Esc` no aparar.
+  - **Metrônomo:** com a timeline parada, segue o relógio do looper (grade dos compassos do loop, contagem inclusa).
+  - **No projeto:** chave `looper` do `projeto.json` (loops, origem, múltiplo, volume, mudo, tamanho mestre, sincronizar, compassos) e uma camada por WAV float 32 em `audio\looper\<id>-<n>.wav`; o que o **→ Timeline** manda vira `<id>-mix-<n>.wav`. Camadas que sobram no disco são apagadas ao salvar.
 - **Entradas da interface** (mic/guitarra...): numa faixa com origem **Entrada**, ouvir pelo Backbeat e gravar armando a faixa. São gravadas adiantadas pela latência de entrada + saída (com ajuste fino), para ficarem no tempo de quem tocou junto.
 - **Metrônomo:** 30–300 BPM, **Tap**, compasso 2/4 a 7/4, volume próprio. Andamento e compasso ficam no projeto e definem a grade e o ímã da timeline. Nunca vai para a gravação. **Contagem** de 1 ou 2 compassos antes de gravar; o take começa exatamente no tempo 1.
 - **Exportar mixagem:** mistura as faixas da timeline em `mixagem.wav` (24 bits) com o volume, o mudo e o solo de cada faixa e o volume master; se passar de 0 dBFS, normaliza o pico em −1 dBFS.

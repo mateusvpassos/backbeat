@@ -2879,7 +2879,9 @@ void MainComponent::setupLooper()
                                                                              engine.getPlayhead(), 4, error);
                                 if (error.isNotEmpty())
                                     setStatus (error, true);
-                                else if (n > 0)
+                                else if (n == 0)
+                                    setStatus (L"Nenhum loop com camadas.", false);
+                                else
                                     setStatus (n == 1 ? juce::String (L"Loop na timeline.") : juce::String (n) + L" loops na timeline.", false);
                             } };
     looperPage = std::make_unique<LooperPage> (std::move (context));
