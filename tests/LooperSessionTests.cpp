@@ -57,7 +57,7 @@ namespace
         looper::LoopInfo info (int i) { return session->loops()[(size_t) i]; }
 
         // Blocos com a entrada `input(posição global)` no canal 1; poll depois de cada bloco (como o timer).
-        void run (int blocks)
+        void run (int blocks, bool doPoll = true)
         {
             std::vector<float> in ((size_t) block);
             juce::AudioBuffer<float> out (2, block);
@@ -70,7 +70,8 @@ namespace
                 engine.audioDeviceIOCallbackWithContext (inputs, 1, out.getArrayOfWritePointers(), 2, block, {});
                 outL.insert (outL.end(), out.getReadPointer (0), out.getReadPointer (0) + block);
                 rendered += block;
-                session->poll();
+                if (doPoll)
+                    session->poll();
             }
         }
         void runUntilClock (Pos c) { while (looper().clock() < c) run (1); }
@@ -583,6 +584,130 @@ public:
             for (int k = from; k < rig.rendered; ++k)
                 peak = juce::jmax (peak, std::abs (rig.outL[(size_t) k]));
             expectEquals (peak, 0.0f);
+        }
+
+        beginTest (L"camada ilegível ao abrir: continua listada, salva e protegida; mestre não zera");
+        {
+            const auto dir = juce::File::getSpecialLocation (juce::File::tempDirectory).getNonexistentChildFile ("looper-teste", "");
+            juce::String id;
+            {
+                SessionRig rig;
+                tl::ProjectSession project (rig.editor);
+                juce::String error;
+                expect (project.create (dir, 48000, error), error);
+                rig.addInputTrack();
+                rig.s().store (project.audioDir());
+                project.beforeSave = [&] { rig.s().store (project.audioDir()); };
+                project.setLooperAttached (true);
+                const int a = rig.recordFirst (48000);
+                id = rig.info (a).id;
+                expect (rig.s().flushWrites());
+                expect (project.saveNow (error), error);
+                expect (rig.s().flushWrites());
+            }
+            const auto layerFile = dir.getChildFile ("audio").getChildFile (looper::layerFileName (id, 1));
+            expect (layerFile.existsAsFile());
+            expect (layerFile.replaceWithText ("nao e um wav"));
+
+            SessionRig rig;
+            tl::ProjectEditor editor;
+            tl::ProjectSession project (editor);
+            juce::String error;
+            expect (project.open (dir, error), error);
+            rig.session.reset();
+            looper::LooperSession s (rig.engine, editor);
+            juce::StringArray errors;
+            s.onError = [&errors] (const juce::String& m) { errors.add (m); };
+            s.load (project.audioDir());
+            expectEquals (errors.size(), 1);
+            expectEquals (s.loops()[0].layers, 1);
+            expectEquals (s.masterLength(), Pos (48000));
+            project.beforeSave = [&] { s.store (project.audioDir()); };
+            project.setLooperAttached (true);
+            expect (project.saveNow (error), error);
+            expect (s.flushWrites());
+            expect (layerFile.existsAsFile(), "arquivo não é apagado como órfão");
+            expectEquals ((int) editor.project().looper.loops[0].layers.size(), 1);
+            expectEquals (editor.project().looper.masterLength, Pos (48000));
+            dir.deleteRecursively();
+        }
+
+        beginTest (L"fim do take perdido (fila cheia): passada a margem, fecha completando com silêncio");
+        {
+            SessionRig rig;
+            rig.s().setSync (false);
+            rig.s().setBars (1);
+            const int i = rig.s().addLoop();
+            rig.s().setSource (i, rig.trackId);
+            rig.s().press (i);
+            rig.run (199);
+            rig.run (1, false);   // sem poll: o último pedaço sai da fila sem ninguém ver
+            juce::AudioBuffer<float> scratch;
+            LooperEngine::Chunk info;
+            while (rig.looper().popRecorded (scratch, info)) {}
+            rig.run (20);
+            expect (rig.info (i).state == LoopState::playing, "fechou sozinho");
+            const auto mix = rig.s().mixOf (i);
+            expectEquals (mix.getNumSamples(), (int) bar);
+            expectEquals (mix.getSample (0, (int) bar - 1), 0.0f, L"o pedaço perdido é silêncio");
+            expect (mix.getSample (0, 100) != 0.0f);
+        }
+
+        beginTest (L"overdub aberto fecha sozinho depois de 8 voltas");
+        {
+            SessionRig rig;
+            const int i = rig.recordFirst (48000);
+            rig.s().press (i);
+            expect (rig.info (i).state == LoopState::overdub);
+            rig.run (830);
+            expect (rig.info (i).state == LoopState::playing);
+            expectEquals (rig.info (i).layers, 2);
+        }
+
+        beginTest (L"faixa de origem trocada de lugar durante o take: onTracksChanged re-resolve o slot");
+        {
+            SessionRig rig;
+            const int i = rig.s().addLoop();
+            rig.s().setSource (i, rig.trackId);
+            rig.s().press (i);
+            expectEquals (rig.looper().getRecordSource(), 0);
+            rig.editor.apply ("faixa", [] (tl::Project& p)
+            {
+                tl::addTrack (p, tl::inputSource (1), "Outra");
+                std::swap (p.tracks[0], p.tracks[1]);
+                return true;
+            });
+            rig.engine.setTrackSource (1, { tl::SourceKind::input, 0, -1, -1 });
+            rig.s().onTracksChanged();
+            expectEquals (rig.looper().getRecordSource(), 1);
+        }
+
+        beginTest (L"camada gravada em outra taxa: avisa");
+        {
+            const auto dir = juce::File::getSpecialLocation (juce::File::tempDirectory).getNonexistentChildFile ("looper-teste", "");
+            SessionRig rig;
+            tl::ProjectEditor editor;
+            tl::ProjectSession project (editor);
+            juce::String error;
+            expect (project.create (dir, 48000, error), error);
+            juce::AudioBuffer<float> one (2, 100);
+            one.clear();
+            expect (looper::writeLayerWav (dir.getChildFile ("audio/looper/abc-1.wav"), one, 44100.0));
+            looper::LooperProject lp;
+            looper::LoopData d;
+            d.id = "abc";
+            d.layers.push_back ("looper/abc-1.wav");
+            lp.loops.push_back (d);
+            lp.masterLength = 100;
+            editor.setLooper (lp);
+            rig.session.reset();
+            looper::LooperSession s (rig.engine, editor);
+            juce::StringArray errors;
+            s.onError = [&errors] (const juce::String& m) { errors.add (m); };
+            s.load (project.audioDir());
+            expectEquals (errors.size(), 1);
+            expectEquals (s.loops()[0].layers, 1);
+            dir.deleteRecursively();
         }
 
         beginTest (L"JSON: caminhos de camada fora de audio/looper são recusados");

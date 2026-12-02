@@ -378,6 +378,7 @@ public:
             rig.engine.setTrackSource (0, { tl::SourceKind::input, 5, -1, -1 });   // canal que não existe
             rig.looper().setRecordSource (0);
             rig.looper().setRecording (true);
+            rig.looper().requestPlay (0);   // só um relógio andando enfileira
             rig.run (2, true);
             juce::AudioBuffer<float> chunk;
             LooperEngine::Chunk info;
@@ -387,7 +388,7 @@ public:
             {
                 total += info.numSamples;
                 peak = chunk.getMagnitude (0, info.numSamples);
-                expectEquals (info.clock, LooperEngine::Pos (0), "parado: relógio não anda");
+                expect (info.clock >= 0);
             }
             expectEquals (total, 2 * block);
             expectEquals (peak, 0.0f);
@@ -400,6 +401,7 @@ public:
             rig.engine.setTrackSource (1, { tl::SourceKind::instrument });
             rig.looper().setRecordSource (1);
             rig.looper().setRecording (true);
+            rig.looper().requestPlay (0);
             rig.run (3);
             juce::AudioBuffer<float> chunk;
             LooperEngine::Chunk info;
@@ -430,6 +432,38 @@ public:
                     first = i - 1;   // o clique começa em zero (seno)
             expectEquals (first, 23500);
             expectEquals (rig.engine.getMetronomeBeat(), std::int64_t (1), "tempo 1 = um tempo depois da âncora");
+        }
+
+        beginTest (L"fila de gravação: parado não enfileira (relógio velho); ao tocar o bloco sai com o relógio novo");
+        {
+            LooperRig rig;
+            rig.engine.setTrackSource (0, { tl::SourceKind::input, 0, -1, -1 });
+            rig.looper().setRecordSource (0, 0);
+            rig.looper().setRecording (true);
+            rig.run (4, true);
+            juce::AudioBuffer<float> chunk;
+            LooperEngine::Chunk info;
+            expect (! rig.looper().popRecorded (chunk, info), "looper parado: nada na fila");
+            rig.looper().requestPlay (1000);
+            rig.run (1, true);
+            expect (rig.looper().popRecorded (chunk, info));
+            expectEquals (info.clock, LooperEngine::Pos (1000));
+        }
+
+        beginTest (L"contagem do looper clica também com a timeline tocando (metrônomo desligado)");
+        {
+            LooperRig rig;
+            expect (rig.engine.requestPlayFrom (0));
+            rig.run (2);   // aplica o pedido
+            expect (rig.engine.getTransportState() == TransportState::playing);
+            rig.engine.setTempo (120.0);
+            rig.looper().requestPlay (0);
+            rig.looper().setCountInEnd (96000);
+            rig.run (400);
+            float peak = 0.0f;
+            for (const float v : rig.outL)
+                peak = juce::jmax (peak, std::abs (v));
+            expect (peak > 0.05f, "clique da contagem");
         }
     }
 };

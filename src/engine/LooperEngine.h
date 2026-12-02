@@ -75,6 +75,7 @@ public:
     // vai para a fila marcado com `clock - skipSamples` (atraso fixo; o consumidor alinha pelo relógio).
     void setRecordSource (int slot, int skipSamples = 0) noexcept;
     void setRecording (bool on) noexcept         { recording.store (on); }
+    int getRecordSource() const noexcept         { const auto p = recordSourcePacked.load(); return p < 0 ? -1 : int (p >> 32); }
     // Slot a capturar neste bloco (-1 = não grava). Thread de áudio, uma vez por bloco antes do render: fotografa
     // slot e descarte juntos; o render usa o descarte desta mesma leitura.
     int recordSlotForBlock() noexcept;

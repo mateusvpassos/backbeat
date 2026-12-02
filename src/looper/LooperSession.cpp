@@ -100,6 +100,7 @@ void LooperSession::load (const juce::File& audioDir)
 
     loopList.clear();
     bool anyLayers = false;
+    juce::StringArray unreadable, rateMismatch;
     for (const auto& d : m.loops)
     {
         if ((int) loopList.size() >= maxLoops)
@@ -116,8 +117,19 @@ void LooperSession::load (const juce::File& audioDir)
         {
             l.nextLayer = juce::jmax (l.nextLayer, layerNumber (f, l.id) + 1);
             Buffer b;
-            if (master > 0 && audioDir != juce::File() && readLayerWav (audioDir.getChildFile (f), b))
+            double rate = 0.0;
+            if (master > 0 && audioDir != juce::File() && readLayerWav (audioDir.getChildFile (f), b, &rate))
+            {
                 l.layers.push_back ({ std::make_shared<const Buffer> (std::move (b)), f });
+                if (std::abs (rate - sampleRate()) > 0.5)
+                    rateMismatch.add (f + " (" + juce::String (rate, 0) + " Hz)");
+            }
+            else
+            {
+                // Mantém a camada (sem áudio): continua listada, salva e protegida contra a limpeza de órfãos.
+                l.layers.push_back ({ nullptr, f });
+                unreadable.add (f);
+            }
         }
         l.state = l.layers.empty() ? LoopState::empty : LoopState::playing;
         anyLayers = anyLayers || ! l.layers.empty();
@@ -134,6 +146,15 @@ void LooperSession::load (const juce::File& audioDir)
     publishAll();
     looperEngine.endUpdate();
     changed();
+
+    if (onError)
+    {
+        if (! unreadable.isEmpty())
+            onError (juce::String (L"Não foi possível ler camadas do looper (mantidas no projeto): ") + unreadable.joinIntoString (", "));
+        if (! rateMismatch.isEmpty())
+            onError (juce::String (L"Camadas do looper gravadas em outra taxa de amostragem (tocam em outro tom): ")
+                     + rateMismatch.joinIntoString (", "));
+    }
 }
 
 void LooperSession::store (const juce::File& audioDir)
@@ -157,6 +178,8 @@ void LooperSession::store (const juce::File& audioDir)
         for (const auto& layer : l.layers)
         {
             d.layers.push_back (layer.file);
+            if (layer.audio == nullptr)
+                continue;   // não pôde ser lida ao abrir: o arquivo no disco fica como está
             // Apagado num salvamento enquanto estava no refazer/aparar, ou gravado sem projeto aberto.
             const auto f = audioDir.getChildFile (layer.file);
             if (audioDir != juce::File() && ! f.existsAsFile() && ! writer.isPending (f))
@@ -343,7 +366,8 @@ void LooperSession::press (int i)
             }
             break;
         case LoopState::playing:
-            startOverdub (i);
+            if (master > 0)   // sem mestre só há camadas ilegíveis guardadas
+                startOverdub (i);
             break;
         case LoopState::empty:
             if (master > 0)
@@ -529,23 +553,24 @@ void LooperSession::checkEmpty()
 // Fila de gravação
 // ---------------------------------------------------------------------------
 
+bool LooperSession::refreshRecordSource()
+{
+    if (takeLoop < 0)
+        return false;
+    const int slot = sourceSlot (loopList[(size_t) takeLoop].source);
+    if (slot < 0)
+    {
+        cancelTake();   // faixa de origem apagada (ou sem origem ao vivo)
+        return true;
+    }
+    setRecordSource (slot);   // a faixa pode ter mudado de lugar ou de latência
+    return false;
+}
+
 void LooperSession::poll()
 {
     reportWriteFailures();
-    bool dirty = false;
-    if (takeLoop >= 0)
-    {
-        const int slot = sourceSlot (loopList[(size_t) takeLoop].source);
-        if (slot < 0)
-        {
-            cancelTake();   // faixa de origem apagada (ou sem origem ao vivo)
-            dirty = true;
-        }
-        else
-        {
-            setRecordSource (slot);   // a faixa pode ter mudado de lugar ou de latência
-        }
-    }
+    bool dirty = refreshRecordSource();
 
     LooperEngine::Chunk info;
     while (looperEngine.popRecorded (chunk, info))
@@ -572,10 +597,31 @@ void LooperSession::poll()
             l.state = LoopState::recording;
             dirty = true;
         }
-        if (take.end >= 0 && ! take.waiting && take.received >= take.end - take.start)
+        if (take.kind == TakeKind::overdub && take.end < 0)
         {
-            finishTake();
-            dirty = true;
+            const Pos cap = take.start + maxOverdubPasses * loopLength (l);   // não deixa o take crescer sem fim
+            if (clk >= cap)
+            {
+                take.end = cap;
+                dirty = true;
+            }
+        }
+        if (take.end >= 0 && ! take.waiting)
+        {
+            const Pos len = take.end - take.start;
+            // Pedaços do fim perdidos (fila cheia, dispositivo reiniciado): passada a margem, completa com silêncio.
+            const Pos margin = 4 * (Pos) juce::jmax (engine.getBlockSize(), 256);
+            if (take.received < len && clk - recordSkip >= take.end + margin)
+            {
+                for (auto& d : take.data)
+                    d.resize ((size_t) len, 0.0f);
+                take.received = len;
+            }
+            if (take.received >= len)
+            {
+                finishTake();
+                dirty = true;
+            }
         }
     }
 
@@ -706,7 +752,11 @@ void LooperSession::addLayer (int i, std::shared_ptr<Buffer> audio)
 void LooperSession::remix (int i)
 {
     auto& l = loopList[(size_t) i];
-    if (l.layers.empty() || master <= 0)
+    std::vector<const Buffer*> layers;
+    for (const auto& layer : l.layers)
+        if (layer.audio != nullptr)
+            layers.push_back (layer.audio.get());
+    if (layers.empty() || master <= 0)
     {
         l.mix = nullptr;
         looperEngine.publish (i, nullptr, 0);
@@ -714,9 +764,6 @@ void LooperSession::remix (int i)
     }
     const Pos len = loopLength (l);
     auto mix = std::make_shared<Buffer> (2, (int) len);
-    std::vector<const Buffer*> layers;
-    for (const auto& layer : l.layers)
-        layers.push_back (layer.audio.get());
     looper::remix (*mix, layers);
     l.mix = mix;
     looperEngine.publish (i, l.mix, len);
@@ -857,6 +904,8 @@ bool LooperSession::applyTrim()
         step.layers.emplace_back (l.id, l.layers);
         for (auto& layer : l.layers)
         {
+            if (layer.audio == nullptr)
+                continue;   // camada ilegível: fica como está
             layer.audio = std::make_shared<const Buffer> (rotateCrop (*layer.audio, from, n));
             do
                 layer.file = layerFileName (l.id, l.nextLayer++);

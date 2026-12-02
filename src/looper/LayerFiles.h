@@ -16,7 +16,8 @@ namespace bb::looper
 {
 
 bool writeLayerWav (const juce::File&, const juce::AudioBuffer<float>&, double sampleRate);   // float 32, .tmp + rename
-bool readLayerWav (const juce::File&, juce::AudioBuffer<float>&);                            // estéreo (mono duplica)
+// Estéreo (mono duplica). fileRate (opcional) recebe a taxa de amostragem do arquivo.
+bool readLayerWav (const juce::File&, juce::AudioBuffer<float>&, double* fileRate = nullptr);
 
 // Thread de disco das camadas: write() só enfileira (thread de mensagens); o destrutor grava o que faltar.
 // Falhas ficam guardadas até takeFailures() (o arquivo não existe: quem chamou tenta de novo depois).

@@ -485,6 +485,8 @@ MainComponent::~MainComponent()
         if (! project.saveNow (error))
             juce::Logger::writeToLog ("ERRO projeto: " + error);
         looperSession.flushWrites (5000);      //    camadas do looper no disco
+        for (const auto& f : looperSession.takeWriteFailures())
+            juce::Logger::writeToLog ("ERRO looper: camada nao gravada " + f.getFullPathName());
     }
     looperSession.onChanged = nullptr;
     looperSession.onError = nullptr;
@@ -2497,6 +2499,7 @@ void MainComponent::onProjectChanged()
     timeline->setAudioDir (project.audioDir());
 
     syncEngineTracks();
+    looperSession.onTracksChanged();
     updateProjectLabels();
 }
 

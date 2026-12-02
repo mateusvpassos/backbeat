@@ -271,7 +271,7 @@ void LooperEngine::render (Buffer& mixBus, int numSamplesIn, const float* const*
     if (numSamples <= 0)
         return;
 
-    if (recordChannels > 0)
+    if (recordChannels > 0 && isRunning)   // parado o relógio é velho: o bloco sairia com marca errada
     {
         const int skip = blockRecordPacked < 0 ? 0 : int (std::uint32_t (blockRecordPacked & 0xffffffff));
         pushRecorded (clockPos - skip, numSamples, recordSource, recordChannels);

@@ -802,10 +802,11 @@ void AudioEngine::renderMetronome (int numSamples) noexcept
     const double spb = 60.0 * sr / tempoBpm.load (std::memory_order_relaxed);
     const bool idle = getTransportState() == TransportState::idle;
     // Timeline parada e looper tocando: a grade é o relógio do looper (tempo 1 na âncora). A timeline manda quando anda.
-    const bool followLooper = idle && looper.blockPlaying();
-    // Contagem do primeiro loop: clica (mesmo com o metrônomo desligado) só nos tempos antes do fim da contagem.
+    // Com a timeline tocando, só a contagem do looper (metrônomo desligado) segue o relógio do looper.
     const auto countInEnd = looper.countInEnd();
-    const bool looperCountIn = ! audible && followLooper && countInEnd >= 0 && looper.blockClock() < countInEnd;
+    const bool looperCountIn = ! audible && looper.blockPlaying() && countInEnd >= 0 && looper.blockClock() < countInEnd;
+    const bool followLooper = looperCountIn || (idle && looper.blockPlaying());
+    // Contagem do primeiro loop: clica (mesmo com o metrônomo desligado) só nos tempos antes do fim da contagem.
     const std::int64_t clickLimit = looperCountIn ? countInEnd - looper.blockAnchor() : std::numeric_limits<std::int64_t>::max();
 
     if (audible && ! metroWasAudible && idle && ! followLooper)

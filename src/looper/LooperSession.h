@@ -46,6 +46,7 @@ class LooperSession
 public:
     static constexpr int maxLoops = LooperEngine::maxLoops;
     static constexpr double prerollSeconds = 0.030;
+    static constexpr int maxOverdubPasses = 8;   // overdub aberto fecha sozinho depois de tantas voltas
 
     LooperSession (AudioEngine&, tl::ProjectEditor&);
     ~LooperSession();
@@ -57,6 +58,7 @@ public:
     // Chamar no beforeSave do ProjectSession.
     void store (const juce::File& audioDir);
     bool flushWrites (int timeoutMs = 10000) { return writer.waitUntilIdle (timeoutMs); }
+    std::vector<juce::File> takeWriteFailures() { return writer.takeFailures(); }   // camadas que não gravaram
 
     // Ajustes de fora do looper: contagem do transporte ligada e compensação das entradas (recordSkipFor).
     void setCountIn (bool on) { countIn = on; }
@@ -91,6 +93,9 @@ public:
     bool isTrimming() const { return trimming; }
     Pos trimStart() const { return trimFrom; }
     Pos trimLength() const;             // já encaixado (tempos com sincronizar; mín. 0,1 s)
+
+    // Re-resolve a origem da gravação em andamento (faixa movida/apagada, latência nova): chamar ao mudar o projeto.
+    void onTracksChanged() { if (refreshRecordSource()) changed(); }
 
     void poll();                        // ~60 Hz: consome a fila, detecta som, fecha/arma nas voltas, publica
 
@@ -161,6 +166,7 @@ private:
     int sourceSkip (int slot) const;
     void setRecordSource (int slot);                       // só avisa o motor quando slot/descarte mudam
     void reportWriteFailures();
+    bool refreshRecordSource();                            // true = cancelou o take (origem sumiu)
 
     void startFirst (int);
     void startCycle (int);

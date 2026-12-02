@@ -33,13 +33,15 @@ bool writeLayerWav (const juce::File& file, const juce::AudioBuffer<float>& audi
     return true;
 }
 
-bool readLayerWav (const juce::File& file, juce::AudioBuffer<float>& out)
+bool readLayerWav (const juce::File& file, juce::AudioBuffer<float>& out, double* fileRate)
 {
     juce::AudioFormatManager formats;
     formats.registerBasicFormats();
     std::unique_ptr<juce::AudioFormatReader> reader (formats.createReaderFor (file));
     if (reader == nullptr || reader->lengthInSamples <= 0 || reader->numChannels == 0)
         return false;
+    if (fileRate != nullptr)
+        *fileRate = reader->sampleRate;
     const int n = (int) reader->lengthInSamples;
     out.setSize (2, n);
     out.clear();
