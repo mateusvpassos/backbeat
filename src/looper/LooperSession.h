@@ -9,6 +9,7 @@
 
 #include "engine/LooperEngine.h"
 #include "looper/LooperMath.h"
+#include "looper/LayerFiles.h"
 #include "looper/LooperProject.h"
 
 #include <functional>
@@ -106,6 +107,8 @@ public:
     juce::AudioBuffer<float> mixOf (int loop) const;   // soma das camadas (vazio sem camadas)
 
     std::function<void()> onChanged;
+    // Camada que não pôde ser gravada no disco (thread de mensagens, no poll/store); o próximo store tenta de novo.
+    std::function<void (const juce::String& message)> onError;
 
 private:
     using Buffer = juce::AudioBuffer<float>;
@@ -149,6 +152,8 @@ private:
     Pos barLength() const;
     int sourceSlot (const juce::String& trackId) const;    // -1 = faixa sumiu ou sem origem ao vivo
     int sourceSkip (int slot) const;
+    void setRecordSource (int slot);                       // só avisa o motor quando slot/descarte mudam
+    void reportWriteFailures();
 
     void startFirst (int);
     void startCycle (int);
@@ -186,6 +191,7 @@ private:
     float thresholdDb = -36.0f, masterGainValue = 1.0f;
 
     int takeLoop = -1;
+    int recordSlot = -1, recordSkip = 0;   // último setRecordSource enviado
     Take take;
     int lastLoop = -1;
 

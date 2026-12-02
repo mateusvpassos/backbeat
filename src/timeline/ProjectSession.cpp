@@ -380,7 +380,8 @@ bool ProjectSession::saveNow (juce::String& error)
         beforeSave();
     if (! saveProject (editor.project(), projectFolder.getChildFile (projectFileName), error))
         return false;
-    deleteUnusedLayerFiles (audioDir(), editor.project());
+    if (looperAttached)
+        deleteUnusedLayerFiles (audioDir(), editor.project());
     return true;
 }
 

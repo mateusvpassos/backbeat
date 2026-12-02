@@ -117,6 +117,7 @@ target_sources(Backbeat PRIVATE
     src/timeline/TimelineExporter.cpp
     src/timeline/WaveformPeaks.cpp
     src/looper/LooperMath.cpp
+    src/looper/LayerFiles.cpp
     src/looper/LooperProject.cpp
     src/looper/LooperSession.cpp)
 
@@ -192,6 +193,7 @@ target_sources(BackbeatTests PRIVATE
     src/timeline/TimelineExporter.cpp
     src/timeline/WaveformPeaks.cpp
     src/looper/LooperMath.cpp
+    src/looper/LayerFiles.cpp
     src/looper/LooperProject.cpp
     src/looper/LooperSession.cpp
     src/engine/AudioEngine.cpp

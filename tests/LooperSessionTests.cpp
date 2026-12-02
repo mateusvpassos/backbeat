@@ -3,6 +3,7 @@
 // aparar tocando, faixa de origem apagada e salvar/reabrir o projeto.
 
 #include "engine/AudioEngine.h"
+#include "looper/LayerFiles.h"
 #include "looper/LooperSession.h"
 #include "timeline/ProjectEditor.h"
 #include "timeline/ProjectSession.h"
@@ -365,6 +366,7 @@ public:
                 rig.addInputTrack();
                 rig.s().store (project.audioDir());   // pasta das camadas
                 project.beforeSave = [&] { rig.s().store (project.audioDir()); };
+                project.setLooperAttached (true);
 
                 const int a = rig.recordFirst (48000);
                 rig.s().press (a);
@@ -421,6 +423,112 @@ public:
             expect (mix.getNumSamples() == savedMix.getNumSamples()
                     && mixMatches (mix, [this] (int k) { return savedMix.getSample (0, k); }), "mesmas amostras (float 32)");
             dir.deleteRecursively();
+        }
+
+        beginTest (L"salvar sem o looper ligado nunca apaga camadas");
+        {
+            const auto dir = juce::File::getSpecialLocation (juce::File::tempDirectory).getNonexistentChildFile ("looper-teste", "");
+            tl::ProjectEditor editor;
+            tl::ProjectSession project (editor);
+            juce::String error;
+            expect (project.create (dir, 48000, error), error);
+            const auto layer = project.audioDir().getChildFile ("looper/abc-1.wav");
+            juce::AudioBuffer<float> one (2, 100);
+            one.clear();
+            expect (looper::writeLayerWav (layer, one, rate));
+            expect (project.saveNow (error), error);
+            expect (layer.existsAsFile(), L"sem dono do looper: fica");
+            project.setLooperAttached (true);
+            expect (project.saveNow (error), error);
+            expect (! layer.existsAsFile(), L"com o looper ligado e sem uso: apagada");
+            dir.deleteRecursively();
+        }
+
+        beginTest (L"falha ao gravar camada: avisa no poll e o próximo store tenta de novo");
+        {
+            const auto blocker = juce::File::getSpecialLocation (juce::File::tempDirectory).getNonexistentChildFile ("looper-bloqueio", ".txt");
+            expect (blocker.replaceWithText ("x"));
+            const auto dir = juce::File::getSpecialLocation (juce::File::tempDirectory).getNonexistentChildFile ("looper-teste", "");
+            SessionRig rig;
+            juce::StringArray errors;
+            rig.s().onError = [&errors] (const juce::String& m) { errors.add (m); };
+            const int i = rig.recordFirst (48000);
+            rig.s().store (blocker);   // "pasta" que é um arquivo: não dá para criar looper/
+            expect (rig.s().flushWrites());
+            rig.s().poll();
+            expectEquals (errors.size(), 1);
+            rig.s().store (dir);
+            expect (rig.s().flushWrites());
+            rig.s().poll();
+            expectEquals (errors.size(), 1);
+            expect (dir.getChildFile (looper::layerFileName (rig.info (i).id, 1)).existsAsFile(), "gravada na nova tentativa");
+            blocker.deleteFile();
+            dir.deleteRecursively();
+        }
+
+        beginTest (L"até 12 loops; nome padrão = primeiro \"Loop N\" livre");
+        {
+            SessionRig rig;
+            for (int k = 0; k < 12; ++k)
+                expectEquals (rig.s().addLoop(), k);
+            expectEquals (rig.s().addLoop(), -1);
+            rig.s().removeLoop (1);
+            expectEquals (rig.s().addLoop(), 11);
+            expectEquals (rig.info (11).name, juce::String ("Loop 2"));
+            expectEquals (rig.info (0).name, juce::String ("Loop 1"));
+        }
+
+        beginTest (L"refazer depois de aparar não traz camada de antes do corte");
+        {
+            SessionRig rig;
+            const int i = rig.recordFirst (48000);
+            rig.s().press (i);
+            rig.run (20);
+            rig.s().press (i);
+            rig.s().poll();
+            expect (rig.s().undo());
+            expect (rig.s().beginTrim());
+            rig.s().setTrim (0, 24000);
+            expect (rig.s().applyTrim());
+            expect (! rig.s().redo(), L"o aparar limpa o refazer");
+            expectEquals (rig.info (i).layers, 1);
+            expectEquals (rig.s().mixOf (i).getNumSamples(), 24000);
+        }
+
+        beginTest (L"contagem cancelada: volta a vazio, para o relógio e não clica mais");
+        {
+            SessionRig rig;
+            rig.s().setCountIn (true);
+            const int i = rig.s().addLoop();
+            rig.s().setSource (i, rig.trackId);
+            rig.s().press (i);
+            rig.run (20);
+            rig.s().press (i);
+            expect (rig.info (i).state == LoopState::empty);
+            expect (! rig.s().playing());
+            expectEquals (rig.s().masterLength(), Pos (0));
+            expectEquals (rig.looper().countInEnd(), Pos (-1));
+            const int from = rig.rendered + 2 * block;   // depois da descida de 10 ms
+            rig.run (250);
+            float peak = 0;
+            for (int k = from; k < rig.rendered; ++k)
+                peak = juce::jmax (peak, std::abs (rig.outL[(size_t) k]));
+            expectEquals (peak, 0.0f);
+        }
+
+        beginTest (L"JSON: caminhos de camada fora de audio/looper são recusados");
+        {
+            juce::Array<juce::var> layers { "../fora.wav", "C:/x.wav", "looper/../y.wav", "looper/sub/z.wav",
+                                            "looper\\w.wav", "looper/ok-1.wav" };
+            auto* loop = new juce::DynamicObject();
+            loop->setProperty ("id", "ok");
+            loop->setProperty ("camadas", layers);
+            auto* root = new juce::DynamicObject();
+            root->setProperty ("loops", juce::Array<juce::var> { juce::var (loop) });
+            const auto p = looper::fromVar (juce::var (root));
+            expectEquals ((int) p.loops.size(), 1);
+            expectEquals ((int) p.loops[0].layers.size(), 1);
+            expectEquals (p.loops[0].layers[0], juce::String ("looper/ok-1.wav"));
         }
     }
 

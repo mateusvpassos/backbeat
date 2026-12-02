@@ -53,8 +53,11 @@ public:
     bool placeCopiedTake (const TakeFiles& copied, juce::String& error);
 
     void scheduleSave();
-    // Salva já (cancela o pendente); depois apaga de audio/looper/ as camadas que o projeto não usa mais.
+    // Salva já (cancela o pendente). Com o looper ligado, depois apaga de audio/looper/ as camadas que o projeto
+    // não usa mais; sem ele nenhuma camada é apagada (o modelo do looper no projeto pode estar velho).
     bool saveNow (juce::String& error);
+    // Quem põe o looper no projeto no beforeSave (LooperSession::store) liga isto.
+    void setLooperAttached (bool on) { looperAttached = on; }
 
     std::function<void (const juce::String& error)> onSaveError;
     // Logo antes de cada salvamento (thread de mensagens): pôr no projeto o que mora fora dele (estado dos plugins).
@@ -68,6 +71,7 @@ private:
     ProjectEditor& editor;
     juce::File projectFolder;
     bool savePending = false;
+    bool looperAttached = false;
 
     JUCE_DECLARE_NON_COPYABLE (ProjectSession)
 };

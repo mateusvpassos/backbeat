@@ -58,6 +58,9 @@ struct RecordTargets
 //   programa (e nenhuma) = essa mesma maior latência.
 int maxRecordedInstrumentLatency (const RecordTargets&, const tl::SourceKind* kinds) noexcept;
 int recordSkipFor (const RecordTargets&, const tl::SourceKind* kinds, int slot) noexcept;
+// Mesma regra com os slots gravados dados direto (`recorded[i]` no lugar de trackWriters[i] != nullptr).
+int recordSkipFor (const bool* recorded, const int* pluginLatency, int inputCompensation,
+                   const tl::SourceKind* kinds, int slot) noexcept;
 
 // Callback ASIO: recebe o MIDI das filas lock-free, roda o instrumento de cada faixa e manda pra saída.
 //

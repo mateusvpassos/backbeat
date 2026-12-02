@@ -3,6 +3,7 @@
 #include "engine/AudioEngine.h"
 #include "timeline/ProjectEditor.h"
 
+#include <algorithm>
 #include <cmath>
 
 namespace bb::looper
@@ -53,17 +54,33 @@ int LooperSession::sourceSlot (const juce::String& trackId) const
 
 int LooperSession::sourceSkip (int slot) const
 {
-    // O mesmo descarte da gravação da faixa, como se só ela gravasse. recordSkipFor só olha se o writer é
-    // não nulo: o marcador nunca é usado como DiskWriter.
-    RecordTargets t;
+    // O mesmo descarte da gravação da faixa, como se só ela gravasse.
+    bool recorded[tl::maxTracks] {};
+    int latency[tl::maxTracks] {};
     tl::SourceKind kinds[tl::maxTracks] {};
     const auto& tracks = editor.project().tracks;
     for (int i = 0; i < (int) tracks.size() && i < tl::maxTracks; ++i)
         kinds[i] = tracks[(size_t) i].source.kind;
-    t.trackWriters[slot] = reinterpret_cast<DiskWriter*> (&t);
-    t.pluginLatency[slot] = engine.getTrackLatency (slot);
-    t.inputCompensation = inputCompensation;
-    return recordSkipFor (t, kinds, slot);
+    recorded[slot] = true;
+    latency[slot] = engine.getTrackLatency (slot);
+    return recordSkipFor (recorded, latency, inputCompensation, kinds, slot);
+}
+
+void LooperSession::setRecordSource (int slot)
+{
+    const int skip = slot >= 0 ? sourceSkip (slot) : 0;
+    if (slot == recordSlot && skip == recordSkip)
+        return;
+    recordSlot = slot;
+    recordSkip = skip;
+    looperEngine.setRecordSource (slot, skip);
+}
+
+void LooperSession::reportWriteFailures()
+{
+    for (const auto& f : writer.takeFailures())
+        if (onError)
+            onError (juce::String (L"Não foi possível gravar a camada do looper ") + f.getFullPathName());
 }
 
 void LooperSession::load (const juce::File& audioDir)
@@ -147,6 +164,7 @@ void LooperSession::store (const juce::File& audioDir)
         }
         p.loops.push_back (std::move (d));
     }
+    reportWriteFailures();
     editor.setLooper (std::move (p));
 }
 
@@ -160,7 +178,12 @@ int LooperSession::addLoop()
         return -1;
     Loop l;
     l.id = tl::newId();
-    l.name = "Loop " + juce::String ((int) loopList.size() + 1);
+    for (int n = 1;; ++n)   // primeiro "Loop N" livre
+    {
+        l.name = "Loop " + juce::String (n);
+        if (std::none_of (loopList.begin(), loopList.end(), [&l] (const Loop& o) { return o.name == l.name; }))
+            break;
+    }
     l.colour = loopColour ((int) loopList.size());
     loopList.push_back (std::move (l));
     const int i = (int) loopList.size() - 1;
@@ -340,7 +363,7 @@ void LooperSession::beginTake (int i, TakeKind kind, int slot)
     take = Take {};
     take.kind = kind;
     takeLoop = i;
-    looperEngine.setRecordSource (slot, sourceSkip (slot));
+    setRecordSource (slot);
     looperEngine.setRecording (true);
 }
 
@@ -442,7 +465,7 @@ void LooperSession::closeFirst()
 void LooperSession::stopRecording()
 {
     looperEngine.setRecording (false);
-    looperEngine.setRecordSource (-1);
+    setRecordSource (-1);
     looperEngine.setCountInEnd (-1);
 }
 
@@ -508,6 +531,7 @@ void LooperSession::checkEmpty()
 
 void LooperSession::poll()
 {
+    reportWriteFailures();
     bool dirty = false;
     if (takeLoop >= 0)
     {
@@ -519,7 +543,7 @@ void LooperSession::poll()
         }
         else
         {
-            looperEngine.setRecordSource (slot, sourceSkip (slot));   // a faixa pode ter mudado de lugar
+            setRecordSource (slot);   // a faixa pode ter mudado de lugar ou de latência
         }
     }
 

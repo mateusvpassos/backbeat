@@ -31,27 +31,51 @@ AudioEngine::~AudioEngine()
             slot.plugin->releaseResources();
 }
 
-int maxRecordedInstrumentLatency (const RecordTargets& t, const tl::SourceKind* kinds) noexcept
+namespace
 {
-    int latency = 0;
-    for (int i = 0; i < tl::maxTracks; ++i)
-        if (t.trackWriters[i] != nullptr && kinds[i] == tl::SourceKind::instrument)
-            latency = juce::jmax (latency, t.pluginLatency[i]);
-    return latency;
+    int maxInstrumentLatency (const bool* recorded, const int* pluginLatency, const tl::SourceKind* kinds) noexcept
+    {
+        int latency = 0;
+        for (int i = 0; i < tl::maxTracks; ++i)
+            if (recorded[i] && kinds[i] == tl::SourceKind::instrument)
+                latency = juce::jmax (latency, pluginLatency[i]);
+        return latency;
+    }
+
+    void recordedSlots (const RecordTargets& t, bool* recorded) noexcept
+    {
+        for (int i = 0; i < tl::maxTracks; ++i)
+            recorded[i] = t.trackWriters[i] != nullptr;
+    }
 }
 
-int recordSkipFor (const RecordTargets& t, const tl::SourceKind* kinds, int slot) noexcept
+int maxRecordedInstrumentLatency (const RecordTargets& t, const tl::SourceKind* kinds) noexcept
+{
+    bool recorded[tl::maxTracks];
+    recordedSlots (t, recorded);
+    return maxInstrumentLatency (recorded, t.pluginLatency, kinds);
+}
+
+int recordSkipFor (const bool* recorded, const int* pluginLatency, int inputCompensation,
+                   const tl::SourceKind* kinds, int slot) noexcept
 {
     if (! juce::isPositiveAndBelow (slot, tl::maxTracks))
         return 0;
     switch (kinds[slot])
     {
-        case tl::SourceKind::instrument: return juce::jmax (0, t.pluginLatency[slot]);
-        case tl::SourceKind::input:      return juce::jmax (0, t.inputCompensation) + maxRecordedInstrumentLatency (t, kinds);
+        case tl::SourceKind::instrument: return juce::jmax (0, pluginLatency[slot]);
+        case tl::SourceKind::input:      return juce::jmax (0, inputCompensation) + maxInstrumentLatency (recorded, pluginLatency, kinds);
         case tl::SourceKind::app:
         case tl::SourceKind::none:       break;
     }
-    return maxRecordedInstrumentLatency (t, kinds);
+    return maxInstrumentLatency (recorded, pluginLatency, kinds);
+}
+
+int recordSkipFor (const RecordTargets& t, const tl::SourceKind* kinds, int slot) noexcept
+{
+    bool recorded[tl::maxTracks];
+    recordedSlots (t, recorded);
+    return recordSkipFor (recorded, t.pluginLatency, t.inputCompensation, kinds, slot);
 }
 
 // ---------------------------------------------------------------------------
