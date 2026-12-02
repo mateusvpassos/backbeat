@@ -1,5 +1,8 @@
 #include "ui/ShellModel.h"
 
+#include "looper/LooperSession.h"
+#include "ui/LooperModel.h"
+
 #include "timeline/Project.h"
 
 namespace bb
@@ -25,6 +28,39 @@ public:
         expect (! modeForShortcut ('2', false, false, false).has_value());
         expect (! modeForShortcut ('2', true, true, false).has_value());
         expect (! modeForShortcut (0x10000 | '1', true, false, false).has_value());
+
+        beginTest (L"modo Looper");
+        expect (modeIsAvailable (Mode::looper));
+        expect (modeFromId ("looper") == Mode::looper);
+        expect (modeForShortcut ('4', true, false, false) == Mode::looper);
+
+        beginTest (L"textos do looper");
+        using looper::LoopState;
+        expectEquals (lm::formatSeconds (1.234), juce::String (L"1,23 s"));
+        expectEquals (lm::formatSeconds (-1.0), juce::String (L"0,00 s"));
+        expectEquals (lm::loopSizeText (0, 48000.0, 120.0, 4), juce::String (L"Sem loop"));
+        expectEquals (lm::loopSizeText (96000, 48000.0, 120.0, 4), juce::String (L"1 compasso · 2,00 s"));
+        expectEquals (lm::loopSizeText (192000, 48000.0, 120.0, 4), juce::String (L"2 compassos · 4,00 s"));
+        expectEquals (lm::loopSizeText (100000, 48000.0, 120.0, 4), juce::String (L"2,08 s"));
+        expectEquals (lm::barsText (0), juce::String (L"Livre"));
+        expectEquals (lm::barsText (1), juce::String (L"1 compasso"));
+        expectEquals (lm::barsText (16), juce::String (L"16 compassos"));
+        expectEquals (lm::layersText (0), juce::String());
+        expectEquals (lm::layersText (1), juce::String (L"1 camada"));
+        expectEquals (lm::layersText (2), juce::String (L"2 camadas"));
+        expectEquals (lm::loopStateCaption (LoopState::recording, false, false, 1.234, 0), juce::String (L"Gravando · 1,23 s"));
+        expectEquals (lm::loopStateCaption (LoopState::overdub, false, false, 0.8, 0), juce::String (L"Overdub · 0,80 s"));
+        expectEquals (lm::loopStateCaption (LoopState::armed, true, false, 0.0, 0), juce::String (L"Esperando som… toque"));
+        expectEquals (lm::loopStateCaption (LoopState::armed, false, true, 0.0, 3), juce::String (L"Contagem… 3"));
+        expectEquals (lm::loopStateCaption (LoopState::armed, false, false, 0.0, 0), juce::String (L"Armado"));
+        expectEquals (lm::loopStateCaption (LoopState::playing, false, false, 0.0, 0), juce::String());
+        expectEquals (lm::loopStateCaption (LoopState::empty, false, false, 0.0, 0), juce::String());
+        expectEquals (lm::trimText (24000, 48000.0), juce::String (L"Tamanho 0,50 s"));
+        expectEquals (lm::multText (4), juce::String (L"4×"));
+        expectEquals (lm::loopIndexForKey ('1'), 0);
+        expectEquals (lm::loopIndexForKey ('9'), 8);
+        expectEquals (lm::loopIndexForKey ('0'), -1);
+        expectEquals (lm::loopIndexForKey (0x10000 | '1'), -1);
 
         beginTest (L"formatação de tempo");
         expectEquals (formatClock (0.0), juce::String ("00:00.0"));

@@ -3,6 +3,7 @@
 #include "ui/Icons.h"
 
 #include "ui/AboutWindow.h"
+#include "ui/LooperModel.h"
 #include "timeline/AudioImporter.h"
 #include "timeline/TimelineExporter.h"
 #include "util/BuiltinIds.h"
@@ -342,6 +343,7 @@ MainComponent::MainComponent (bool previewOnly)
                               [this] (const tl::Track& t) { return midiRouter.indexFor (t.source.midiInput); } };
     playPage = std::make_unique<PlayPage> (std::move (playContext));
     addChildComponent (*playPage);
+    setupLooper();
     applyModeVisibility();
 
     if (! preview)
@@ -409,7 +411,11 @@ MainComponent::MainComponent (bool previewOnly)
         setStatus ("Estado do plugin salvo no projeto.");
     };
     if (! preview)   // a prévia nunca salva
-        project.beforeSave = [this] { rack.captureStates (projectEditor); };
+        project.beforeSave = [this]
+        {
+            rack.captureStates (projectEditor);
+            looperSession.store (project.audioDir());
+        };
 
     // Projeto da timeline: o último aberto (se houver); senão é criado na primeira gravação.
     project.onSaveError = [this] (const juce::String& error) { setStatus (L"Projeto não salvo: " + error, true); };
@@ -441,6 +447,8 @@ MainComponent::MainComponent (bool previewOnly)
 MainComponent::~MainComponent()
 {
     stopTimer();
+    looperTicker.stopTimer();
+    looperTicker.tick = nullptr;
     if (settingsDialog != nullptr)   // usa widgets e o deviceManager daqui: fecha antes
         delete settingsDialog.getComponent();
     job.reset(); // cancela uma importação/exportação em andamento
@@ -476,7 +484,10 @@ MainComponent::~MainComponent()
         juce::String error;
         if (! project.saveNow (error))
             juce::Logger::writeToLog ("ERRO projeto: " + error);
+        looperSession.flushWrites (5000);      //    camadas do looper no disco
     }
+    looperSession.onChanged = nullptr;
+    looperSession.onError = nullptr;
     engine.setTimelinePlayer (nullptr);        //    o player é destruído depois, já desligado
     project.beforeSave = nullptr;
     rack.onChanged = nullptr;
@@ -1354,6 +1365,8 @@ void MainComponent::resized()
     layoutGravarPage (gravarArea);
     if (playPage != nullptr)
         playPage->setBounds (area);
+    if (looperPage != nullptr)
+        looperPage->setBounds (area);
 }
 
 void MainComponent::layoutBateriaPage (juce::Rectangle<int> page)
@@ -1506,12 +1519,15 @@ std::vector<juce::Component*> MainComponent::pageComponents (Mode m)
     if (m == Mode::tocar)
         return { playPage.get() };
 
+    if (m == Mode::looper)
+        return { looperPage.get() };
+
     return {};
 }
 
 void MainComponent::applyModeVisibility()
 {
-    for (auto m : { Mode::tocar, Mode::bateria, Mode::gravar })
+    for (auto m : { Mode::tocar, Mode::bateria, Mode::gravar, Mode::looper })
         for (auto* c : pageComponents (m))
             c->setVisible (m == mode);
     refreshTrackSelector();   // seletor ou aviso sem faixa de instrumento
@@ -1523,6 +1539,8 @@ void MainComponent::setMode (Mode m)
     if (! modeIsAvailable (m))
         return;
 
+    if (mode == Mode::looper && m != Mode::looper)
+        looperSession.cancelTrim();   // aparar não sobrevive à saída da tela
     mode = m;
     releaseHeldKeys();   // teclas do perfil seguradas (a tela Tocar tem o próprio mapa de teclas)
     settings.set ("ui", "modo", modeId (m));
@@ -1531,6 +1549,8 @@ void MainComponent::setMode (Mode m)
     if (m == Mode::bateria)
         refreshProfileNames();   // perfis podem ter mudado fora (outra instância, arquivos copiados)
     applyModeVisibility();
+    if (m == Mode::looper && looperPage != nullptr)
+        looperPage->refresh();
     resized();
     repaint();
 }
@@ -1646,6 +1666,7 @@ int MainComponent::inputCompensationSamples() const
 
 void MainComponent::updateCompensationInfo()
 {
+    looperSession.setInputCompensation (inputCompensationSamples());
     auto* device = deviceManager.getCurrentAudioDevice();
     if (device == nullptr)
     {
@@ -1856,6 +1877,10 @@ bool MainComponent::keyPressed (const juce::KeyPress& key)
     if (mode == Mode::gravar && timeline->handleShortcut (key))
         return true;
 
+    // Tela Looper: Espaço, 1-9, Shift+1-9, Ctrl+Z/Y (do looper, não da timeline), Enter/Esc no aparar.
+    if (mode == Mode::looper && looperPage != nullptr && looperPage->handleKeyPressed (key))
+        return true;
+
     // Tela Tocar: o teclado do PC é o mapa do Overtone (notas, pads 1-8, Z/X); as teclas de nota do perfil ficam mudas.
     if (mode == Mode::tocar && playPage != nullptr && playPage->handleKeyPressed (key))
         return true;
@@ -1866,8 +1891,8 @@ bool MainComponent::keyPressed (const juce::KeyPress& key)
     {
         if (b.key.isEmpty() || juce::KeyPress::createFromDescription (b.key) != key)
             continue;
-        if (mode == Mode::tocar && b.command == Command::none)
-            continue;
+        if ((mode == Mode::tocar || mode == Mode::looper) && b.command == Command::none)
+            continue;   // teclas de nota do perfil ficam mudas nessas telas
 
         if (b.command != Command::none)
         {
@@ -2117,6 +2142,7 @@ void MainComponent::openLastProject()
     {
         rack.forgetLiveStates();   // só se abriu; antes do dispatch que sincroniza o rack com o projeto novo
         projectEditor.dispatchPendingMessages();
+        looperProjectOpened (true);
     }
     else
         juce::Logger::writeToLog ("projeto: " + error);
@@ -2151,6 +2177,7 @@ bool MainComponent::ensureProject()
     }
     rack.forgetLiveStates();   // só se criou: estados de outro projeto não valem no novo
     projectOpened (folder, true);   // taxa, loop e plano já valem para esta gravação
+    looperProjectOpened (false);    // criado na 1ª gravação: o looper em memória só é salvo (nunca recarregado vazio)
     return true;
 }
 
@@ -2184,6 +2211,7 @@ bool MainComponent::openProject (const juce::File& folder)
     }
     rack.forgetLiveStates();
     projectOpened (folder);
+    looperProjectOpened (true);
     setStatus (L"Projeto aberto: " + project.name());
     return true;
 }
@@ -2817,6 +2845,70 @@ void MainComponent::updateProjectLabels()
 // Metrônomo, contagem e exportação (F6)
 // ---------------------------------------------------------------------------
 
+// ---------------------------------------------------------------------------
+// Looper
+// ---------------------------------------------------------------------------
+
+void MainComponent::setupLooper()
+{
+    // Esperar som e limiar valem para o app (looper.*), não para o projeto; o volume geral mora no projeto.
+    looperSession.setWaitForSound ((bool) settings.get ("looper", "esperarSom", false),
+                                   (float) (double) settings.get ("looper", "limiarDb", -36.0));
+    looperSession.onChanged = [this] { onLooperChanged(); };
+    looperSession.onError = [this] (const juce::String& message)
+    {
+        if (looperErrorsShown.contains (message))
+            return;
+        looperErrorsShown.add (message);
+        setStatus (message, true);
+    };
+
+    LooperContext context { looperSession, engine, projectEditor, settings,
+                            [this] (const juce::String& text, bool isError) { setStatus (text, isError); },
+                            {} };   // toTimeline: ligado na tarefa "Para a timeline"
+    looperPage = std::make_unique<LooperPage> (std::move (context));
+    addChildComponent (*looperPage);
+    applyModeVisibility();
+
+    looperTicker.tick = [this]
+    {
+        if (! preview)
+            looperSession.poll();
+        if (mode == Mode::looper && looperPage != nullptr)
+            looperPage->refresh();
+    };
+    looperTicker.startTimerHz (60);
+}
+
+void MainComponent::looperProjectOpened (bool load)
+{
+    if (preview && ! load)
+        return;
+    if (load)
+    {
+        looperErrorsShown.clear();
+        looperSession.load (project.audioDir());   // primeiro: o looper do projeto entra na sessão
+    }
+    if (! preview)
+        project.setLooperAttached (true);          // só depois: a partir daqui o salvamento apaga camadas que sobraram
+}
+
+void MainComponent::onLooperChanged()
+{
+    if (preview)
+        return;
+    if (! project.isOpen())
+    {
+        // Primeira gravação do looper sem projeto: cria um (só store; nunca load por cima dos loops em memória).
+        bool any = false;
+        for (const auto& l : looperSession.loops())
+            any = any || l.layers > 0 || l.state != looper::LoopState::empty;
+        if (! any || ! ensureProject())
+            return;
+    }
+    project.scheduleSave();
+}
+
 void MainComponent::setupMetronome()
 {
     tapButton.setTooltip (L"Clique no ritmo da música (4 vezes ou mais) para achar o BPM");
@@ -2851,6 +2943,7 @@ void MainComponent::loadMetronomeSettings()
 
     metronomeOn = on;
     countInBars = countIn;
+    looperSession.setCountIn (countIn > 0);
     signatureCombo.setSelectedId (bpb, juce::dontSendNotification);
     metronomeVolumeSlider.setValue (volumeDb, juce::dontSendNotification);
 
@@ -2905,6 +2998,7 @@ void MainComponent::setCountInBars (int bars)
     if (tempoLocked())
         return;
     countInBars = juce::jlimit (0, 2, bars);
+    looperSession.setCountIn (countInBars > 0);
     saveMetronomeSettings();
 }
 
@@ -3045,6 +3139,7 @@ void MainComponent::newProject()
         safe->rack.forgetLiveStates();
         safe->settings.set ("gravacao", "pasta", folder.getParentDirectory().getFullPathName());
         safe->projectOpened (folder, true);
+        safe->looperProjectOpened (true);   // projeto novo: looper vazio
         safe->setStatus (L"Projeto criado: " + safe->project.name());
     });
 }

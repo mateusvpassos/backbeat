@@ -81,6 +81,7 @@ target_sources(Backbeat PRIVATE
     src/engine/MidiInputRouter.cpp
     src/input/GlobalHotkeys.cpp
     src/ui/ShellModel.cpp
+    src/ui/LooperModel.cpp
     src/ui/PlayModel.cpp
     src/mapping/DrumCatalog.cpp
     src/mapping/MappingProfile.cpp
@@ -103,6 +104,8 @@ target_sources(Backbeat PRIVATE
     src/ui/PadsPage.cpp
     src/ui/KeysPage.cpp
     src/ui/PlayPage.cpp
+    src/ui/LoopCard.cpp
+    src/ui/LooperPage.cpp
     src/ui/Knob.cpp
     src/ui/OnScreenKeyboard.cpp
     src/ui/ModeRail.cpp
@@ -206,6 +209,7 @@ target_sources(BackbeatTests PRIVATE
     src/ui/WindowChrome.cpp
     src/input/GlobalHotkeys.cpp
     src/ui/ShellModel.cpp
+    src/ui/LooperModel.cpp
     src/ui/PlayModel.cpp
     src/mapping/DrumCatalog.cpp
     src/mapping/MappingProfile.cpp

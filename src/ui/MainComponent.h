@@ -8,6 +8,7 @@
 #include "engine/PluginHost.h"
 #include "engine/TimelinePlayer.h"
 #include "input/GlobalHotkeys.h"
+#include "looper/LooperSession.h"
 #include "mapping/DrumCatalog.h"
 #include "mapping/ProfileManager.h"
 #include "rec/MixExporter.h"
@@ -17,6 +18,7 @@
 #include "timeline/ProjectSession.h"
 #include "timeline/WaveformPeaks.h"
 #include "ui/LevelMeter.h"
+#include "ui/LooperPage.h"
 #include "ui/MappingWindow.h"
 #include "ui/PlayPage.h"
 #include "ui/ModeRail.h"
@@ -149,6 +151,9 @@ private:
 
     // Metrônomo, contagem e exportação (F6)
     void setupMetronome();
+    void setupLooper();                     // sessão, tela, atalhos e configurações looper.*
+    void looperProjectOpened (bool load);   // load: lê o looper do projeto (abrir/novo); senão só liga (projeto criado na 1ª gravação)
+    void onLooperChanged();
     void loadMetronomeSettings();
     void saveMetronomeSettings();
     void tapTempo();
@@ -218,6 +223,7 @@ private:
     Recorder recorder { engine };
     tl::ProjectEditor projectEditor;
     tl::ProjectSession project { projectEditor };
+    looper::LooperSession looperSession { engine, projectEditor };   // depois do motor e do projeto (destruído antes)
     TimelinePlayer timelinePlayer;          // desligado do motor antes de prepare() e da destruição
     double playerSampleRate = 0.0;
     juce::File recordingTakeDir;            // take em gravação (vira clipe ao terminar)
@@ -281,6 +287,13 @@ private:
     tl::PeakCache peakCache { [this] { if (timeline != nullptr) timeline->markDirty(); } };
     std::unique_ptr<TimelineView> timeline;
     std::unique_ptr<PlayPage> playPage;      // modo Tocar
+    std::unique_ptr<LooperPage> looperPage;  // modo Looper
+    struct LooperTicker final : juce::Timer
+    {
+        std::function<void()> tick;
+        void timerCallback() override { if (tick) tick(); }
+    } looperTicker;                          // 60 Hz: poll do looper (sempre) e cartões (com a tela aberta)
+    juce::StringArray looperErrorsShown;     // cada arquivo de camada que falhou é avisado uma vez
     juce::Label pageTitle, pageInfo;
     juce::TextButton projectButton { "Projeto" }, addTrackButton { "Faixa" }, importButton { L"Importar áudio" };
 

@@ -148,7 +148,7 @@ public:
     }
 
 private:
-    // Print sem janela: --shot=<png> [--modo=<id>] [--tamanho=<L>x<A>] [--projeto=<pasta>] [--configuracoes]. Monta a tela fora do desktop
+    // Print sem janela: --shot=<png> [--modo=<tocar|bateria|gravar|looper>] [--tamanho=<L>x<A>] [--projeto=<pasta>] [--configuracoes]. Monta a tela fora do desktop
     // (sem dispositivos), deixa o timer rodar um pouco, salva o PNG e sai. Para conferir o layout.
     void renderShot (const juce::File& png)
     {

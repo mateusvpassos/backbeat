@@ -4,7 +4,7 @@
 
 // Ícones da família (Lucide, 24x24, traço 2). Nomes: gear, plug, layers, save, zap, info, record,
 // play, stop, skip-back, speaker, drum, metronome, waves, sliders, folder, download, piano, repeat, target,
-// plus, upload, more.
+// plus, upload, more, scissors, undo, trash, x, arrow-right, eraser, volume-x, check.
 namespace bb::icons
 {
 const juce::Drawable* get (const juce::String& name, juce::Colour colour);
