@@ -927,6 +927,34 @@ public:
             expect (edrum.receivedNotes == std::vector<int> { 45 });
         }
 
+        beginTest (L"canais bloqueados: notas do canal 10 do dispositivo não chegam ao slot; endereçadas e outros canais passam");
+        {
+            Harness h (0);
+            auto& keys = h.addInstrument (1, 0, 1);
+            auto& other = h.addInstrument (2, 0, 1);
+            h.engine.setTrackMonitor (1, true);
+            h.engine.setTrackMonitor (2, true);
+            h.engine.setTrackBlockedNoteChannels (1, (std::uint16_t) (1u << 9));
+            h.runBlock();   // pânico da troca de máscara
+            h.engine.pushMidi (noteOn (36));   // 0x99 = canal 10
+            auto ch1 = noteOn (60);
+            ch1.data[0] = 0x90;
+            h.engine.pushMidi (ch1);
+            h.runBlock();
+            expect (keys.receivedNotes == std::vector<int> { 60 }, L"canal 10 bloqueado, canal 1 passa");
+            expect (other.receivedNotes == std::vector<int> { 36, 60 }, L"outro slot do mesmo dispositivo sem máscara");
+
+            h.engine.pushTargetedNote (1, 40, 100, true);   // pad da tela Tocar endereçado: passa
+            h.runBlock();
+            expect (keys.receivedNotes == std::vector<int> { 60, 40 });
+
+            h.engine.setTrackBlockedNoteChannels (1, 0);
+            h.runBlock();
+            h.engine.pushMidi (noteOn (38));
+            h.runBlock();
+            expect (keys.receivedNotes == std::vector<int> { 60, 40, 38 }, L"sem máscara volta a receber");
+        }
+
         beginTest (L"trocar o instrumento do slot 3 com o slot 1 tocando: slot 1 intacto, slot 3 em silêncio");
         {
             Harness h (0);

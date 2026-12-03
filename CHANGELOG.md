@@ -5,6 +5,9 @@ Mudanças de cada versão do Backbeat. Formato baseado em [Keep a Changelog](htt
 ## [Não lançado]
 
 ### Adicionado
+- **Sons Backbeat direto no menu da faixa:** Instrumento ▸ Sons Backbeat ▸ (e o Trocar plugin da página Bateria) lista as categorias e os 27 sons; escolher um som numa faixa que já usa o Sons só troca o som, em outra faixa é um "Trocar instrumento" (com desfazer) que já abre o Sons nesse som. A legenda da faixa mostra o som (ex.: "Sons Backbeat · Piano elétrico").
+- **Knobs do teclado MIDI em qualquer tela:** CC70–77 do dispositivo da faixa da tela Tocar (ex.: os 8 knobs do AMW Master25) mexem em Volume, Filtro, Ressonância, Ataque, Release, Reverb, Delay e Vibrato mesmo com outra tela aberta; sem faixa escolhida, vale a primeira faixa de instrumento daquele dispositivo.
+- **Pads do teclado MIDI na tela Tocar:** notas do canal 10 do teclado da faixa tocam os pads da tela no modo atual (Bateria, Acordes ou Funções); a primeira batida de cada pad liga a nota ao próximo pad livre (**Reaprender** recomeça). Com **Pads do teclado MIDI** ligado, o instrumento não recebe essas notas direto (sem som duplo).
 - Janela nova com trilho de modos (Bateria, Gravar e os próximos), barra de transporte fixa embaixo e **Ctrl+1–5** para trocar de modo.
 - **Trocar plugin › Adicionar pasta de VST3...**: pastas extras (ex.: `D:\VST3`) entram na lista de plugins e ficam salvas; **Remover pasta** tira da lista.
 - **Timeline no modo Gravar:** faixas e clipes com forma de onda, gravar no cursor ouvindo o que já foi gravado, importar áudio, editar com desfazer/refazer, loop e exportar a timeline. **Tocar** agora toca o áudio gravado em vez de refazer a bateria pelo MIDI.

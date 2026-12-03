@@ -176,6 +176,12 @@ private:
     void updateMidiCombo();
     void applyBateriaLocks();                         // entrada MIDI e Trocar plugin travados ao tocar/gravar
     void changeInstrument (const juce::String& trackId, const juce::String& path);   // "Trocar instrumento", com desfazer (path: .vst3 ou "builtin:...")
+    // Som do Sons Backbeat escolhido no menu da faixa: faixa já com o Sons carregado = só troca o som (sem desfazer);
+    // senão "Trocar instrumento" para o Sons já com esse som (vence o estado ao vivo guardado no rack).
+    void chooseSonsPreset (const juce::String& trackId, const juce::String& presetId);
+    juce::PopupMenu sonsPresetMenu (int slot, const juce::String& currentPath) const;   // "Sons Backbeat ▸" (ids sonsPresetBaseId + i)
+    juce::String currentSonsPreset (int slot) const;   // som do Sons carregado no slot ("" se não é Sons ou não carregou)
+    static constexpr int sonsPresetBaseId = 30000;
 
     // Persistência
     void saveDeviceState();

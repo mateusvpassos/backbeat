@@ -1,5 +1,6 @@
 #include "ui/PlayModel.h"
 
+#include <algorithm>
 #include <cmath>
 
 namespace bb::play
@@ -107,6 +108,44 @@ std::pair<int, int> keyboardRange (int numKeys, int octave)
 juce::String noteName (int note)
 {
     return juce::String (noteNames[note % 12]) + juce::String (note / 12 - 1);
+}
+
+int padForMidiNote (std::vector<int>& learned, int note)
+{
+    if (note < 0 || note > 127)
+        return -1;
+    for (size_t i = 0; i < learned.size(); ++i)
+        if (learned[i] == note)
+            return (int) i;
+    if ((int) learned.size() >= numPads)
+        return -1;
+    learned.push_back (note);
+    return (int) learned.size() - 1;
+}
+
+juce::String padsMidiToString (const std::vector<int>& learned)
+{
+    juce::StringArray parts;
+    for (int n : learned)
+        parts.add (juce::String (n));
+    return parts.joinIntoString (",");
+}
+
+std::vector<int> padsMidiFromString (const juce::String& text)
+{
+    std::vector<int> learned;
+    juce::StringArray parts;
+    parts.addTokens (text, ",", "");
+    for (const auto& part : parts)
+    {
+        const auto t = part.trim();
+        if (t.isEmpty() || ! t.containsOnly ("0123456789"))
+            continue;
+        const int n = t.getIntValue();
+        if (n <= 127 && std::find (learned.begin(), learned.end(), n) == learned.end() && (int) learned.size() < numPads)
+            learned.push_back (n);
+    }
+    return learned;
 }
 
 } // namespace bb::play

@@ -93,6 +93,10 @@ public:
     // dispositivo 0: teclado do PC, pads e "testar" já mandam a nota do instrumento.
     // Trocar a entrada ou o mapeamento manda CC120/123 ao instrumento (o note-off viria por outro caminho).
     void setTrackMapping (int slot, const MappingTable&) noexcept;
+    // Canais (bit c = canal c+1) cujas notas vindas do dispositivo MIDI o slot ignora (pads do Master25 na tela
+    // Tocar viram pads, sem tocar o instrumento direto). Notas endereçadas e do dispositivo 0 passam sempre.
+    // Mudar a máscara dispara pânico no slot.
+    void setTrackBlockedNoteChannels (int slot, std::uint16_t channelMask) noexcept;
     int getTrackLatency (int slot) const noexcept;   // latência do instrumento do slot (0 sem instrumento)
 
     void setMidiTiming (MidiTiming t) noexcept   { midiTiming.store ((int) t); }
@@ -295,6 +299,7 @@ private:
         juce::AudioBuffer<float> buffer;                      // processBlock (canais do plugin)
         int bufferChannels = 2;
         std::atomic<int> midiInput { -1 };
+        std::atomic<std::uint16_t> blockedNoteChannels { 0 };   // notas do dispositivo nesses canais: ignoradas
         SeqLock<MappingTable> mapping { MappingTable::identity() };
         std::atomic<bool> panicRequest { false };   // entrada/mapeamento mudou: notas seguradas não fecham mais
         // Só a thread de áudio:

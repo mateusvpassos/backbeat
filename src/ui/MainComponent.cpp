@@ -6,6 +6,8 @@
 #include "ui/LooperModel.h"
 #include "timeline/AudioImporter.h"
 #include "timeline/TimelineExporter.h"
+#include "instruments/SonsInstrument.h"
+#include "instruments/SynthPresets.h"
 #include "util/BuiltinIds.h"
 #include "util/DrumNames.h"
 
@@ -337,6 +339,7 @@ MainComponent::MainComponent (bool previewOnly)
                                   if (padSlot != mainSlot)
                                       rack.captureStateOf (projectEditor, padSlot);
                                   project.scheduleSave();
+                                  timeline->markDirty();   // legenda da faixa mostra o som
                               },
                               [this] (const juce::String& text, bool isError) { setStatus (text, isError); },
                               [this] { return metronomeOn; },
@@ -889,8 +892,10 @@ void MainComponent::drainMidiMonitor()
 
         if (mappingWindow != nullptr)
             mappingWindow->handleMidi (e);
-        if (mode == Mode::tocar && playPage != nullptr && m.isController())
+        if (playPage != nullptr && m.isController())   // knobs do Master25 em qualquer tela
             playPage->handleController ((int) e.device, m.getControllerNumber(), m.getControllerValue());
+        if (mode == Mode::tocar && playPage != nullptr && (m.isNoteOn() || m.isNoteOff()))
+            playPage->handleMidiPad ((int) e.device, m.getChannel(), m.getNoteNumber(), m.isNoteOn() ? m.getVelocity() : 0);
         if (mode == Mode::praticar && practicePage != nullptr)
             practicePage->handleMidiMonitor ((int) e.device, m);
 
@@ -959,6 +964,89 @@ void MainComponent::changeInstrument (const juce::String& id, const juce::String
         t->instrument.stateBase64 = {};
         return true;
     });
+}
+
+juce::String MainComponent::currentSonsPreset (int slot) const
+{
+    const auto* sons = slot >= 0 ? dynamic_cast<inst::SonsInstrument*> (engine.getTrackInstrument (slot)) : nullptr;
+    return sons != nullptr ? sons->getPresetId() : juce::String();
+}
+
+juce::PopupMenu MainComponent::sonsPresetMenu (int slot, const juce::String& currentPath) const
+{
+    const auto current = currentPath == builtin::sons ? currentSonsPreset (slot) : juce::String();
+    juce::PopupMenu menu;
+    juce::PopupMenu category;
+    juce::String categoryName;
+    const auto& all = inst::presets();
+    for (int i = 0; i < (int) all.size(); ++i)
+    {
+        const auto& p = all[(size_t) i];
+        if (p.category != categoryName)
+        {
+            if (categoryName.isNotEmpty())
+                menu.addSubMenu (categoryName, category);
+            category = {};
+            categoryName = p.category;
+        }
+        category.addItem (sonsPresetBaseId + i, p.name, true, p.id == current);
+    }
+    if (categoryName.isNotEmpty())
+        menu.addSubMenu (categoryName, category);
+    return menu;
+}
+
+void MainComponent::chooseSonsPreset (const juce::String& id, const juce::String& presetId)
+{
+    if (! transportIdle())
+    {
+        setStatus (L"Pare a reprodução ou a gravação para trocar o plugin.", true);
+        return;
+    }
+    const auto& p = projectEditor.project();
+    const auto* track = tl::findTrack (p, id);
+    if (track == nullptr || inst::findPreset (presetId) == nullptr)
+        return;
+    const int slot = (int) (track - p.tracks.data());
+    const auto name = inst::findPreset (presetId)->name;
+
+    if (track->instrument.pluginPath == builtin::sons)
+    {
+        if (auto* sons = dynamic_cast<inst::SonsInstrument*> (engine.getTrackInstrument (slot)))
+        {
+            // Como os knobs: estado do instrumento, sem desfazer.
+            sons->setPreset (presetId);
+            rack.captureStateOf (projectEditor, slot);
+        }
+        else
+        {
+            // Ainda carregando (ou falhou): o som vai para o estado que será aplicado ao abrir.
+            const auto state = inst::SonsInstrument::presetStateBase64 (presetId);
+            rack.forgetLiveState (id, builtin::sons);
+            rack.setPendingState (id, state);
+            projectEditor.setInstrumentState (id, state);
+        }
+        project.scheduleSave();
+        setStatus (track->name + L": " + name);
+    }
+    else
+    {
+        captureInstrumentStates();   // desfazer volta o plugin anterior com o estado dele
+        rack.forgetLiveState (id, builtin::sons);   // o som escolhido vence o Sons ao vivo guardado desta faixa
+        const auto state = inst::SonsInstrument::presetStateBase64 (presetId);
+        projectEditor.apply (L"Trocar instrumento", [id, state] (tl::Project& pr)
+        {
+            auto* t = tl::findTrack (pr, id);
+            if (t == nullptr)
+                return false;
+            t->instrument.pluginPath = builtin::sons;
+            t->instrument.stateBase64 = state;
+            return true;
+        });
+    }
+    if (playPage != nullptr)
+        playPage->refresh();
+    timeline->markDirty();
 }
 
 void MainComponent::captureInstrumentStates()
@@ -1115,11 +1203,12 @@ void MainComponent::showPluginMenu()
     constexpr int bateriaId = 99002;
 
     juce::PopupMenu menu;
-    menu.addItem (sonsId, builtinDisplayName (builtin::sons), true, currentPath == builtin::sons);
+    menu.addSubMenu (builtinDisplayName (builtin::sons), sonsPresetMenu (editedSlot(), currentPath), true, nullptr,
+                     currentPath == builtin::sons);
     menu.addItem (bateriaId, builtinDisplayName (builtin::bateria), true, currentPath == builtin::bateria);
     menu.addSeparator();
     menu.addSectionHeader ("Plugins VST3 instalados");
-    for (int i = 0; i < installed.size(); ++i)
+    for (int i = 0; i < juce::jmin (installed.size(), sonsPresetBaseId - 1); ++i)
         menu.addItem (i + 1, installed[i].getFileNameWithoutExtension(), true, installed[i] == current);
     if (installed.isEmpty())
         menu.addItem (-1, L"Nenhum .vst3 nas pastas de VST3", false, false);
@@ -1140,6 +1229,11 @@ void MainComponent::showPluginMenu()
     {
         if (safe == nullptr || result == 0)
             return;
+        if (juce::isPositiveAndBelow (result - sonsPresetBaseId, (int) inst::presets().size()))
+        {
+            safe->chooseSonsPreset (trackId, inst::presets()[(size_t) (result - sonsPresetBaseId)].id);
+            return;
+        }
         if (result == sonsId || result == bateriaId)
         {
             const juce::String path = result == sonsId ? builtin::sons : builtin::bateria;
@@ -2265,8 +2359,11 @@ TimelineView::SourceInfo MainComponent::describeSource (int trackIndex, const tl
                           ? tracks[(size_t) trackIndex].instrument.pluginPath : juce::String();
     TimelineView::SourceInfo info;
     // A prévia nunca carrega plugins: mostra o nome do arquivo e não marca como indisponível.
-    const auto plugin = preview ? (path.isNotEmpty() ? pluginDisplayName (path) : juce::String())
-                                : rack.pluginName (trackIndex);
+    auto plugin = preview ? (path.isNotEmpty() ? pluginDisplayName (path) : juce::String())
+                          : rack.pluginName (trackIndex);
+    if (path == builtin::sons && ! preview)
+        if (const auto* preset = inst::findPreset (currentSonsPreset (trackIndex)))
+            plugin << L" · " << preset->name;
     const bool midiOpen = preview || midiRouter.isOpen (s.midiInput);
     const bool pluginOk = preview ? path.isNotEmpty() : rack.isLoaded (trackIndex);
     info.caption = bb::sourceCaption (s, names, plugin);
@@ -2416,10 +2513,11 @@ void MainComponent::showInstrumentMenu (juce::Component& target, const juce::Str
     const auto& currentPath = track->instrument.pluginPath;
     const auto currentPlugin = currentPath.isNotEmpty() && ! isBuiltinPath (currentPath) ? juce::File (currentPath) : juce::File();
     juce::PopupMenu plugins;
-    plugins.addItem (idSons, builtinDisplayName (builtin::sons), true, currentPath == builtin::sons);
+    plugins.addSubMenu (builtinDisplayName (builtin::sons), sonsPresetMenu (slot, currentPath), true, nullptr,
+                        currentPath == builtin::sons);
     plugins.addItem (idBateria, builtinDisplayName (builtin::bateria), true, currentPath == builtin::bateria);
     plugins.addSeparator();
-    for (int i = 0; i < installed.size(); ++i)
+    for (int i = 0; i < juce::jmin (installed.size(), sonsPresetBaseId - idPlugin); ++i)
         plugins.addItem (idPlugin + i, installed[i].getFileNameWithoutExtension(), true, installed[i] == currentPlugin);
     if (installed.isEmpty())
         plugins.addItem (-1, L"Nenhum .vst3 nas pastas de VST3", false);
@@ -2459,13 +2557,15 @@ void MainComponent::showInstrumentMenu (juce::Component& target, const juce::Str
         else if (id == idNoMidi)      safe->setTrackMidiInput (trackId, {}, {});
         else if (id == idOpen)        safe->rack.openWindow ((int) (t - proj.tracks.data()));
         else if (id == idOtherFile)   safe->choosePluginFile (trackId);
+        else if (juce::isPositiveAndBelow (id - sonsPresetBaseId, (int) inst::presets().size()))
+            safe->chooseSonsPreset (trackId, inst::presets()[(size_t) (id - sonsPresetBaseId)].id);
         else if (id == idSons || id == idBateria)
         {
             const juce::String path = id == idSons ? builtin::sons : builtin::bateria;
             if (t->instrument.pluginPath != path)
                 safe->changeInstrument (trackId, path);
         }
-        else if (id >= idPlugin)
+        else if (id >= idPlugin && id < sonsPresetBaseId)
         {
             if (juce::isPositiveAndBelow (id - idPlugin, installed.size()) && installed[id - idPlugin] != currentPlugin)
                 safe->changeInstrument (trackId, installed[id - idPlugin].getFullPathName());

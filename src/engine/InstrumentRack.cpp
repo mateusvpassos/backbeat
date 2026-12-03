@@ -156,6 +156,15 @@ bool InstrumentRack::loadNext()
     return false;
 }
 
+bool InstrumentRack::setPendingState (const juce::String& trackId, const juce::String& stateBase64)
+{
+    const int slot = slotOf (trackId);
+    if (slot < 0 || ! slots[(size_t) slot].pending)
+        return false;
+    slots[(size_t) slot].state = stateBase64;
+    return true;
+}
+
 void InstrumentRack::loadAllPending()
 {
     while (loadNext()) {}

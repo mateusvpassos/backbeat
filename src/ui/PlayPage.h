@@ -43,7 +43,8 @@ public:
     void refresh();                                    // projeto, rack ou instrumento mudou (também pelo timer, 4x/s)
     bool handleKeyPressed (const juce::KeyPress&);     // teclado do PC: só com a tela aberta
     void handleKeyStateChanged();
-    void handleController (int device, int cc, int value);   // CC70-77 do dispositivo da faixa -> knobs
+    void handleController (int device, int cc, int value);   // CC70-77 do dispositivo da faixa -> knobs (qualquer tela)
+    void handleMidiPad (int device, int channel, int note, int velocity);   // canal 10 do teclado MIDI -> pads (tela aberta)
     void releaseAll();                                 // solta notas, pads e sustain (trocou de faixa ou saiu da tela)
 
     void paint (juce::Graphics&) override;
@@ -86,7 +87,7 @@ private:
     void sendNote (int slot, int note, int velocity, bool on);
     void releaseHeld (const Held&);
     void noteFromKeyboard (int note, bool on);
-    void padDown (int pad);
+    void padDown (int pad, int velocity = -1);   // -1 = força da curva da tela
     void padUp (int pad);
     void runFunction (int pad);
     void setSustain (bool on);
@@ -98,6 +99,10 @@ private:
     void updatePads();
     void updateKeyboardRange();
     void layoutPadControls();
+    int padsMidiDevice() const;          // dispositivo cujo canal 10 vira pads (o da faixa; sem ele, o da faixa dos pads); -1 = nenhum
+    void updatePadsMidiMask();           // slots desse dispositivo ignoram as notas do canal 10 enquanto os pads as recebem
+    void updatePadsMidiButtons();
+    void ensureCommitTimer();            // salvar knobs mexidos pelo MIDI com a tela fechada
 
     // configurações
     int settingInt (const char* key, int fallback) const;
@@ -141,6 +146,9 @@ private:
     std::array<bool, play::numPads> padLit {};
     std::array<Held, play::numPads> padHeld;
     std::map<int, int> padKeys;              // teclas 1-8 seguradas -> pad
+    bool padsFromMidi = true;                // tocar.padsTeclado
+    std::vector<int> padsMidi;               // tocar.padsMidi: nota do canal 10 de cada pad, na ordem
+    juce::TextButton padsMidiButton { "Pads do teclado MIDI" }, relearnButton { "Reaprender" };
 
     // Teclado
     OnScreenKeyboard keyboard;

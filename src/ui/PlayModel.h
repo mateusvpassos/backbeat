@@ -4,6 +4,7 @@
 
 #include <array>
 #include <utility>
+#include <vector>
 
 namespace bb::play
 {
@@ -36,6 +37,14 @@ int playedNote (int base, int octave, int transpose);
 std::pair<int, int> keyboardRange (int numKeys, int octave);
 constexpr std::array<int, 5> keyboardSizes { 25, 37, 49, 61, 88 };
 
-juce::String noteName (int note);                                // "C4" (Dó central 60 = C4)
+juce::String noteName (int note);
+
+// Pads do teclado MIDI (Master25: 8 pads no canal 10). A primeira batida de cada nota distinta liga essa nota ao
+// próximo pad livre (0..7); nota já ligada devolve o pad dela; com os 8 ocupados a nota nova é ignorada (-1).
+// learned = notas na ordem dos pads (tocar.padsMidi).
+int padForMidiNote (std::vector<int>& learned, int note);
+constexpr int padsMidiChannel = 10;
+juce::String padsMidiToString (const std::vector<int>&);         // "36,38,42"
+std::vector<int> padsMidiFromString (const juce::String&);       // ignora lixo, repetidas e o que passa de 8                                // "C4" (Dó central 60 = C4)
 
 } // namespace bb::play

@@ -379,6 +379,75 @@ public:
             expectEquals (c.opened.size(), 0);
         }
 
+        beginTest ("som escolhido no menu da faixa vence o estado ao vivo guardado (forgetLiveState) e o pendente");
+        {
+            AudioEngine engine;
+            ProfileManager profiles (data);
+            Counters c;
+            InstrumentRack rack (engine, profiles, fakeFactory (c));
+            juce::String id;
+            ProjectEditor ed;
+            ed.reset (withInstrument ("builtin:sons", &id));
+            rack.sync (ed.project());
+            rack.loadAllPending();
+            if (auto* s = dynamic_cast<inst::SonsInstrument*> (engine.getTrackInstrument (0)))
+                s->setPreset ("strings");
+
+            // troca para um VST3: o Sons ao vivo ("strings") fica guardado no cache
+            expect (ed.apply ("Trocar instrumento", [&] (Project& pr)
+            {
+                findTrack (pr, id)->instrument.pluginPath = pluginPath ("A.vst3");
+                findTrack (pr, id)->instrument.stateBase64 = {};
+                return true;
+            }));
+            rack.sync (ed.project());
+            rack.loadAllPending();
+
+            const auto chooseFlute = [&]
+            {
+                return ed.apply ("Trocar instrumento", [&] (Project& pr)
+                {
+                    findTrack (pr, id)->instrument.pluginPath = "builtin:sons";
+                    findTrack (pr, id)->instrument.stateBase64 = inst::SonsInstrument::presetStateBase64 ("flute");
+                    return true;
+                });
+            };
+            rack.forgetLiveState (id, "builtin:sons");
+            expect (chooseFlute());
+            rack.sync (ed.project());
+            rack.loadAllPending();
+            auto* sons = dynamic_cast<inst::SonsInstrument*> (engine.getTrackInstrument (0));
+            expect (sons != nullptr && sons->getPresetId() == "flute", "o som escolhido vence o cache");
+            if (sons != nullptr)
+                expectWithinAbsoluteError (sons->getKnobs().cutoff, inst::Knobs().cutoff, 1e-6f);
+
+            // sem esquecer o cache, o estado ao vivo ("flute", que acabou de sair) venceria o do projeto
+            expect (ed.undo());
+            rack.sync (ed.project());
+            rack.loadAllPending();
+            expect (ed.apply ("Trocar instrumento", [&] (Project& pr)
+            {
+                findTrack (pr, id)->instrument.pluginPath = "builtin:sons";
+                findTrack (pr, id)->instrument.stateBase64 = inst::SonsInstrument::presetStateBase64 ("organ");
+                return true;
+            }));
+            rack.sync (ed.project());
+            rack.loadAllPending();
+            sons = dynamic_cast<inst::SonsInstrument*> (engine.getTrackInstrument (0));
+            expect (sons != nullptr && sons->getPresetId() == "flute", "cache sem forgetLiveState vence o projeto");
+
+            // pendente: o estado novo vale ao abrir
+            AudioEngine engine2;
+            InstrumentRack rack2 (engine2, profiles, fakeFactory (c));
+            rack2.sync (withInstrument ("builtin:sons", &id));
+            expect (! rack2.setPendingState ("outra", "x"));
+            expect (rack2.setPendingState (id, inst::SonsInstrument::presetStateBase64 ("marimba")));
+            rack2.loadAllPending();
+            expect (! rack2.setPendingState (id, "x"), "carregado: não está mais pendente");
+            sons = dynamic_cast<inst::SonsInstrument*> (engine2.getTrackInstrument (0));
+            expect (sons != nullptr && sons->getPresetId() == "marimba");
+        }
+
         beginTest ("builtin:bateria: kit salvo e relido; legenda e catalogo da Bateria Backbeat");
         {
             AudioEngine engine;

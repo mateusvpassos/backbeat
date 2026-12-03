@@ -207,6 +207,8 @@ PlayPage::PlayPage (PlayContext context) : ctx (std::move (context))
         saved.addTokens (ctx.settings.get ("tocar", "padSons").toString(), ",", "");
         for (int i = 0; i < play::numPads; ++i)
             padSounds[(size_t) i] = i < saved.size() && inst::drumIndexFor (saved[i]) >= 0 ? saved[i] : juce::String (defaultPadSounds[i]);
+        padsFromMidi = settingInt ("padsTeclado", 1) != 0;
+        padsMidi = play::padsMidiFromString (ctx.settings.get ("tocar", "padsMidi").toString());
     }
 
     // ---- topo ----
@@ -407,6 +409,33 @@ PlayPage::PlayPage (PlayContext context) : ctx (std::move (context))
         styleButton (b);
         addAndMakeVisible (b);
     }
+    padsMidiButton.setClickingTogglesState (true);
+    padsMidiButton.setToggleState (padsFromMidi, juce::dontSendNotification);
+    padsMidiButton.onClick = [this]
+    {
+        releaseAll();
+        padsFromMidi = padsMidiButton.getToggleState();
+        setSetting ("padsTeclado", padsFromMidi ? 1 : 0);
+        updatePadsMidiMask();
+        updatePadsMidiButtons();
+    };
+    relearnButton.getProperties().set ("variant", "ghost");
+    relearnButton.setTooltip (L"Esquece as notas ligadas aos pads: a próxima batida de cada pad do teclado MIDI liga de novo, na ordem");
+    relearnButton.onClick = [this]
+    {
+        releaseAll();
+        padsMidi.clear();
+        setSetting ("padsMidi", juce::String());
+        updatePadsMidiButtons();
+        if (ctx.setStatus)
+            ctx.setStatus (L"Pads do teclado MIDI: toque os pads na ordem 1 a 8.", false);
+    };
+    for (auto* b : { &padsMidiButton, &relearnButton })
+    {
+        styleButton (*b);
+        addAndMakeVisible (*b);
+    }
+    updatePadsMidiButtons();
     for (auto* c : { &padTrackCombo, &kitCombo, &keyCombo })
     {
         styleCombo (*c);
@@ -438,6 +467,8 @@ PlayPage::~PlayPage()
 {
     stopTimer();
     releaseAll();
+    for (int i = 0; i < tl::maxTracks; ++i)
+        ctx.engine.setTrackBlockedNoteChannels (i, 0);
 }
 
 void PlayPage::visibilityChanged()
@@ -455,6 +486,7 @@ void PlayPage::visibilityChanged()
         if (volumeDirty)
             commitVolume();
     }
+    updatePadsMidiMask();   // fechada: o canal 10 volta a tocar o instrumento direto
 }
 
 // ---------------------------------------------------------------------------
@@ -610,6 +642,7 @@ void PlayPage::refresh()
     updateKnobs();
     updatePads();
     layoutPadControls();
+    updatePadsMidiMask();
     repaint();
 }
 
@@ -874,7 +907,7 @@ int PlayPage::padNoteFor (int pad) const
     return inst::gmNoteFor (padSounds[(size_t) pad]);
 }
 
-void PlayPage::padDown (int pad)
+void PlayPage::padDown (int pad, int velocityIn)
 {
     if (! juce::isPositiveAndBelow (pad, play::numPads) || ! padHeld[(size_t) pad].notes.empty())
         return;
@@ -904,7 +937,8 @@ void PlayPage::padDown (int pad)
     }
     if (slot < 0)
         return;
-    const int velocity = padMode == PadMode::acordes ? play::chordVelocity (currentVelocity()) : currentVelocity();
+    const int base = velocityIn > 0 ? juce::jlimit (1, 127, velocityIn) : currentVelocity();
+    const int velocity = padMode == PadMode::acordes ? play::chordVelocity (base) : base;
     for (int n : h.notes)
         sendNote (slot, n, velocity, true);
     padHeld[(size_t) pad] = std::move (h);
@@ -1083,19 +1117,110 @@ void PlayPage::handleKeyStateChanged()
     }
 }
 
+// Vale em qualquer tela: a faixa da tela Tocar (sem ela, a primeira faixa de instrumento desse dispositivo).
 void PlayPage::handleController (int device, int cc, int value)
 {
-    if (! isShowing() || cc < firstCc || cc >= firstCc + numKnobs)
+    if (cc < firstCc || cc >= firstCc + numKnobs || device <= 0 || ! ctx.midiDeviceOf)
         return;
     const auto* track = trackById (trackId);
-    if (track == nullptr || ! ctx.midiDeviceOf || ctx.midiDeviceOf (*track) != device)
+    if (track == nullptr)
+    {
+        for (const auto& t : instrumentTracks())
+            if (const auto* candidate = trackById (t.id); candidate != nullptr && ctx.midiDeviceOf (*candidate) == device)
+            {
+                selectTrack (t.id);
+                track = trackById (trackId);
+                break;
+            }
+    }
+    if (track == nullptr || ctx.midiDeviceOf (*track) != device)
         return;
+    if (! isShowing())
+        updateKnobs();   // tela fechada: ativo/valores podem estar velhos (o timer não roda)
     auto& knob = knobs[(size_t) (cc - firstCc)];
     if (! knob.isActive() || knob.isDragging())
         return;
     knob.setNormalized ((double) juce::jlimit (0, 127, value) / 127.0, true);
     if (cc != firstCc)
         markDirty();
+    ensureCommitTimer();
+}
+
+void PlayPage::ensureCommitTimer()
+{
+    if (! isTimerRunning())
+        startTimerHz (30);
+}
+
+// Pads do Master25 (canal 10) nos pads da tela, no modo atual. A 1ª batida de cada nota liga ao próximo pad livre.
+void PlayPage::handleMidiPad (int device, int channel, int note, int velocity)
+{
+    if (! isShowing() || ! padsFromMidi || channel != play::padsMidiChannel || device <= 0 || device != padsMidiDevice())
+        return;
+    int pad = -1;
+    if (velocity > 0)
+    {
+        const auto before = padsMidi.size();
+        pad = play::padForMidiNote (padsMidi, note);
+        if (padsMidi.size() != before)
+        {
+            setSetting ("padsMidi", play::padsMidiToString (padsMidi));
+            updatePadsMidiButtons();
+        }
+        else if (pad < 0 && ctx.setStatus)
+        {
+            ctx.setStatus (L"Pad do teclado MIDI ignorado: nota " + juce::String (note) + L" (os 8 pads já estão ligados; use Reaprender)", false);
+        }
+    }
+    else
+    {
+        const auto it = std::find (padsMidi.begin(), padsMidi.end(), note);
+        pad = it != padsMidi.end() ? (int) (it - padsMidi.begin()) : -1;
+    }
+    if (pad < 0)
+        return;
+    if (velocity > 0)
+        padDown (pad, velocity);
+    else
+        padUp (pad);
+}
+
+int PlayPage::padsMidiDevice() const
+{
+    if (! ctx.midiDeviceOf)
+        return -1;
+    if (const auto* main = trackById (trackId))
+        if (const int d = ctx.midiDeviceOf (*main); d > 0)
+            return d;
+    if (const auto* padTrack = trackById (padsTrackId))
+        if (const int d = ctx.midiDeviceOf (*padTrack); d > 0)
+            return d;
+    return -1;
+}
+
+void PlayPage::updatePadsMidiMask()
+{
+    const bool active = isVisible() && padsFromMidi;
+    const int device = active ? padsMidiDevice() : -1;
+    const auto& tracks = ctx.editor.project().tracks;
+    for (int i = 0; i < tl::maxTracks; ++i)
+    {
+        const bool blocked = device > 0 && i < (int) tracks.size()
+                          && tracks[(size_t) i].source.kind == tl::SourceKind::instrument
+                          && ctx.midiDeviceOf (tracks[(size_t) i]) == device;
+        ctx.engine.setTrackBlockedNoteChannels (i, blocked ? (std::uint16_t) (1u << (play::padsMidiChannel - 1)) : (std::uint16_t) 0);
+    }
+}
+
+void PlayPage::updatePadsMidiButtons()
+{
+    juce::StringArray names;
+    for (size_t i = 0; i < padsMidi.size(); ++i)
+        names.add (juce::String ((int) i + 1) + "=" + play::noteName (padsMidi[i]));
+    padsMidiButton.setTooltip (L"Pads do teclado MIDI da faixa (canal 10) tocam estes pads, no modo atual; a 1ª batida de cada pad "
+                               L"liga a nota ao próximo pad livre. Ligados, o instrumento não recebe essas notas direto.\n"
+                               + (names.isEmpty() ? juce::String (L"Nenhum pad ligado ainda.") : names.joinIntoString (", ")));
+    relearnButton.setEnabled (! padsMidi.empty());
 }
 
 void PlayPage::releaseAll()
@@ -1120,6 +1245,21 @@ void PlayPage::releaseAll()
 
 void PlayPage::timerCallback()
 {
+    if (! isVisible())
+    {
+        // Tela fechada: o timer só roda para salvar o que os knobs do teclado MIDI mexeram.
+        const auto now = juce::Time::getMillisecondCounter();
+        if ((stateDirty || volumeDirty) && (juce::int32) (now - commitAt) >= 0)
+        {
+            flushDirty();
+            if (volumeDirty)
+                commitVolume();
+        }
+        if (! stateDirty && ! volumeDirty)
+            stopTimer();
+        return;
+    }
+
     handleKeyStateChanged();   // tecla solta com a janela sem foco (alt-tab, popup) nao chega por keyStateChanged
 
     for (int i = 0; i < play::numPads; ++i)
@@ -1308,6 +1448,14 @@ void PlayPage::resized()
         const int pw = (c.getWidth() - 3 * gap) / 4, ph = (c.getHeight() - gap) / 2;
         for (int i = 0; i < play::numPads; ++i)
             pads[(size_t) i]->setBounds (c.getX() + (i % 4) * (pw + gap), c.getY() + (i / 4) * (ph + gap), pw, ph);
+    }
+
+    // pads do teclado MIDI: no título do painel, à direita
+    {
+        auto head = juce::Rectangle<int> (padsPanel.getX(), padsPanel.getY() + 7, padsPanel.getWidth() - panelPad, 26);
+        padsMidiButton.setBounds (head.removeFromRight (168));
+        head.removeFromRight (6);
+        relearnButton.setBounds (head.removeFromRight (96));
     }
 
     // ---- Teclado ----

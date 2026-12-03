@@ -155,6 +155,15 @@ void AudioEngine::setTrackMidiInput (int slot, int device) noexcept
         s.panicRequest.store (true);
 }
 
+void AudioEngine::setTrackBlockedNoteChannels (int slot, std::uint16_t channelMask) noexcept
+{
+    if (! juce::isPositiveAndBelow (slot, tl::maxTracks))
+        return;
+    auto& s = instruments[slot];
+    if (s.blockedNoteChannels.exchange (channelMask) != channelMask)
+        s.panicRequest.store (true);   // note-off de nota já segurada não chegaria mais
+}
+
 void AudioEngine::setTrackMapping (int slot, const MappingTable& table) noexcept
 {
     if (! juce::isPositiveAndBelow (slot, tl::maxTracks))
@@ -504,11 +513,17 @@ void AudioEngine::renderInstruments (int numSamples) noexcept
         const int device = slot.midiInput.load (std::memory_order_relaxed);
         const bool audition = auditionSlot.load (std::memory_order_relaxed) == i;
         // Notas de "testar" só vão ao slot em audição; o resto, ao slot que escuta o dispositivo.
-        const auto receives = [device, audition, i] (const BlockMidi& m)
+        const auto blocked = (unsigned) slot.blockedNoteChannels.load (std::memory_order_relaxed);
+        const auto receives = [device, audition, i, blocked] (const BlockMidi& m)
         {
             if (m.targetSlot >= 0)   // nota da tela Tocar: só o slot endereçado
                 return (int) m.targetSlot == i;
-            return m.audition ? audition : (int) m.device == device;
+            if (m.audition)
+                return audition;
+            if ((int) m.device != device)
+                return false;
+            const int status = m.data[0] & 0xF0;
+            return m.device == 0 || (status != 0x80 && status != 0x90) || (blocked & (1u << (m.data[0] & 0x0F))) == 0;
         };
         const juce::SpinLock::ScopedTryLockType lock (slot.lock);
         if (! lock.isLocked())

@@ -31,6 +31,8 @@ public:
 
     void setPreset (const juce::String& id);      // thread de mensagens; vale no próximo note-on (pede as amostras)
     juce::String getPresetId() const;
+    // Estado (base64, formato de getStateInformation/PluginHost::setStateBase64) só com o som; knobs no padrão.
+    static juce::String presetStateBase64 (const juce::String& presetId);
     void setKnobs (const Knobs&);                 // atômicos; lidos no bloco
     Knobs getKnobs() const;
 

@@ -84,6 +84,11 @@ public:
     void unloadAll();
     // Esquece os estados ao vivo guardados (trocar de projeto: ids de faixa de outro projeto não valem mais).
     void forgetLiveStates() { liveStates.clear(); }
+    // Esquece o estado ao vivo de uma faixa num caminho (o estado do projeto passa a valer no próximo load:
+    // escolher um som do Sons Backbeat no menu da faixa).
+    void forgetLiveState (const juce::String& trackId, const juce::String& path) { liveStates.erase (trackId + "|" + path); }
+    // Faixa ainda carregando (pendente): troca o estado que será aplicado ao abrir. false = não está pendente.
+    bool setPendingState (const juce::String& trackId, const juce::String& stateBase64);
 
     std::function<void()> onChanged;          // carregou, descarregou ou falhou
 

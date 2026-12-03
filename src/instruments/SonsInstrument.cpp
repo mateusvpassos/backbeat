@@ -264,6 +264,15 @@ void SonsInstrument::processBlock (juce::AudioBuffer<float>& buffer, juce::MidiB
     activeVoices.store (count, std::memory_order_relaxed);
 }
 
+juce::String SonsInstrument::presetStateBase64 (const juce::String& presetId)
+{
+    juce::XmlElement xml ("SonsBackbeat");
+    xml.setAttribute ("preset", presetId);
+    juce::MemoryBlock block;
+    copyXmlToBinary (xml, block);
+    return block.toBase64Encoding();
+}
+
 void SonsInstrument::getStateInformation (juce::MemoryBlock& dest)
 {
     juce::XmlElement xml ("SonsBackbeat");

@@ -66,6 +66,25 @@ public:
         expect (keyboardRange (88, 2) == std::make_pair (21, 108));
         expect (keyboardRange (61, 3).second <= 127);
         expectEquals (noteName (60), juce::String ("C4"));
+
+        beginTest (L"pads do teclado MIDI: primeira batida liga ao próximo pad livre");
+        {
+            std::vector<int> learned;
+            expectEquals (padForMidiNote (learned, 36), 0);
+            expectEquals (padForMidiNote (learned, 38), 1);
+            expectEquals (padForMidiNote (learned, 36), 0, L"nota já ligada: o mesmo pad");
+            for (int n = 40; n < 46; ++n)
+                expectEquals (padForMidiNote (learned, n), n - 38);
+            expectEquals ((int) learned.size(), 8);
+            expectEquals (padForMidiNote (learned, 50), -1, L"9ª nota: ignorada");
+            expectEquals ((int) learned.size(), 8);
+            expectEquals (padForMidiNote (learned, 200), -1);
+            expectEquals (padsMidiToString (learned), juce::String ("36,38,40,41,42,43,44,45"));
+            expect (padsMidiFromString ("36,38,40,41,42,43,44,45") == learned);
+            expect (padsMidiFromString (" 36, x,36,300,-1, 37 ") == std::vector<int> { 36, 37 });
+            expect (padsMidiFromString ("1,2,3,4,5,6,7,8,9").size() == 8);
+            expect (padsMidiFromString ({}).empty());
+        }
     }
 };
 
