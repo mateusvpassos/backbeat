@@ -103,6 +103,10 @@ SOFTWARE.
 
 A CC0 não exige atribuição; os créditos acima são uma cortesia.
 
+## Músicas do Praticar
+
+`assets/songs/` (instalado em `songs/` ao lado do executável). As 11 melodias de teclado são tradicionais ou de domínio público (Brilha, Brilha, Estrelinha; Frère Jacques; Parabéns pra Você; Ode à Alegria, de Beethoven; Jingle Bells; Minueto em Sol, de Petzold; Greensleeves; Korobeiniki, folclore russo; Für Elise, de Beethoven; Cânone em Ré, de Pachelbel; Na Gruta do Rei da Montanha, de Grieg). O Aquecimento (escala, arpejos e acordes em Dó) e os 7 grooves de pads são originais do Rubato (projeto do mesmo autor, licença MIT), exportados dele. As músicas que você importa ficam nos seus dados e não fazem parte do Backbeat.
+
 ## Marcas citadas
 
 Steven Slate Drums, SSD5, Songsterr, Behringer, Chrome, Windows e FL Studio são marcas dos seus donos. O Backbeat não tem vínculo com eles. O SSD5 e suas amostras não acompanham o Backbeat.

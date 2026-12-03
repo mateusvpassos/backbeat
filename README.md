@@ -1,6 +1,6 @@
 # Backbeat Studio
 
-Backbeat Studio: app de música para Windows: bateria, teclado (modo Tocar), gravação, looper e, na próxima fase, prática. Faixas de instrumento (entrada MIDI + plugin VST3, feito para o **Steven Slate Drums 5** mas aceita qualquer VST3) tocam pelo ASIO da sua interface, com o menor atraso possível. Junto, captura o áudio de programas (navegador, Spotify...) sem cabo virtual e grava tudo em faixas alinhadas amostra a amostra, prontas para abrir numa DAW.
+Backbeat Studio: app de música para Windows: bateria, teclado (modo Tocar), gravação, looper e prática (o modo Praticar substitui o Rubato). Faixas de instrumento (entrada MIDI + plugin VST3, feito para o **Steven Slate Drums 5** mas aceita qualquer VST3) tocam pelo ASIO da sua interface, com o menor atraso possível. Junto, captura o áudio de programas (navegador, Spotify...) sem cabo virtual e grava tudo em faixas alinhadas amostra a amostra, prontas para abrir numa DAW.
 
 C++20 / JUCE 8 / CMake. Interface em português do Brasil.
 
@@ -15,7 +15,7 @@ C++20 / JUCE 8 / CMake. Interface em português do Brasil.
 
 ## Recursos
 
-- **Modos e transporte:** trilho lateral com os modos Tocar, Bateria, Gravar, Looper e Praticar (funcionam Tocar, Bateria, Gravar e Looper; Praticar ainda não); `Ctrl+1` a `Ctrl+5` trocam de modo. A barra de transporte (voltar, tocar, gravar, relógio, andamento, metrônomo, contagem, VU) fica fixa no rodapé em todos os modos.
+- **Modos e transporte:** trilho lateral com os modos Tocar, Bateria, Gravar, Looper e Praticar; `Ctrl+1` a `Ctrl+5` trocam de modo. A barra de transporte (voltar, tocar, gravar, relógio, andamento, metrônomo, contagem, VU) fica fixa no rodapé em todos os modos.
 - **Instrumentos embutidos** (sem plugin, aparecem primeiro no **Instrumento ▸** da faixa):
   - **Sons Backbeat** (`builtin:sons`): 27 sons do Overtone (18 sintetizados + 9 gravados: pianos, órgão de tubos, violão, baixo, vibrafone, harpa, sax...), com filtro, ressonância, ataque, release, vibrato, reverb e delay sincronizado ao andamento do projeto.
   - **Bateria Backbeat** (`builtin:bateria`): 23 peças, kits Acústico, Eletrônico, 808 e Lo-fi, mapa General MIDI (a caixa fantasma é a nota 38 com força baixa).
@@ -49,6 +49,14 @@ C++20 / JUCE 8 / CMake. Interface em português do Brasil.
   - **Teclas:** `Espaço` toca/para; `1`-`9` apertam o loop (gravar, overdub, fechar, cancelar); `Shift+1`-`9` mudo; `Ctrl+Z` / `Ctrl+Y`; `Enter` / `Esc` no aparar.
   - **Metrônomo:** com a timeline parada, segue o relógio do looper (grade dos compassos do loop, contagem inclusa).
   - **No projeto:** chave `looper` do `projeto.json` (loops, origem, múltiplo, volume, mudo, tamanho mestre, sincronizar, compassos) e uma camada por WAV float 32 em `audio\looper\<id>-<n>.wav`; o que o **→ Timeline** manda vira `<id>-mix-<n>.wav`. Camadas que sobram no disco são apagadas ao salvar.
+- **Praticar (`Ctrl+5`):** jogo de ritmo no estilo do Rubato, que ele substitui: as notas descem até a linha e você toca na faixa de instrumento que escolher.
+  - **Biblioteca:** 19 músicas embutidas (12 de teclado, melodias tradicionais ou de domínio público, e 7 grooves de pads originais do Rubato, exportadas dele para `assets\songs` e instaladas em `songs\` ao lado do exe) e **Importar MIDI** (qualquer `.mid` vira fase; a cópia fica em `<dados>\pratica\musicas` e apagar manda o arquivo para a Lixeira). Filtro Todas/Teclado/Pads, busca e estrelas de cada música.
+  - **Detalhe:** **Modo** (Teclado ou Pads), **Dificuldade** (Fácil, Médio, Difícil, Mestre), **Parte** (nas importadas), **Faixa do jogador** (faixa de instrumento do projeto; o jogo avisa se não há faixa, se ela está sem **ouvir** ou sem instrumento), **Banda** (as partes que você não toca; começa **desligada**; volume e **kit** Acústico, Eletrônico, 808 ou Lo-fi), **Velocidade** (0,5, 0,75, 0,9 ou 1), **Esperar** (a música para em cada nota até você acertar), **Repetir trecho** (2, 4 ou 8 compassos), **Partida** (compasso inicial, no mapa da música) e **Pode falhar** (erros demais esvaziam a plateia e acabam a música).
+  - **Jogo:** no Teclado, as notas caem sobre um teclado (a música é encaixada na extensão do seu teclado); nos Pads, em pistas em perspectiva (bumbo, caixa, chimbal, chimbal aberto, palmas, tom, cowbell e prato; no Mestre, notas ◆ pedem força). Janelas de julgamento: Perfeito ±40 ms, Ótimo ±80 ms, Bom ±130 ms (valem 100, 70 e 40 pontos); o julgamento usa a posição da música no áudio, descontando a latência de saída e o ajuste da calibração. Multiplicador até ×4 pelo combo, **Rubato** (frases douradas enchem o medidor; ative com `Espaço` para 2× pontos), energia/plateia, notas longas que pontuam enquanto você segura, e nota errada quebra o combo. A **contagem** é de 1 compasso, com cliques só no último compasso. `Esc` pausa (volta com 3-2-1); perder o foco ou a faixa do jogador parar de captar também pausa.
+  - **Calibração** (mede o atraso entre tocar e o jogo ouvir: 16 cliques, você bate junto; mostra a mediana e a dispersão; ajuste de −150 a 250 ms) e **assistente de extensão** (aperte a tecla mais grave e a mais aguda do seu teclado).
+  - **Resultado e recordes:** estrelas (40, 55, 70, 85 e 95% de precisão), histograma de erro e recorde por música, modo, dificuldade e parte, em `<dados>\pratica\recordes.json`. Treino (velocidade abaixo de 1, esperar, repetir trecho ou partida depois do início) não grava recorde e não tem Rubato; falhar também não grava; só grava quando bate o placar (as estrelas guardam o melhor).
+  - **Pads:** no modo Pads, uma nota no canal dos pads (padrão 10) vale a peça GM da pista; em outro canal, com **teclas como pads** ligado, as teclas brancas a partir da mais grave da extensão viram as pistas. Teclado do PC no jogo: `A`-`Ç` notas e `Z`/`X` oitava (Teclado), `1`-`8` pads, `Espaço` Rubato.
+  - **Ajustes** `pratica.*` em `settings.json` (extensão, ajuste, tempo de queda, canal dos pads, teclas como pads, banda, volume, kit, filtro, modo, dificuldade, velocidade, esperar, laço, faixa do jogador). Modo captura: `--shot --modo=praticar`.
 - **Entradas da interface** (mic/guitarra...): numa faixa com origem **Entrada**, ouvir pelo Backbeat e gravar armando a faixa. São gravadas adiantadas pela latência de entrada + saída (com ajuste fino), para ficarem no tempo de quem tocou junto.
 - **Metrônomo:** 30–300 BPM, **Tap**, compasso 2/4 a 7/4, volume próprio. Andamento e compasso ficam no projeto e definem a grade e o ímã da timeline. Nunca vai para a gravação. **Contagem** de 1 ou 2 compassos antes de gravar; o take começa exatamente no tempo 1.
 - **Exportar mixagem:** mistura as faixas da timeline em `mixagem.wav` (24 bits) com o volume, o mudo e o solo de cada faixa e o volume master; se passar de 0 dBFS, normaliza o pico em −1 dBFS.
@@ -95,6 +103,7 @@ Atalhos em `Área de Trabalho\Programs\` e no menu Iniciar. Não precisa de admi
 ## Dados e privacidade
 
 O Backbeat Studio funciona offline: não tem conta, não acessa a rede e não coleta dados de uso. Tudo fica em `%APPDATA%\Backbeat\`:
+- `pratica\`: músicas importadas (`musicas\`) e recordes (`recordes.json`) do modo Praticar;
 - `settings.json`: dispositivo de áudio, pastas extras de VST3, saída, ajuste fino de latência, volume master, metrônomo, tempo das notas MIDI (`midi.tempo`) e a faixa que a página Bateria edita (`bateria.faixa`). As faixas, com entrada MIDI, plugin, estado do plugin e perfil, ficam no `projeto.json`; `plugin.caminho`, `plugin.estados`, `midi.entrada` e `midi.perfil` só são lidos (migrar projetos antigos e escolher o perfil inicial);
 - `perfis\*.json`: perfis de mapeamento (pads, força, chimbal, teclas);
 - `backbeat.log`: tempos de inicialização e erros de dispositivo/plugin.
