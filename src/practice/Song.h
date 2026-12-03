@@ -41,6 +41,7 @@ juce::var songToJson (const Song&);
 constexpr double maxSongBeats = 100000.0;
 constexpr double maxSongSeconds = 2.0 * 3600.0;
 constexpr size_t maxSongNotes = 200000;
+constexpr size_t maxTempoEvents = 10000;
 
 // Importa um .mid (formato 0/1, PPQ). Regras do midi-file.js: uma parte por faixa x canal,
 // canal 10 = bateria, nome pela família GM, jogador = parte melódica com mais notas, 1o compasso do arquivo.

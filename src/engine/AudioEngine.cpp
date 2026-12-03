@@ -796,7 +796,7 @@ void AudioEngine::renderMetronome (int numSamples) noexcept
         return;
 
     // O jogo do Praticar tem o próprio relógio e cliques: o metrônomo global fica mudo.
-    if (practice.isRunning())
+    if (practice.isPlaying())
     {
         metroWasAudible = false;
         clickData = nullptr;

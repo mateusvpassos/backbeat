@@ -269,6 +269,7 @@ void PracticeEngine::applyCommands (Band* b) noexcept
         }
     }
     running.store (state != State::idle, std::memory_order_relaxed);
+    playing.store (state == State::running, std::memory_order_relaxed);
 }
 
 void PracticeEngine::capture (const juce::MidiBuffer& slotMidi, int numSamples) noexcept

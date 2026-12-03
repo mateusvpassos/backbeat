@@ -86,6 +86,7 @@ public:
     int getPlayerSlot() const noexcept        { return playerSlot.load (std::memory_order_relaxed); }
 
     double songPosition() const noexcept      { return position.load (std::memory_order_relaxed); }
+    bool isPlaying() const noexcept           { return playing.load (std::memory_order_relaxed); }   // só no estado tocando (nem pausado nem parado)
     bool isRunning() const noexcept           { return running.load (std::memory_order_relaxed); }   // tocando, esperando ou pausado
     bool popPlayerNote (PlayerNote& n) noexcept { return playerNotes.pop (n); }
     std::uint32_t getPlayerNotesDropped() const noexcept { return playerDropped.load(); }
@@ -143,6 +144,7 @@ private:
     std::atomic<int> playerSlot { -1 };
     std::atomic<double> position { 0.0 };
     std::atomic<bool> running { false };
+    std::atomic<bool> playing { false };
 
     SpscQueue<Command, 32> commands;
     SpscQueue<PlayerNote, 1024> playerNotes;

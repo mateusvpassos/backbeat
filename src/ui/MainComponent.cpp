@@ -368,6 +368,8 @@ MainComponent::MainComponent (bool previewOnly)
     hotkeys.onHotkey = [this] (int index)
     {
         const auto& keys = profiles.current().keys;
+        if (engine.getPractice().isPlaying())
+            return;   // o jogo do Praticar manda: atalhos globais do perfil não agem
         if (juce::isPositiveAndBelow (index, keys.size()))
             runCommand (keys.getReference (index).command);
     };

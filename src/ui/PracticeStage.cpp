@@ -544,6 +544,8 @@ void PracticeGameStage::timerCallback()
         else if (phase == Phase::countdown && now - countdownStart >= 3 * 420.0)
         {
             phase = Phase::playing;
+            if (ctx.stopTransports)
+                ctx.stopTransports();
             pe.resume();
         }
     }
@@ -638,7 +640,7 @@ bool PracticeGameStage::handleKeyPressed (const juce::KeyPress& key)
             sendPcNote (note, pads ? 112 : 100, true);
         return true;
     }
-    return false;
+    return phase != Phase::result;   // nada cai nos comandos do perfil no meio da partida
 }
 
 void PracticeGameStage::handleKeyStateChanged()

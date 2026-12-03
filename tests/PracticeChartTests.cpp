@@ -310,6 +310,21 @@ public:
                 expect (! s.has_value() && err.isNotEmpty(), "mais de 2 h é recusado");
             }
             {
+                juce::MidiMessageSequence seq;
+                for (int i = 0; i < (int) maxTempoEvents + 5; ++i)
+                    seq.addEvent (juce::MidiMessage::tempoMetaEvent (500000), (double) i);
+                seq.addEvent (juce::MidiMessage::noteOn (1, 60, (juce::uint8) 100), 0);
+                seq.addEvent (juce::MidiMessage::noteOff (1, 60), 480);
+                juce::MidiFile mf;
+                mf.setTicksPerQuarterNote (480);
+                mf.addTrack (seq);
+                juce::MemoryOutputStream out;
+                mf.writeTo (out);
+                juce::MemoryBlock d (out.getData(), out.getDataSize());
+                const auto s = import (d, err);
+                expect (! s.has_value() && err.isNotEmpty(), "eventos de andamento demais é recusado");
+            }
+            {
                 const auto s = import (build (500000, 4, 0, (int) maxSongNotes + 10), err);
                 expect (! s.has_value() && err.isNotEmpty(), "notas demais é recusado");
             }

@@ -234,6 +234,11 @@ std::optional<Song> songFromMidiStream (juce::InputStream& in, const juce::Strin
                 if (m.isTempoMetaEvent() && len == 3)
                 {
                     const double spq = m.getTempoSecondsPerQuarterNote();
+                    if (tempos.size() >= maxTempoEvents)
+                    {
+                        error = L"MIDI com eventos de andamento demais";
+                        return std::nullopt;
+                    }
                     if (std::isfinite (spq) && spq > 0.0)
                         tempos.push_back ({ tick, juce::jlimit (20.0, 400.0, 60.0 / spq) });
                 }
