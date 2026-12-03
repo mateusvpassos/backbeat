@@ -31,7 +31,7 @@ juce::String modeLabel (Mode m)
     return "Bateria";
 }
 
-bool modeIsAvailable (Mode m) { return m == Mode::tocar || m == Mode::bateria || m == Mode::gravar || m == Mode::looper; }
+bool modeIsAvailable (Mode) { return true; }
 
 Mode modeFromId (const juce::String& id)
 {

@@ -105,6 +105,8 @@ target_sources(Backbeat PRIVATE
     src/ui/PadsPage.cpp
     src/ui/KeysPage.cpp
     src/ui/PlayPage.cpp
+    src/ui/PracticeLibrary.cpp
+    src/ui/PracticePage.cpp
     src/ui/LoopCard.cpp
     src/ui/LooperPage.cpp
     src/ui/Knob.cpp
@@ -127,7 +129,8 @@ target_sources(Backbeat PRIVATE
     src/practice/Song.cpp
     src/practice/TempoMap.cpp
     src/practice/Chart.cpp
-    src/practice/Judge.cpp)
+    src/practice/Judge.cpp
+    src/practice/PracticeStore.cpp)
 
 target_include_directories(Backbeat PRIVATE src)
 
@@ -194,6 +197,7 @@ target_sources(BackbeatTests PRIVATE
     tests/PracticeChartTests.cpp
     tests/PracticeJudgeTests.cpp
     tests/PracticeEngineTests.cpp
+    tests/PracticeStoreTests.cpp
     src/instruments/BuiltinInstrument.cpp
     src/instruments/SynthPresets.cpp
     src/instruments/SynthVoice.cpp
@@ -217,6 +221,7 @@ target_sources(BackbeatTests PRIVATE
     src/practice/TempoMap.cpp
     src/practice/Chart.cpp
     src/practice/Judge.cpp
+    src/practice/PracticeStore.cpp
     src/engine/AudioEngine.cpp
     src/engine/LooperEngine.cpp
     src/engine/PracticeEngine.cpp

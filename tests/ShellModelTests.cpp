@@ -29,6 +29,10 @@ public:
         expect (! modeForShortcut ('2', true, true, false).has_value());
         expect (! modeForShortcut (0x10000 | '1', true, false, false).has_value());
 
+        beginTest (L"modo Praticar");
+        expect (modeIsAvailable (Mode::praticar));
+        expect (modeFromId ("praticar") == Mode::praticar);
+
         beginTest (L"modo Looper");
         expect (modeIsAvailable (Mode::looper));
         expect (modeFromId ("looper") == Mode::looper);

@@ -17,7 +17,7 @@ constexpr std::array<Mode, 5> allModes { Mode::tocar, Mode::bateria, Mode::grava
 
 juce::String modeId (Mode);
 juce::String modeLabel (Mode);
-bool modeIsAvailable (Mode);                         // nesta fase: tocar, bateria, gravar e looper
+bool modeIsAvailable (Mode);                         // todos os modos
 Mode modeFromId (const juce::String&);               // indisponível ou desconhecido -> bateria
 
 // Ctrl (sem Shift/Alt) + '1'..'5'. Ignora teclas com o bit 0x10000 (F-keys/setas do JUCE).

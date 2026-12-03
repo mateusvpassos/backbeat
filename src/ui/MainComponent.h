@@ -11,6 +11,7 @@
 #include "looper/LooperSession.h"
 #include "mapping/DrumCatalog.h"
 #include "mapping/ProfileManager.h"
+#include "practice/PracticeStore.h"
 #include "rec/MixExporter.h"
 #include "rec/Recorder.h"
 #include "capture/AppCaptures.h"
@@ -21,6 +22,7 @@
 #include "ui/LooperPage.h"
 #include "ui/MappingWindow.h"
 #include "ui/PlayPage.h"
+#include "ui/PracticePage.h"
 #include "ui/ModeRail.h"
 #include "ui/PluginWindow.h"
 #include "ui/ShellModel.h"
@@ -151,6 +153,7 @@ private:
 
     // Metrônomo, contagem e exportação (F6)
     void setupMetronome();
+    void setupPractice();                   // biblioteca e recordes do Praticar
     void setupLooper();                     // sessão, tela, atalhos e configurações looper.*
     void looperProjectOpened (bool load);   // load: lê o looper do projeto (abrir/novo); senão só liga (projeto criado na 1ª gravação)
     void onLooperChanged();
@@ -224,6 +227,7 @@ private:
     tl::ProjectEditor projectEditor;
     tl::ProjectSession project { projectEditor };
     looper::LooperSession looperSession { engine, projectEditor };   // depois do motor e do projeto (destruído antes)
+    practice::PracticeStore practiceStore { settings.getDataDirectory(), practice::PracticeStore::defaultBuiltinDirectory() };
     TimelinePlayer timelinePlayer;          // desligado do motor antes de prepare() e da destruição
     double playerSampleRate = 0.0;
     juce::File recordingTakeDir;            // take em gravação (vira clipe ao terminar)
@@ -288,6 +292,7 @@ private:
     std::unique_ptr<TimelineView> timeline;
     std::unique_ptr<PlayPage> playPage;      // modo Tocar
     std::unique_ptr<LooperPage> looperPage;  // modo Looper
+    std::unique_ptr<PracticePage> practicePage;   // modo Praticar
     struct LooperTicker final : juce::Timer
     {
         std::function<void()> tick;

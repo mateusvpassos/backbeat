@@ -344,6 +344,7 @@ MainComponent::MainComponent (bool previewOnly)
     playPage = std::make_unique<PlayPage> (std::move (playContext));
     addChildComponent (*playPage);
     setupLooper();
+    setupPractice();
     applyModeVisibility();
 
     if (! preview)
@@ -1369,6 +1370,8 @@ void MainComponent::resized()
         playPage->setBounds (area);
     if (looperPage != nullptr)
         looperPage->setBounds (area);
+    if (practicePage != nullptr)
+        practicePage->setBounds (area);
 }
 
 void MainComponent::layoutBateriaPage (juce::Rectangle<int> page)
@@ -1524,14 +1527,18 @@ std::vector<juce::Component*> MainComponent::pageComponents (Mode m)
     if (m == Mode::looper)
         return { looperPage.get() };
 
+    if (m == Mode::praticar)
+        return { practicePage.get() };
+
     return {};
 }
 
 void MainComponent::applyModeVisibility()
 {
-    for (auto m : { Mode::tocar, Mode::bateria, Mode::gravar, Mode::looper })
+    for (auto m : allModes)
         for (auto* c : pageComponents (m))
-            c->setVisible (m == mode);
+            if (c != nullptr)   // páginas criadas no fim do construtor
+                c->setVisible (m == mode);
     refreshTrackSelector();   // seletor ou aviso sem faixa de instrumento
 }
 
@@ -1887,13 +1894,17 @@ bool MainComponent::keyPressed (const juce::KeyPress& key)
     if (mode == Mode::tocar && playPage != nullptr && playPage->handleKeyPressed (key))
         return true;
 
+    // Tela Praticar: Enter joga, ↑/↓ escolhem a música; as teclas de nota do perfil ficam mudas.
+    if (mode == Mode::praticar && practicePage != nullptr && practicePage->handleKeyPressed (key))
+        return true;
+
     const auto& p = profiles.current();
 
     for (const auto& b : p.keys)
     {
         if (b.key.isEmpty() || juce::KeyPress::createFromDescription (b.key) != key)
             continue;
-        if ((mode == Mode::tocar || mode == Mode::looper) && b.command == Command::none)
+        if ((mode == Mode::tocar || mode == Mode::looper || mode == Mode::praticar) && b.command == Command::none)
             continue;   // teclas de nota do perfil ficam mudas nessas telas
 
         if (b.command != Command::none)
@@ -2732,6 +2743,8 @@ void MainComponent::createPlayTrack()
     selectEditedTrack (id);
     if (playPage != nullptr)
         playPage->refresh();
+    if (practicePage != nullptr)
+        practicePage->refresh();
 }
 
 void MainComponent::refreshProfileNames()
@@ -2847,6 +2860,20 @@ void MainComponent::updateProjectLabels()
 // ---------------------------------------------------------------------------
 // Metrônomo, contagem e exportação (F6)
 // ---------------------------------------------------------------------------
+
+// ---------------------------------------------------------------------------
+// Praticar
+// ---------------------------------------------------------------------------
+
+void MainComponent::setupPractice()
+{
+    PracticeContext context { engine, rack, projectEditor, settings, practiceStore,
+                              [this] { createPlayTrack(); },
+                              [this] (const juce::String& text, bool isError) { setStatus (text, isError); },
+                              preview };
+    practicePage = std::make_unique<PracticePage> (std::move (context));
+    addChildComponent (*practicePage);
+}
 
 // ---------------------------------------------------------------------------
 // Looper
