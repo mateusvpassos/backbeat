@@ -37,6 +37,11 @@ struct Song
 std::optional<Song> songFromJson (const juce::var&);
 juce::var songToJson (const Song&);
 
+// Limites de um MIDI importado (arquivo malformado não pode estourar memória nem tempo).
+constexpr double maxSongBeats = 100000.0;
+constexpr double maxSongSeconds = 2.0 * 3600.0;
+constexpr size_t maxSongNotes = 200000;
+
 // Importa um .mid (formato 0/1, PPQ). Regras do midi-file.js: uma parte por faixa x canal,
 // canal 10 = bateria, nome pela família GM, jogador = parte melódica com mais notas, 1o compasso do arquivo.
 // Em erro devolve nullopt e preenche `error`.

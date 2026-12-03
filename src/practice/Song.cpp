@@ -1,4 +1,5 @@
 #include "practice/Song.h"
+#include "practice/TempoMap.h"
 
 #include <juce_audio_basics/juce_audio_basics.h>
 
@@ -215,6 +216,7 @@ std::optional<Song> songFromMidiStream (juce::InputStream& in, const juce::Strin
     std::vector<std::pair<double, double>> tempos;   // tick, bpm
     bool haveSig = false;
     int sigNum = 4, sigDen = 4;
+    size_t totalNotes = 0;
 
     for (int ti = 0; ti < mf.getNumTracks(); ++ti)
     {
@@ -230,7 +232,11 @@ std::optional<Song> songFromMidiStream (juce::InputStream& in, const juce::Strin
             {
                 const int len = m.getMetaEventLength();
                 if (m.isTempoMetaEvent() && len == 3)
-                    tempos.push_back ({ tick, 60.0 / m.getTempoSecondsPerQuarterNote() });
+                {
+                    const double spq = m.getTempoSecondsPerQuarterNote();
+                    if (std::isfinite (spq) && spq > 0.0)
+                        tempos.push_back ({ tick, juce::jlimit (20.0, 400.0, 60.0 / spq) });
+                }
                 else if (m.isTimeSignatureMetaEvent() && ! haveSig)
                 {
                     m.getTimeSignatureInfo (sigNum, sigDen);
@@ -240,7 +246,14 @@ std::optional<Song> songFromMidiStream (juce::InputStream& in, const juce::Strin
                     tr.name = latin1 (m.getMetaEventData(), len);
             }
             else if (m.isNoteOn())
+            {
+                if (++totalNotes > maxSongNotes)
+                {
+                    error = L"MIDI com notas demais";
+                    return std::nullopt;
+                }
                 open[m.getChannel() * 128 + m.getNoteNumber()].push_back ({ tick, m.getNoteNumber(), (int) m.getVelocity(), m.getChannel() - 1, 0.0 });
+            }
             else if (m.isNoteOff())
             {
                 auto it = open.find (m.getChannel() * 128 + m.getNoteNumber());
@@ -277,6 +290,7 @@ std::optional<Song> songFromMidiStream (juce::InputStream& in, const juce::Strin
 
     if (! haveSig) { sigNum = 4; sigDen = 4; }
     song.meter = (sigDen > 0 && (sigNum * 4) % sigDen == 0) ? sigNum * 4 / sigDen : 4;
+    song.meter = juce::jlimit (1, 16, song.meter);
 
     for (const auto& tr : tracks)
     {
@@ -308,6 +322,15 @@ std::optional<Song> songFromMidiStream (juce::InputStream& in, const juce::Strin
     if (song.parts.empty())
     {
         error = L"o arquivo não tem notas";
+        return std::nullopt;
+    }
+    double endBeats = 0.0;
+    for (const auto& p : song.parts)
+        for (const auto& x : p.notes)
+            endBeats = std::max (endBeats, x.b + x.d);
+    if (! std::isfinite (endBeats) || endBeats > maxSongBeats || TempoMap (song.tempo).toSeconds (endBeats) > maxSongSeconds)
+    {
+        error = L"música longa demais (máximo de 2 horas)";
         return std::nullopt;
     }
 

@@ -339,7 +339,7 @@ Chart buildChart (const Song& song, Mode mode, Difficulty difficulty, int partIn
     Chart ch;
     ch.goldPhrases.assign (gold.begin(), gold.end());
 
-    const double lenB = std::ceil (songLength (song) / meter) * meter;
+    const double lenB = std::min (std::ceil (songLength (song) / meter) * meter, maxSongBeats);   // nunca cresce sem limite
     for (int b = 0; b <= (int) lenB; ++b)
         ch.beatLines.push_back (map.toSeconds (b));
 

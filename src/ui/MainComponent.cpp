@@ -2882,6 +2882,12 @@ void MainComponent::setupPractice()
                                   return device->getOutputLatencyInSamples() / device->getCurrentSampleRate();
                               },
                               [this] (const tl::Track& t) { return midiRouter.indexFor (t.source.midiInput); },
+                              [this]
+                              {
+                                  stopTransport();
+                                  if (looperSession.playing())
+                                      looperSession.togglePlay();
+                              },
                               preview };
     practicePage = std::make_unique<PracticePage> (std::move (context));
     addChildComponent (*practicePage);

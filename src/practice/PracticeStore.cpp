@@ -323,7 +323,7 @@ SubmitOutcome PracticeStore::submit (const juce::String& key, const Game::Summar
     }
 
     if (out.changed)
-        saveRecords();
+        out.saveFailed = ! saveRecords();
     return out;
 }
 

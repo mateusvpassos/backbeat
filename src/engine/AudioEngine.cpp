@@ -795,6 +795,14 @@ void AudioEngine::renderMetronome (int numSamples) noexcept
     if (sr <= 0.0 || clickLength <= 0)
         return;
 
+    // O jogo do Praticar tem o próprio relógio e cliques: o metrônomo global fica mudo.
+    if (practice.isRunning())
+    {
+        metroWasAudible = false;
+        clickData = nullptr;
+        return;
+    }
+
     const bool audible = isMetronomeAudible();
     const double spb = 60.0 * sr / tempoBpm.load (std::memory_order_relaxed);
     const bool idle = getTransportState() == TransportState::idle;

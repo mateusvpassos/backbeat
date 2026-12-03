@@ -247,6 +247,73 @@ public:
             expect (! songFromMidiStream (in2, "x.mid", err).has_value() && err.isNotEmpty());
             expect (! songFromMidi (juce::File ("C:/nao/existe.mid"), err).has_value());
         }
+
+        beginTest (L"MIDI malformado: andamento, compasso e limites");
+        {
+            auto build = [] (int tempoMicros, int num, double lastTick, int extraNotes)
+            {
+                juce::MidiMessageSequence seq;
+                seq.addEvent (juce::MidiMessage::tempoMetaEvent (tempoMicros), 0);
+                seq.addEvent (juce::MidiMessage::timeSignatureMetaEvent (num, 4), 0);
+                seq.addEvent (juce::MidiMessage::noteOn (1, 60, (juce::uint8) 100), 0);
+                seq.addEvent (juce::MidiMessage::noteOff (1, 60), 480);
+                for (int i = 0; i < extraNotes; ++i)
+                {
+                    seq.addEvent (juce::MidiMessage::noteOn (1, 62, (juce::uint8) 100), 10.0 + i);
+                    seq.addEvent (juce::MidiMessage::noteOff (1, 62), 10.5 + i);
+                }
+                if (lastTick > 0)
+                {
+                    seq.addEvent (juce::MidiMessage::noteOn (1, 64, (juce::uint8) 100), lastTick);
+                    seq.addEvent (juce::MidiMessage::noteOff (1, 64), lastTick + 480);
+                }
+                seq.updateMatchedPairs();
+                juce::MidiFile mf;
+                mf.setTicksPerQuarterNote (480);
+                mf.addTrack (seq);
+                juce::MemoryOutputStream out;
+                mf.writeTo (out);
+                return juce::MemoryBlock (out.getData(), out.getDataSize());
+            };
+            auto import = [] (const juce::MemoryBlock& d, juce::String& err)
+            {
+                juce::MemoryInputStream in (d.getData(), d.getSize(), false);
+                return songFromMidiStream (in, "x.mid", err);
+            };
+            juce::String err;
+            {
+                const auto s = import (build (0, 0, 0, 0), err);   // andamento 0 e compasso 0
+                expect (s.has_value(), "tempo 0 não pode derrubar: " + err);
+                if (s)
+                {
+                    expect (s->meter >= 1 && s->meter <= 16, "compasso preso em 1..16");
+                    for (const auto& t : s->tempo)
+                        expect (std::isfinite (t.bpm) && t.bpm >= 20.0 && t.bpm <= 400.0, "bpm preso em 20..400");
+                    const auto ch = buildChart (*s, Mode::keys, Difficulty::easy, -1, { 48, 72 });
+                    expect (std::isfinite (ch.lengthSec) && ch.lengthSec < 3600.0);
+                }
+            }
+            {
+                const auto s = import (build (1, 16, 0, 0), err);   // 60000000 bpm
+                expect (s.has_value() && s->tempo[0].bpm == 400.0, "bpm limitado a 400");
+            }
+            {
+                const auto s = import (build (500000, 4, 480.0 * 200000, 0), err);   // 200 mil tempos
+                expect (! s.has_value() && err.isNotEmpty(), "música longa demais é recusada");
+            }
+            {
+                const auto s = import (build (500000, 4, 480.0 * 8000, 0), err);   // 8000 tempos a 120 bpm = ~67 min
+                expect (s.has_value(), err);
+            }
+            {
+                const auto s = import (build (500000, 4, 480.0 * 20000, 0), err);   // 20000 tempos = 2,8 h
+                expect (! s.has_value() && err.isNotEmpty(), "mais de 2 h é recusado");
+            }
+            {
+                const auto s = import (build (500000, 4, 0, (int) maxSongNotes + 10), err);
+                expect (! s.has_value() && err.isNotEmpty(), "notas demais é recusado");
+            }
+        }
     }
 
 private:

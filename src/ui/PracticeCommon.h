@@ -28,6 +28,7 @@ struct PracticeContext
     std::function<void (const juce::String&, bool isError)> setStatus;
     std::function<double()> outputLatencySec;                           // latência de saída do dispositivo (s); entra no julgamento
     std::function<int (const tl::Track&)> midiDeviceOf;                 // índice do dispositivo MIDI da faixa (-1 = nenhum)
+    std::function<void()> stopTransports;                               // para a timeline e o looper (o jogo manda no áudio)
     bool preview = false;                                               // --shot: sem áudio, MIDI nem plugins
 };
 

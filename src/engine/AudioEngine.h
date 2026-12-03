@@ -143,6 +143,7 @@ public:
     std::uint32_t getSkippedBlockCount() const noexcept { return skippedBlocks.load(); }
 
     double getSampleRate() const noexcept { return sampleRate.load(); }
+    bool isDeviceRunning() const noexcept { return deviceRunning.load(); }
     int getBlockSize() const noexcept     { return blockSize.load(); }
 
     // ---- thread MIDI (único produtor desta fila): `e.device` diz de qual dispositivo veio ----

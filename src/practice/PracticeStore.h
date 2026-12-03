@@ -35,6 +35,7 @@ struct SubmitOutcome
 {
     bool newRecord = false;    // "Novo recorde!" (a 1a vez com placar zero não conta)
     bool changed = false;      // o arquivo de recordes mudou
+    bool saveFailed = false;   // mudou mas não gravou no disco
 };
 
 // "musica[#parte]|modo|dificuldade"; a parte só entra nas músicas importadas (kind "midi").

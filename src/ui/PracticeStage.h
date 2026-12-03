@@ -52,6 +52,7 @@ private:
 
     int playerSlot() const;               // slot da faixa do jogador (-1 = sumiu)
     juce::String trackProblem() const;    // por que a faixa do jogador não capta notas (vazio = tudo certo)
+    double drawTime() const;              // instante desenhado na linha de acerto = o instante julgado (songNow - compensação)
     double compensationSec() const;       // (latência de saída + ajuste) em segundos da música
     void playerNote (int note, int velocity, bool on, int channel, double sec);
     void showHit (const practice::HitResult&, int velocity);

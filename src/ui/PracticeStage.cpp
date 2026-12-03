@@ -136,6 +136,8 @@ PracticeGameStage::PracticeGameStage (const PracticeContext& context, const Prac
     const int meter = juce::jmax (1, launch.song.meter);
     fromSec = tempo.toSeconds ((double) launch.startBar * meter);
     loopEndSec = launch.loopBars > 0 ? tempo.toSeconds ((double) (launch.startBar + launch.loopBars) * meter) : 0.0;
+    if (loopEndSec > 0)
+        loopEndSec = juce::jmin (loopEndSec, chart.lengthSec);
     // antecedência do Rubato (section): a 1a nota cai a tempo e a contagem é o último compasso
     beatSec = 60.0 / tempo.bpmAt ((double) launch.startBar * meter);
     leadSec = juce::jmax (prefs.approach * launch.speed + 0.25, meter * beatSec + 0.15);
@@ -205,6 +207,7 @@ void PracticeGameStage::releaseEngine()
         pe.setLoop (0, 0);
         pe.setBandOn (false);
         pe.setPlayerSlot (-1);
+        pe.load ({}, {}, {}, {});   // solta os instrumentos da banda
         engineOwned = false;
     }
 }
@@ -233,6 +236,8 @@ void PracticeGameStage::startPlay()
 
     if (engineOwned)
     {
+        if (ctx.stopTransports)
+            ctx.stopTransports();   // o jogo manda no áudio: timeline e looper param
         auto& pe = ctx.engine.getPractice();
         pe.setPlayerSlot (playerSlot());
         pe.setBandGain (launch.bandGain);
@@ -341,6 +346,8 @@ void PracticeGameStage::finish()
     {
         const auto outcome = ctx.store.submit (practice::recordKey (launch.song, launch.mode, launch.diff, launch.part), info.summary);
         info.newRecord = outcome.newRecord;
+        if (outcome.saveFailed)
+            ctx.setStatus (L"Não foi possível salvar o recorde no disco.", true);
     }
     else
     {
@@ -377,6 +384,8 @@ int PracticeGameStage::playerSlot() const
 
 juce::String PracticeGameStage::trackProblem() const
 {
+    if (! ctx.engine.isDeviceRunning())
+        return L"Nenhum dispositivo de áudio está ligado: escolha um nas configurações para o jogo andar.";
     const int slot = playerSlot();
     if (slot < 0)
         return L"A faixa do jogador foi apagada. Volte à biblioteca e escolha outra.";
@@ -394,6 +403,13 @@ juce::String PracticeGameStage::trackProblem() const
 
 // O jogador ouve a banda com a latência de saída e ainda tem o ajuste da calibração: os dois em ms reais, que
 // o relógio da música anda × velocidade.
+double PracticeGameStage::drawTime() const
+{
+    // esperando a nota o relógio parou nela e o julgamento usa o tempo como chegou: sem compensação
+    const bool holding = launch.wait && game != nullptr && game->waitPoint() >= 0 && songNow >= game->waitPoint() - 1e-6;
+    return holding ? songNow : songNow - compensationSec();
+}
+
 double PracticeGameStage::compensationSec() const
 {
     const double out = ctx.outputLatencySec ? ctx.outputLatencySec() : 0.0;
@@ -511,7 +527,12 @@ void PracticeGameStage::timerCallback()
         {
             const double pos = pe.songPosition();
             if (loopEndSec > 0 && pos < lastPos - 0.25)
+            {
+                // fecha o trecho que acabou (as notas perdidas no fim contam) antes de recomeçar
+                const int before = game->combo();
+                showMisses (game->advance (juce::jmin (loopEndSec + 0.5, game->endSec() - 1e-3)), before);
                 game->restartSection();   // o motor voltou ao começo do trecho
+            }
             lastPos = songNow = pos;
             const int comboBefore = game->combo();
             showMisses (game->advance (pos - compensationSec()), comboBefore);
@@ -578,7 +599,7 @@ bool PracticeGameStage::handleKeyPressed (const juce::KeyPress& key)
     const auto mods = key.getModifiers();
     const int code = key.getKeyCode();
     if (mods.isCtrlDown() || mods.isAltDown() || mods.isCommandDown())
-        return false;
+        return phase != Phase::result;   // atalhos globais (Ctrl+1..5, transporte) não agem no meio da partida
     if ((code & 0x10000) != 0)
         return phase != Phase::result;   // F1-F12/setas: comandos do perfil não agem no meio da partida
     if (pcKeys.count (code) != 0)
@@ -909,7 +930,7 @@ void PracticeGameStage::paintKeys (juce::Graphics& g, juce::Rectangle<float> a)
         return { X0 + pad + (float) (it != wi.end() ? it->second : 0) * kw, kw };
     };
     const float kbH = juce::jlimit (86.0f, 150.0f, H * 0.18f), hitY = Y0 + H - kbH - 6.0f, top = Y0 + 6.0f;
-    const double t = songNow, vis = prefs.approach * launch.speed;
+    const double t = drawTime(), vis = prefs.approach * launch.speed;
     auto yOf = [&] (double tt) { return (float) (hitY - (tt - t) / vis * (hitY - top)); };
     const bool active = game->rubatoActive (songNow);
     const double now = nowMs();
@@ -1061,7 +1082,7 @@ void PracticeGameStage::paintPads (juce::Graphics& g, juce::Rectangle<float> a)
     const int nc = juce::jmax (1, (int) padCols.size());
     const float hitY = Y0 + H - 118.0f, topY = Y0 + 30.0f, cx = X0 + W / 2;
     const float bottomW = juce::jmin (W - 80.0f, (float) nc * 128.0f), K = 2.4f, sEnd = 1.0f / (1.0f + K);
-    const double t = songNow, vis = prefs.approach * launch.speed;
+    const double t = drawTime(), vis = prefs.approach * launch.speed;
     struct P { float s, y; };
     auto proj = [&] (double z) -> P
     {
