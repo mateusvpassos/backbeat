@@ -53,7 +53,7 @@ private:
     int playerSlot() const;               // slot da faixa do jogador (-1 = sumiu)
     juce::String trackProblem() const;    // por que a faixa do jogador não capta notas (vazio = tudo certo)
     double compensationSec() const;       // (latência de saída + ajuste) em segundos da música
-    void playerNote (int note, int velocity, bool on, double sec);
+    void playerNote (int note, int velocity, bool on, int channel, double sec);
     void showHit (const practice::HitResult&, int velocity);
     void showMisses (const std::vector<practice::HitResult>&, int comboBefore);
     void activateRubato();
@@ -85,7 +85,7 @@ private:
     bool engineOwned = false, demoFxPending = false;
 
     Phase phase = Phase::playing;
-    double fromSec = 0, loopEndSec = 0, countInSec = 0;
+    double fromSec = 0, loopEndSec = 0, leadSec = 0, beatSec = 0.5;
     double songNow = 0, lastPos = 0;
     double countdownStart = 0;
     juce::String warning, subtitle;

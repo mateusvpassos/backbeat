@@ -22,24 +22,12 @@ const juce::Colour red { 0xffff5d6c };
 
 double nowMs() { return juce::Time::getMillisecondCounterHiRes(); }
 
-bool isBlack (int n)
-{
-    const int pc = ((n % 12) + 12) % 12;
-    return pc == 1 || pc == 3 || pc == 6 || pc == 8 || pc == 10;
-}
+bool isBlack (int n) { return practice::isBlackKey (n); }
 
 juce::Colour pcColour (int n)
 {
     const int pc = ((n % 12) + 12) % 12;
     return juce::Colour::fromHSL ((float) std::fmod (pc * 30 + 90, 360) / 360.0f, 0.85f, 0.62f, 1.0f);
-}
-
-juce::String groupDigits (int v)
-{
-    auto s = juce::String (std::abs (v));
-    for (int i = s.length() - 3; i > 0; i -= 3)
-        s = s.substring (0, i) + "." + s.substring (i);
-    return v < 0 ? "-" + s : s;
 }
 
 int gradeIndex (Grade g) { return g == Grade::perfect ? 0 : g == Grade::great ? 1 : 2; }
@@ -148,7 +136,9 @@ PracticeGameStage::PracticeGameStage (const PracticeContext& context, const Prac
     const int meter = juce::jmax (1, launch.song.meter);
     fromSec = tempo.toSeconds ((double) launch.startBar * meter);
     loopEndSec = launch.loopBars > 0 ? tempo.toSeconds ((double) (launch.startBar + launch.loopBars) * meter) : 0.0;
-    countInSec = meter * 60.0 / tempo.bpmAt ((double) launch.startBar * meter);
+    // antecedência do Rubato (section): a 1a nota cai a tempo e a contagem é o último compasso
+    beatSec = 60.0 / tempo.bpmAt ((double) launch.startBar * meter);
+    leadSec = juce::jmax (prefs.approach * launch.speed + 0.25, meter * beatSec + 0.15);
 
     juce::String sub = juce::String (launch.mode == practice::Mode::pads ? "Pads" : "Teclado") + L" · " + difficultyName (launch.diff);
     if (launch.isPractice())
@@ -238,7 +228,7 @@ void PracticeGameStage::startPlay()
     warning = {};
     result.setVisible (false);
     pauseOverlay->setVisible (false);
-    songNow = lastPos = fromSec - countInSec;
+    songNow = lastPos = fromSec - leadSec;
     phase = Phase::playing;
 
     if (engineOwned)
@@ -249,7 +239,7 @@ void PracticeGameStage::startPlay()
         pe.setBandOn (launch.bandOn);
         pe.setLoop (fromSec, loopEndSec);
         pe.setHoldAt (-1);
-        pe.start (fromSec, countInSec, launch.speed, juce::jmax (1, launch.song.meter));
+        pe.start (fromSec, leadSec, launch.speed, juce::jmax (1, launch.song.meter), beatSec);
         if (const auto problem = trackProblem(); problem.isNotEmpty())
             pauseGame (problem);
     }
@@ -309,7 +299,7 @@ void PracticeGameStage::pauseGame (const juce::String& why)
     if (phase == Phase::result || demo.atSec >= 0)
         return;
     if (phase == Phase::playing && engineOwned)
-        ctx.engine.getPractice().pause();
+        ctx.engine.getPractice().pause();   // na contagem 3-2-1 o motor já está pausado
     phase = Phase::paused;
     warning = why;
     pauseOverlay->setWarning (why);
@@ -410,9 +400,9 @@ double PracticeGameStage::compensationSec() const
     return (out + prefs.offsetMs / 1000.0) * launch.speed;
 }
 
-void PracticeGameStage::playerNote (int note, int velocity, bool on, double sec)
+void PracticeGameStage::playerNote (int note, int velocity, bool on, int channel, double sec)
 {
-    const int lane = practice::playerLane (launch.mode, note, launch.range.first, prefs.keysAsPads);
+    const int lane = practice::playerLane (launch.mode, note, channel, prefs.padChannel, launch.range.first, prefs.keysAsPads);
     if (lane < 0 || game == nullptr)
         return;
     double t = sec - compensationSec();
@@ -502,7 +492,7 @@ void PracticeGameStage::timerCallback()
     if (engineOwned && phase != Phase::result)
     {
         auto& pe = ctx.engine.getPractice();
-        if (phase == Phase::playing)
+        if (phase == Phase::playing || phase == Phase::countdown)
         {
             const int slot = playerSlot();
             pe.setPlayerSlot (slot);
@@ -515,7 +505,7 @@ void PracticeGameStage::timerCallback()
         PracticeEngine::PlayerNote n;
         while (pe.popPlayerNote (n))
             if (phase == Phase::playing)
-                playerNote (n.note, n.velocity, n.on, n.sec);
+                playerNote (n.note, n.velocity, n.on, n.channel, n.sec);
 
         if (phase == Phase::playing)
         {
@@ -553,8 +543,10 @@ void PracticeGameStage::sendPcNote (int note, int velocity, bool on)
 {
     if (ctx.preview)
         return;
+    // Pads: as notas do PC são as GM das pistas, no canal dos pads (como um kit de verdade)
+    const int channel = launch.mode == practice::Mode::pads ? juce::jlimit (1, 16, prefs.padChannel) : 1;
     if (const int slot = playerSlot(); slot >= 0)
-        ctx.engine.pushTargetedNote (slot, note, velocity, on);
+        ctx.engine.pushTargetedMessage (slot, (on ? 0x90 : 0x80) | (channel - 1), note, on ? juce::jlimit (1, 127, velocity) : 0);
 }
 
 bool PracticeGameStage::handleKeyPressed (const juce::KeyPress& key)
@@ -585,8 +577,10 @@ bool PracticeGameStage::handleKeyPressed (const juce::KeyPress& key)
 
     const auto mods = key.getModifiers();
     const int code = key.getKeyCode();
-    if (mods.isCtrlDown() || mods.isAltDown() || mods.isCommandDown() || (code & 0x10000) != 0)
+    if (mods.isCtrlDown() || mods.isAltDown() || mods.isCommandDown())
         return false;
+    if ((code & 0x10000) != 0)
+        return phase != Phase::result;   // F1-F12/setas: comandos do perfil não agem no meio da partida
     if (pcKeys.count (code) != 0)
         return true;   // repetição automática
 
@@ -790,7 +784,7 @@ void PracticeGameStage::paintHud (juce::Graphics& g, juce::Rectangle<int> r)
     // meio: placar, multiplicador, combo
     g.setColour (theme::text);
     g.setFont (theme::mono (28.0f));
-    g.drawText (groupDigits (game->score()), r.getCentreX() - 150, r.getY() + 8, 300, 32, juce::Justification::centred);
+    g.drawText (practiceui::groupDigits (game->score()), r.getCentreX() - 150, r.getY() + 8, 300, 32, juce::Justification::centred);
     {
         const int mult = game->multiplier();
         const juce::String m = juce::String (mult) + L"×";

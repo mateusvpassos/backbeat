@@ -407,11 +407,16 @@ public:
 
         beginTest (L"nota do jogador -> pista");
         {
-            expectEquals (playerLane (Mode::keys, 61, 48, true), 61);
-            expectEquals (playerLane (Mode::pads, 36, 48, true), 0);
-            expectEquals (playerLane (Mode::pads, 42, 48, true), 2);
-            expectEquals (playerLane (Mode::pads, 60, 48, true), keyToPadLane (60, 48));
-            expectEquals (playerLane (Mode::pads, 60, 48, false), -1);
+            expectEquals (playerLane (Mode::keys, 61, 1, 10, 48, true), 61);
+            expectEquals (playerLane (Mode::keys, 61, 10, 10, 48, true), 61);
+            expectEquals (playerLane (Mode::pads, 36, 10, 10, 48, true), 0);
+            expectEquals (playerLane (Mode::pads, 42, 10, 10, 48, true), 2);
+            expectEquals (playerLane (Mode::pads, 60, 10, 10, 48, true), -1);   // canal dos pads, nota sem pista
+            expectEquals (playerLane (Mode::pads, 36, 1, 10, 48, true), keyToPadLane (36, 48));   // teclado: teclas brancas
+            expectEquals (playerLane (Mode::pads, 60, 1, 10, 48, true), keyToPadLane (60, 48));
+            expectEquals (playerLane (Mode::pads, 60, 1, 10, 48, false), -1);
+            expectEquals (playerLane (Mode::pads, 38, 2, 2, 48, false), 1);      // canal dos pads configurável
+            expect (isBlackKey (61) && ! isBlackKey (60) && isBlackKey (-11));
             expectEquals (keyToPadLane (48, 48), 0);
             expectEquals (keyToPadLane (50, 48), 1);
             expectEquals (keyToPadLane (49, 48), -1);

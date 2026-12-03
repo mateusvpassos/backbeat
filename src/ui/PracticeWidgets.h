@@ -19,6 +19,7 @@ namespace bb::practiceui
 extern const juce::Colour starOn, gold;
 
 float textWidth (const juce::String& text, float size, theme::Weight w = theme::Weight::regular);
+juce::String groupDigits (int v);   // 12345 -> "12.345" (placar)
 // Cinco estrelas alinhadas à direita de `row`; `fc` = estrelas brancas (combo perfeito).
 void drawStars (juce::Graphics& g, juce::Rectangle<float> row, int on, float size, bool fc = false);
 // Cinco barras crescentes (nível 1..5), a partir de x, apoiadas em `bottom`.

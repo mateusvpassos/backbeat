@@ -156,7 +156,7 @@ bool PracticeEngine::push (const Command& c) noexcept
     return ok;
 }
 
-void PracticeEngine::start (double fromSec, double countInSec, double speedFactor, int countInBeats)
+void PracticeEngine::start (double fromSec, double countInSec, double speedFactor, int countInBeats, double beatSec)
 {
     Command c;
     c.type = Cmd::start;
@@ -164,6 +164,7 @@ void PracticeEngine::start (double fromSec, double countInSec, double speedFacto
     c.countInSec = countInSec;
     c.speed = speedFactor;
     c.beats = countInBeats;
+    c.beatSec = beatSec;
     push (c);
 }
 
@@ -216,7 +217,11 @@ void PracticeEngine::beginSection (Band* b, double fromSec) noexcept
     elapsed = 0;
     curPos = base;
     frozen = false;
+    // cliques em from - k × clickBeat; os anteriores ao começo da antecedência não tocam
     clickIndex = countIn > 0.0 ? 0 : countBeats;
+    while (clickIndex < countBeats && fromSec - (countBeats - clickIndex) * clickSpacing < base - eventEpsilon)
+        ++clickIndex;
+    firstClick = clickIndex;
     eventIndex = firstEventFrom (b, fromSec, true);
 }
 
@@ -232,6 +237,7 @@ void PracticeEngine::applyCommands (Band* b) noexcept
                 speed = juce::jlimit (0.1, 4.0, c.speed);
                 countIn = juce::jmax (0.0, c.countInSec);
                 countBeats = juce::jmax (1, c.beats);
+                clickSpacing = c.beatSec > 0.0 ? c.beatSec : countIn / countBeats;
                 beginSection (b, c.fromSec);
                 tailRemaining = 0;
                 state = State::running;
@@ -284,6 +290,7 @@ void PracticeEngine::capture (const juce::MidiBuffer& slotMidi, int numSamples) 
         s.note = (std::uint8_t) (m.data[1] & 0x7f);
         s.velocity = (std::uint8_t) (m.data[2] & 0x7f);
         s.on = type == 0x90 && s.velocity > 0;
+        s.channel = (std::uint8_t) ((m.data[0] & 0x0f) + 1);
     }
 }
 
@@ -359,10 +366,9 @@ void PracticeEngine::render (juce::AudioBuffer<float>& mixBus, int numSamples) n
 
         if (advancing)
         {
-            const double beatSec = countIn / countBeats;
-            while (clickIndex < countBeats && sectionFrom - (countBeats - clickIndex) * beatSec <= curPos + eventEpsilon)
+            while (clickIndex < countBeats && sectionFrom - (countBeats - clickIndex) * clickSpacing <= curPos + eventEpsilon)
             {
-                clickData = clickIndex == 0 ? clickAccent.getReadPointer (0) : clickBeat.getReadPointer (0);
+                clickData = clickIndex == firstClick ? clickAccent.getReadPointer (0) : clickBeat.getReadPointer (0);
                 clickPos = 0;
                 ++clickIndex;
             }
@@ -409,7 +415,7 @@ void PracticeEngine::render (juce::AudioBuffer<float>& mixBus, int numSamples) n
         for (int k = 0; k < numStashed; ++k)
         {
             const auto& s = stashed[(size_t) k];
-            if (! playerNotes.push ({ blockPos[(size_t) s.offset], s.note, s.velocity, s.on }))
+            if (! playerNotes.push ({ blockPos[(size_t) s.offset], s.note, s.velocity, s.on, s.channel }))
                 playerDropped.fetch_add (1, std::memory_order_relaxed);
         }
     numStashed = 0;

@@ -25,10 +25,12 @@ struct BandSetup
 // Bateria: liga em t e solta 50 ms depois (ou antes da próxima batida da mesma peça).
 BandSetup bandFor (const Song&, const Chart&);
 
+bool isBlackKey (int note);
+
 // Nota que chegou na faixa do jogador -> pista do chart (-1 = nenhuma). Teclado: a própria nota (o chart já foi
-// encaixado na extensão). Pads: nota GM (laneForGmDrum); se não for de bateria e `keysAsPads`, teclas brancas a
-// partir da mais grave da extensão viram os pads (keyToPadLane).
-int playerLane (Mode, int note, int rangeLow, bool keysAsPads);
+// encaixado na extensão). Pads (padLane do Rubato): no canal dos pads (1..16), nota GM (laneForGmDrum); em outro
+// canal, com `keysAsPads`, teclas brancas a partir da mais grave da extensão (keyToPadLane); senão nada.
+int playerLane (Mode, int note, int channel, int padChannel, int rangeLow, bool keysAsPads);
 
 // keyToPad do Rubato: índice da tecla branca contando de `rangeLow` (abaixo dela = 0), módulo 8; preta = -1.
 int keyToPadLane (int note, int rangeLow);

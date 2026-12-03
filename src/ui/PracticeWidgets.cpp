@@ -11,6 +11,14 @@ float textWidth (const juce::String& text, float size, theme::Weight w)
     return juce::GlyphArrangement::getStringWidth (theme::font (size, w), text);
 }
 
+juce::String groupDigits (int v)
+{
+    auto s = juce::String (std::abs (v));
+    for (int i = s.length() - 3; i > 0; i -= 3)
+        s = s.substring (0, i) + "." + s.substring (i);
+    return v < 0 ? "-" + s : s;
+}
+
 // Cinco estrelas alinhadas à direita de `row`; `fc` = estrelas brancas (combo perfeito).
 void drawStars (juce::Graphics& g, juce::Rectangle<float> row, int on, float size, bool fc)
 {

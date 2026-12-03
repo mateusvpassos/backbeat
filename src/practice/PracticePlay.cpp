@@ -9,13 +9,13 @@ namespace bb::practice
 
 namespace
 {
-    bool isBlackKey (int n)
-    {
-        const int pc = ((n % 12) + 12) % 12;
-        return pc == 1 || pc == 3 || pc == 6 || pc == 8 || pc == 10;
-    }
-
     constexpr double minNoteSec = 0.05;
+}
+
+bool isBlackKey (int n)
+{
+    const int pc = ((n % 12) + 12) % 12;
+    return pc == 1 || pc == 3 || pc == 6 || pc == 8 || pc == 10;
 }
 
 BandSetup bandFor (const Song& song, const Chart& chart)
@@ -79,12 +79,12 @@ int keyToPadLane (int note, int rangeLow)
     return i % 8;
 }
 
-int playerLane (Mode mode, int note, int rangeLow, bool keysAsPads)
+int playerLane (Mode mode, int note, int channel, int padChannel, int rangeLow, bool keysAsPads)
 {
     if (mode == Mode::keys)
         return note;
-    if (const int lane = laneForGmDrum (note); lane >= 0)
-        return lane;
+    if (channel == padChannel)
+        return laneForGmDrum (note);
     return keysAsPads ? keyToPadLane (note, rangeLow) : -1;
 }
 

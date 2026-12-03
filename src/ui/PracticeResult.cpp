@@ -12,13 +12,6 @@ namespace
 {
 constexpr int cardW = 600, cardH = 512;
 
-juce::String groupDigits (int v)
-{
-    auto s = juce::String (std::abs (v));
-    for (int i = s.length() - 3; i > 0; i -= 3)
-        s = s.substring (0, i) + "." + s.substring (i);
-    return v < 0 ? "-" + s : s;
-}
 }
 
 PracticeResult::PracticeResult()
@@ -95,7 +88,7 @@ void PracticeResult::paint (juce::Graphics& g)
     }
     g.setColour (theme::text);
     g.setFont (theme::mono (40.0f));
-    g.drawText (groupDigits (r.score), c.getX(), (int) y, c.getWidth(), 46, juce::Justification::centred);
+    g.drawText (practiceui::groupDigits (r.score), c.getX(), (int) y, c.getWidth(), 46, juce::Justification::centred);
     y += 50.0f;
     const auto badge = badgeText (info);
     if (badge.isNotEmpty())

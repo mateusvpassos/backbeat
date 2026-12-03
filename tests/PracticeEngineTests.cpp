@@ -296,6 +296,7 @@ public:
             expectWithinAbsoluteError (n.sec, 10 * block * speed / rate, 1.0e-12);
             expectEquals ((int) n.note, 64);
             expectEquals ((int) n.velocity, 90);
+            expectEquals ((int) n.channel, 1);
             expect (n.on);
             expect (rig.practice().popPlayerNote (n));
             expectWithinAbsoluteError (n.sec, 11 * block * speed / rate, 1.0e-12);
@@ -370,6 +371,56 @@ public:
                 expect (rig.peak (at, at + 300) > 0.1f, "clique em " + juce::String (at));
             expectEquals (rig.peak (2000, 24000), 0.0f);
             expectEquals (rig.peak (74000, (int) rig.outL.size()), 0.0f);
+        }
+
+        beginTest (L"antecedência maior que a contagem: cliques só no último compasso; laço volta para from - antecedência");
+        {
+            Rig rig;
+            rig.practice().setLoop (1.0, 1.5);
+            rig.practice().start (1.0, 1.5, 1.0, 4, 0.25);   // relógio em -0,5; cliques em 0, 0,25, 0,5, 0,75
+            rig.run (1);
+            expectWithinAbsoluteError (rig.practice().songPosition(), -0.5 + (block - 1) / rate, 1.0e-12);
+            rig.runSeconds (2.8);
+            expectEquals (rig.peak (0, 23900), 0.0f, "nada antes do último compasso");
+            for (const int at : { 24000, 36000, 48000, 60000 })
+                expect (rig.peak (at, at + 300) > 0.1f, "clique em " + juce::String (at));
+            expect (rig.peak (24000, 24300) > rig.peak (36000, 36300) * 1.1f, "acento no 1º clique");
+            expectEquals (rig.peak (62000, 96000 + 23900), 0.0f);
+            // trecho = 1,5 s de antecedência + 0,5 s: volta em 96000 com os cliques de novo 0,5 s depois
+            expect (rig.peak (96000 + 24000, 96000 + 24300) > 0.1f, "cliques de novo na volta");
+        }
+
+        beginTest (L"cliques que cairiam antes do começo da antecedência não tocam");
+        {
+            Rig rig;
+            rig.practice().start (1.0, 0.5, 1.0, 4, 0.25);   // só os 2 últimos cabem
+            rig.runSeconds (1.0);
+            expect (rig.peak (0, 300) > 0.1f && rig.peak (12000, 12300) > 0.1f);
+            expect (rig.peak (0, 300) > rig.peak (12000, 12300) * 1.1f, "o 1º que toca leva o acento");
+            expectEquals (rig.peak (2000, 11900), 0.0f);
+            expectEquals (rig.peak (14000, (int) rig.outL.size()), 0.0f);
+        }
+
+        beginTest (L"nota do jogador traz o canal MIDI");
+        {
+            Rig rig;
+            rig.engine.setTrackInstrument (0, std::make_unique<ImpulseInstrument>());
+            LiveSource src;
+            src.kind = tl::SourceKind::instrument;
+            rig.engine.setTrackSource (0, src);
+            rig.engine.setTrackMidiInput (0, 0);
+            rig.engine.setTrackGain (0, 0.0f);
+            rig.engine.setTrackMonitor (0, true);
+            rig.practice().setPlayerSlot (0);
+            rig.practice().start (0.0, 0.0, 1.0);
+            rig.run (2);
+            rig.engine.pushTargetedMessage (0, 0x99, 38, 100);
+            rig.run (2);
+            PracticeEngine::PlayerNote n {};
+            expect (rig.practice().popPlayerNote (n));
+            expectEquals ((int) n.channel, 10);
+            expectEquals ((int) n.note, 38);
+            expect (n.on);
         }
 
         beginTest (L"instrumentos embutidos de verdade: Sons Backbeat por parte e Bateria Backbeat no kit");

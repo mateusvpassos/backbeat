@@ -27,10 +27,11 @@ struct BandEvent
 // Lado de tempo real do modo Praticar: relógio da música, banda, contagem e captura das notas do jogador.
 //
 // Relógio: posição da música (s) = início + (amostras desde o início / taxa) × velocidade. A velocidade escala só o
-// relógio (a banda toca as mesmas notas, sem mudar a afinação). Contagem: start(from, countIn, ...) põe o relógio em
-// `from - countIn` (pode ser negativo) e toca `countInBeats` cliques igualmente espaçados até `from` (acento no 1º);
-// a banda só toca eventos a partir de `from`. Laço (setLoop): ao chegar em `toSec` o relógio volta para
-// `fromSec - countIn` (a mesma contagem do start, normalmente 1 compasso) com os cliques de novo.
+// relógio (a banda toca as mesmas notas, sem mudar a afinação). Antecedência e contagem: start(from, lead, speed,
+// beats, beatSec) põe o relógio em `from - lead` (pode ser negativo) e toca `beats` cliques em from - k × beatSec
+// (k = beats..1, acento no 1º; os que cairiam antes de `from - lead` não tocam). beatSec <= 0 = lead / beats
+// (cliques espalhados por toda a antecedência). A banda só toca eventos a partir de `from`. Laço (setLoop): ao chegar
+// em `toSec` o relógio volta para `fromSec - lead` (a mesma antecedência do start) com os cliques de novo.
 // Esperar nota (setHoldAt): o relógio para quando chega em `holdAt` (posição >= holdAt; as notas da banda nesse
 // instante tocam) e volta a andar quando holdAt é limpo (-1) ou passa para depois da posição. Como no Rubato, as
 // notas da banda que estavam soando continuam soando durante a espera. Pausar e parar soltam as notas da banda.
@@ -53,6 +54,7 @@ public:
         double sec;
         std::uint8_t note, velocity;
         bool on;
+        std::uint8_t channel = 1;   // canal MIDI 1..16
     };
 
     PracticeEngine();
@@ -73,7 +75,7 @@ public:
     void setBandGain (float linear) noexcept  { bandGain.store (juce::jlimit (0.0f, 2.0f, linear)); }
 
     // Pedidos aplicados no começo do próximo bloco, na ordem.
-    void start (double fromSec, double countInSec, double speed, int countInBeats = 4);
+    void start (double fromSec, double leadSec, double speed, int countInBeats = 4, double beatSec = -1.0);
     void pause()  noexcept;
     void resume() noexcept;
     void stop()   noexcept;
@@ -114,7 +116,7 @@ private:
     struct Command
     {
         Cmd type = Cmd::stop;
-        double fromSec = 0, countInSec = 0, speed = 1;
+        double fromSec = 0, countInSec = 0, speed = 1, beatSec = -1;
         int beats = 4;
     };
     struct LoopRange { double from = 0, to = 0; };
@@ -152,8 +154,8 @@ private:
     State state = State::idle;
     double base = 0.0;                 // posição em `elapsed` = 0
     std::int64_t elapsed = 0;          // amostras desde `base`
-    double speed = 1.0, countIn = 0.0;
-    int countBeats = 4, clickIndex = 0;
+    double speed = 1.0, countIn = 0.0, clickSpacing = 0.0;   // countIn = antecedência; clickSpacing = entre cliques
+    int countBeats = 4, clickIndex = 0, firstClick = 0;
     double sectionFrom = 0.0;
     double curPos = 0.0;
     bool frozen = false;
@@ -169,7 +171,7 @@ private:
     // 128 + 2 × maxNoteOnsPerBlock eventos (reservado no load: a thread de áudio não aloca).
     static constexpr int maxNoteOnsPerBlock = 256;
 
-    struct Stashed { int offset; std::uint8_t note, velocity; bool on; };
+    struct Stashed { int offset; std::uint8_t note, velocity; bool on; std::uint8_t channel; };
     static constexpr int maxStashed = 256;
     std::array<Stashed, maxStashed> stashed {};
     int numStashed = 0;

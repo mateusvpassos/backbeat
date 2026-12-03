@@ -104,6 +104,10 @@ void PracticeCalibration::start()
 
 void PracticeCalibration::stopEngine()
 {
+    if (const int slot = playerSlot(); slot >= 0 && ! ctx.preview)
+        for (const auto& [code, note] : pcKeys)
+            ctx.engine.pushTargetedNote (slot, note, 0, false);
+    pcKeys.clear();
     if (! running || ctx.preview)
         return;
     auto& pe = ctx.engine.getPractice();
