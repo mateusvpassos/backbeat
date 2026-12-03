@@ -259,6 +259,20 @@ bool PracticeStore::deleteImported (const juce::String& id, juce::String& error)
         return false;
     }
     songList.erase (std::remove_if (songList.begin(), songList.end(), [&id] (const Song& s) { return s.id == id; }), songList.end());
+
+    // os recordes da música apagada vão junto (chave "id#parte|modo|dificuldade")
+    const auto prefix = id + "#";
+    bool removed = false;
+    for (auto it = records.begin(); it != records.end();)
+        if (it->first.startsWith (prefix))
+        {
+            it = records.erase (it);
+            removed = true;
+        }
+        else
+            ++it;
+    if (removed)
+        saveRecords();
     return true;
 }
 

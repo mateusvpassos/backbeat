@@ -107,6 +107,7 @@ target_sources(Backbeat PRIVATE
     src/ui/PlayPage.cpp
     src/ui/PracticeLibrary.cpp
     src/ui/PracticePage.cpp
+    src/ui/PracticeWidgets.cpp
     src/ui/LoopCard.cpp
     src/ui/LooperPage.cpp
     src/ui/Knob.cpp

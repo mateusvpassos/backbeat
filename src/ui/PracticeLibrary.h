@@ -1,6 +1,7 @@
 #pragma once
 
 #include "ui/PracticeCommon.h"
+#include "ui/PracticeWidgets.h"
 
 #include <map>
 #include <memory>
@@ -31,10 +32,6 @@ public:
     void visibilityChanged() override;
 
 private:
-    class Seg;
-    class SongList;
-    class SongMap;
-    class DiffCard;
     struct BodyHost;
 
     struct TrackItem { juce::String id, name, path; int slot = -1; bool listening = false; };
@@ -66,6 +63,7 @@ private:
     // interface
     void updateDetail();
     void refreshTracks();
+    void updatePlayState();
     int layoutBody (int width);   // posiciona o corpo do detalhe e devolve a altura
     void updateBodySize();
     void paintDetailHeader (juce::Graphics&, juce::Rectangle<int> area);
@@ -84,8 +82,8 @@ private:
 
     // lista
     juce::TextEditor searchBox;
-    std::unique_ptr<Seg> filterSeg;
-    std::unique_ptr<SongList> list;
+    std::unique_ptr<practiceui::Seg> filterSeg;
+    std::unique_ptr<practiceui::SongList> list;
     juce::TextButton importButton { "MIDI" }, folderButton { "Abrir pasta" };
     juce::Rectangle<int> countArea;
 
@@ -95,10 +93,10 @@ private:
     std::unique_ptr<BodyHost> body;
 
     juce::Label modeLabel, partLabel, mapLabel, startLabel, bandVolumeLabel, bandVolumeValue, kitLabel, speedLabel, loopLabel;
-    std::unique_ptr<Seg> modeSeg, speedSeg;
+    std::unique_ptr<practiceui::Seg> modeSeg, speedSeg;
     juce::ComboBox partCombo, kitCombo, loopCombo, trackCombo;
-    std::unique_ptr<DiffCard> diffCards[4];
-    std::unique_ptr<SongMap> songMap;
+    std::unique_ptr<practiceui::DiffCard> diffCards[4];
+    std::unique_ptr<practiceui::SongMap> songMap;
     juce::ToggleButton bandToggle { L"Banda tocando junto" }, waitToggle { L"Esperar a nota" }, failToggle { L"Pode falhar" };
     juce::Slider bandVolumeSlider;
     juce::Label warnLabel;

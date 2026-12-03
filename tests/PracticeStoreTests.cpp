@@ -76,9 +76,19 @@ public:
                 PracticeStore other (data, builtin);
                 expectEquals ((int) other.songs().size(), 3);
 
+                Game::Summary played;
+                played.score = 300;
+                played.stars = 3;
+                const auto midiKey = recordKey (*store.find (*id), Mode::keys, Difficulty::easy, 0);
+                store.submit (midiKey, played);
+                expect (store.record (midiKey) != nullptr);
+
                 juce::String err;
                 expect (! store.deleteImported ("zeta", err));   // embutida não apaga
                 expect (store.deleteImported (*id, err), err);
+                expect (store.record (midiKey) == nullptr);   // o recorde vai junto
+                PracticeStore afterDelete (data, builtin);
+                expect (afterDelete.record (midiKey) == nullptr);
                 expect (! store.importedFolder().getChildFile ("Escala.mid").existsAsFile());
                 expectEquals ((int) store.songs().size(), 2);
             }
@@ -110,7 +120,6 @@ public:
             expect (! store.submit (key, summary (5000, 4, true)).changed);
             expect (! store.submit (key, summary (5000, 4, false, true)).changed);
             expect (store.record (key) == nullptr);
-            expect (! store.recordsFile().existsAsFile());
 
             const auto first = store.submit (key, summary (1000, 2));
             expect (first.changed && first.newRecord);
@@ -144,6 +153,43 @@ public:
             }
             const auto leftovers = store.recordsFile().getParentDirectory().findChildFiles (juce::File::findFiles, false, "*");
             expect (leftovers.size() == 1, juce::String (leftovers.size()) + " arquivos: " + (leftovers.isEmpty() ? juce::String() : leftovers[0].getFileName()));
+
+            beginTest (L"recordes: primeiro placar zero não é recorde; placar igual não substitui");
+            {
+                const auto zeroKey = recordKey (*store.find ("alfa"), Mode::pads, Difficulty::medium, 0);
+                const auto z = store.submit (zeroKey, summary (0, 1));
+                expect (z.changed && ! z.newRecord);
+                expect (store.record (zeroKey) != nullptr);
+
+                const auto tieKey = recordKey (*store.find ("alfa"), Mode::pads, Difficulty::hard, 0);
+                store.submit (tieKey, summary (500, 2));
+                const auto stamp = store.record (tieKey)->date;
+                auto tie = summary (500, 2);
+                tie.maxCombo = 99;
+                expect (! store.submit (tieKey, tie).changed);
+                expectEquals (store.record (tieKey)->combo, 7);
+                expectEquals (store.record (tieKey)->date, stamp);
+            }
+
+            beginTest (L"melhores estrelas = o maior entre as dificuldades");
+            {
+                const auto& alfa = *store.find ("alfa");
+                store.submit (recordKey (alfa, Mode::pads, Difficulty::easy, 0), summary (100, 2));
+                store.submit (recordKey (alfa, Mode::pads, Difficulty::expert, 0), summary (100, 5));
+                expectEquals (store.bestStars (alfa, Mode::pads, 0), 5);
+            }
+
+            beginTest (L"recordes.json corrompido: reler não quebra e começa vazio");
+            {
+                store.recordsFile().replaceWithText ("{ isto nao e json");
+                PracticeStore broken (data, builtin);
+                expectEquals ((int) broken.songs().size(), 2);
+                expect (broken.record (key) == nullptr);
+                const auto again = broken.submit (key, summary (10, 1));   // volta a gravar normalmente
+                expect (again.changed);
+                PracticeStore reread (data, builtin);
+                expect (reread.record (key) != nullptr);
+            }
 
             beginTest (L"importadas guardam recorde por parte");
             Song midi;
