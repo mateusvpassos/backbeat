@@ -31,10 +31,69 @@ Game::Game (const Chart& c, const GameOptions& o, const TempoMap* tempo)
     if (opt.speed <= 0)
         opt.speed = 1;
     for (size_t i = 0; i < chart.notes.size(); ++i)
-    {
         byLane[chart.notes[i].lane].push_back ((int) i);
-        ++phraseLeft[chart.notes[i].phrase];
+    resetSection();
+}
+
+// Notas do trecho voltam a pendentes; as de fora não contam (Rubato: estado 3 antes do início, ignoradas depois
+// do fim do laço).
+void Game::resetSection()
+{
+    phraseLeft.clear();
+    phraseFail.clear();
+    held.clear();
+    missIdx = 0;
+    sectionTotal = 0;
+    haveLastT = false;
+    for (size_t i = 0; i < chart.notes.size(); ++i)
+    {
+        const double t = chart.notes[i].t;
+        const bool inside = t >= opt.fromSec - eps && (opt.toSec <= 0 || t < opt.toSec);
+        state[i] = inside ? State::pending : State::outside;
+        if (inside)
+        {
+            ++phraseLeft[chart.notes[i].phrase];
+            ++sectionTotal;
+        }
     }
+}
+
+void Game::restartSection()
+{
+    if (! finished())
+        resetSection();
+}
+
+Game::NoteState Game::noteState (int idx) const
+{
+    if (idx < 0 || idx >= (int) state.size())
+        return NoteState::outside;
+    switch (state[(size_t) idx])
+    {
+        case State::pending: return NoteState::pending;
+        case State::hit:     return NoteState::hit;
+        case State::missed:  return NoteState::missed;
+        case State::outside: break;
+    }
+    return NoteState::outside;
+}
+
+bool Game::isHeld (int idx) const
+{
+    for (const auto& [lane, h] : held)
+        if (h.note == idx)
+            return true;
+    return false;
+}
+
+int Game::pendingCount() const
+{
+    return (int) std::count (state.begin(), state.end(), State::pending);
+}
+
+double Game::endSec() const
+{
+    return opt.toSec > 0 ? std::min (chart.lengthSec, opt.toSec + 1.0) : chart.lengthSec;
 }
 
 double Game::windowMs (int grade) const { return judgeMs[grade] * (active ? 1.4 : 1.0); }
@@ -251,7 +310,7 @@ std::vector<HitResult> Game::advance (double songSec)
     lastT = songSec;
     haveLastT = true;
 
-    if (songSec >= chart.lengthSec)
+    if (songSec >= endSec())
         didEnd = true;
     return out;
 }
@@ -282,14 +341,14 @@ Game::Summary Game::summary() const
     s.good = nGood;
     s.miss = nMiss;
     s.wrong = nWrong;
-    s.total = (int) chart.notes.size();
+    s.total = sectionTotal;
     s.maxCombo = bestCombo;
     s.failed = didFail;
     s.practice = opt.practice;
     const double pts = nPerfect * 100.0 + nGreat * 70.0 + nGood * 40.0;
     s.accuracy = pts / (std::max (1, s.total) * 100.0);
     s.stars = starsFor (s.accuracy, didFail);
-    s.fullCombo = ! didFail && nMiss == 0 && nPerfect + nGreat + nGood == s.total;
+    s.fullCombo = ! didFail && nMiss == 0 && nPerfect + nGreat + nGood == std::max (1, s.total);   // vazia: não
     s.errorsMs = errors;
     double sum = 0;
     for (double e : errors)

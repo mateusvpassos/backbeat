@@ -23,6 +23,9 @@ struct GameOptions
     Difficulty diff = Difficulty::easy;
     double speed = 1;
     bool wait = false, canFail = false, practice = false;
+    // Trecho jogado (Rubato game.js section()): só as notas em [fromSec, toSec) contam (total, frases, erros); as
+    // de fora não são julgadas. toSec <= 0 = até o fim. Com toSec, a partida termina em min(fim, toSec + 1).
+    double fromSec = 0, toSec = 0;
 };
 
 // errorMs = (toque - nota) / velocidade, em ms reais (negativo = cedo). noteIndex = índice em Chart::notes (-1 = errada).
@@ -46,6 +49,10 @@ public:
     std::vector<HitResult> advance (double songSec);
     bool activateRubato (double songSec);   // medidor >= 0,5, fora do treino
 
+    // Repetir trecho: as notas do trecho voltam a pendentes (placar, contagens e combo continuam), como o
+    // section() do Rubato ao dar a volta.
+    void restartSection();
+
     // Esperar nota: tempo da próxima nota pendente (o relógio deve parar ali até o acorde completar); -1 se não há.
     double waitPoint() const;
 
@@ -59,6 +66,14 @@ public:
     bool failed() const { return didFail; }
     bool finished() const { return didFail || didEnd; }
 
+    // Desenho e HUD.
+    enum class NoteState { pending, hit, missed, outside };   // outside = fora do trecho
+    NoteState noteState (int idx) const;
+    bool isHeld (int idx) const;                             // nota longa sendo segurada agora
+    int total() const { return sectionTotal; }               // notas do trecho
+    int pendingCount() const;                                // notas do trecho ainda não julgadas
+    double endSec() const;                                   // onde a partida termina
+
     struct Summary
     {
         int score = 0, perfect = 0, great = 0, good = 0, miss = 0, wrong = 0, total = 0, maxCombo = 0, stars = 0;
@@ -69,7 +84,7 @@ public:
     Summary summary() const;
 
 private:
-    enum class State { pending, hit, missed };
+    enum class State { pending, hit, missed, outside };
     struct Held { int note; double last; Grade grade; };
 
     double windowMs (int grade) const;   // 0 perfeito, 1 ótimo, 2 bom (x1,4 no Rubato)
@@ -82,6 +97,7 @@ private:
     double bpmAtSec (double sec) const;
     double drain (double from, double to) const;
     void checkFail();
+    void resetSection();
 
     Chart chart;
     GameOptions opt;
@@ -94,7 +110,7 @@ private:
 
     double scoreValue = 0, energyValue = 0.5, meter = 0, lastT = 0;
     bool haveLastT = false, active = false, didFail = false, didEnd = false;
-    int comboCount = 0, bestCombo = 0, missIdx = 0;
+    int comboCount = 0, bestCombo = 0, missIdx = 0, sectionTotal = 0;
     int nPerfect = 0, nGreat = 0, nGood = 0, nMiss = 0, nWrong = 0;
     std::vector<double> errors;
 };

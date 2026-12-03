@@ -26,6 +26,8 @@ struct PracticeContext
     practice::PracticeStore& store;
     std::function<void()> createTrack;                                  // "Criar faixa de instrumento" (Sons Backbeat, ouvir ligado, um passo no desfazer)
     std::function<void (const juce::String&, bool isError)> setStatus;
+    std::function<double()> outputLatencySec;                           // latência de saída do dispositivo (s); entra no julgamento
+    std::function<int (const tl::Track&)> midiDeviceOf;                 // índice do dispositivo MIDI da faixa (-1 = nenhum)
     bool preview = false;                                               // --shot: sem áudio, MIDI nem plugins
 };
 
@@ -55,6 +57,8 @@ class PracticeStage : public juce::Component
 {
 public:
     virtual bool handleKeyPressed (const juce::KeyPress&) { return false; }
+    virtual void handleKeyStateChanged() {}                         // teclas do PC soltas
+    virtual void handleController (int /*device*/, int /*cc*/, int /*value*/) {}   // CC do dispositivo (fila de monitor)
     virtual void refresh() {}
 };
 
@@ -68,6 +72,25 @@ inline juce::Colour kindColour (const juce::String& kind)
     if (kind == "midi")
         return juce::Colour (0xff22c3e6);
     return juce::Colour (0xff9be15d);
+}
+
+// Julgamento (game.js JUDGE): Perfeito, Ótimo, Bom.
+inline juce::Colour judgeColour (int grade)
+{
+    return grade == 0 ? juce::Colour (0xffb6f36a) : grade == 1 ? juce::Colour (0xff5ef0b0) : juce::Colour (0xff22c3e6);
+}
+inline const wchar_t* judgeName (int grade) { return grade == 0 ? L"Perfeito" : grade == 1 ? L"Ótimo" : L"Bom"; }
+
+// Pistas dos pads (chart.js LANES), na ordem de practice::padLaneNotes.
+inline juce::Colour laneColour (int lane)
+{
+    static const juce::uint32 c[8] { 0xffff8a4c, 0xffff5d6c, 0xff5ef0b0, 0xff22c3e6, 0xfff472b6, 0xffb18cff, 0xffe3f05a, 0xff6f8bff };
+    return juce::Colour (c[juce::jlimit (0, 7, lane)]);
+}
+inline const wchar_t* laneName (int lane)
+{
+    static const wchar_t* n[8] { L"Bumbo", L"Caixa", L"Chimbal", L"Chimbal aberto", L"Palmas", L"Tom", L"Cowbell", L"Prato" };
+    return n[juce::jlimit (0, 7, lane)];
 }
 }
 

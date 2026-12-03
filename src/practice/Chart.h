@@ -48,5 +48,6 @@ int songLevel (const Song&);
 
 extern const std::array<int, 8> padLaneNotes;   // 36,38,42,46,39,45,56,49
 int laneForGmDrum (int note);                   // GM_DRUMS do chart.js -> índice da pista; -1 = ignorado
+std::vector<int> padLanesFor (Difficulty);      // pistas de pads da dificuldade (DIFFS[].pads), em ordem
 
 } // namespace bb::practice

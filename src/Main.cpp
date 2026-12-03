@@ -163,6 +163,9 @@ private:
         shotComponent->setSize (w, h);
         if (const auto modo = commandLineValue ("--modo"); modo.isNotEmpty())
             shotComponent->setMode (modeFromId (modo));
+        // --pratica-demo=<teclado|pads|resultado> (com --modo=praticar): jogo simulado congelado em 5 s, ou o resultado.
+        if (const auto demo = commandLineValue ("--pratica-demo"); demo.isNotEmpty())
+            shotComponent->showPracticeDemo (demo);
         // --projeto=<pasta>: abre esse projeto (só leitura) e espera as formas de onda serem calculadas.
         const auto projeto = commandLineValue ("--projeto");
         if (projeto.isNotEmpty())

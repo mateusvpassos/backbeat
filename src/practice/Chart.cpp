@@ -133,6 +133,11 @@ namespace
     }
 }
 
+std::vector<int> padLanesFor (Difficulty d)
+{
+    return diffOf (d).pads;
+}
+
 int laneForGmDrum (int note)
 {
     switch (note)

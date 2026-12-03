@@ -3,7 +3,7 @@
 #include <juce_gui_basics/juce_gui_basics.h>
 
 // Ícones da família (Lucide, 24x24, traço 2). Nomes: gear, plug, layers, save, zap, info, record,
-// play, stop, skip-back, speaker, drum, metronome, waves, sliders, folder, download, piano, repeat, target,
+// play, pause, stop, skip-back, chevron-left, speaker, drum, metronome, waves, sliders, folder, download, piano, repeat, target,
 // plus, upload, more, scissors, undo, trash, x, arrow-right, eraser, volume-x, check, search, star, music, file.
 namespace bb::icons
 {

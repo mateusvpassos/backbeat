@@ -1,6 +1,7 @@
 #include <juce_core/juce_core.h>
 
 #include "practice/Judge.h"
+#include "practice/PracticePlay.h"
 
 #include <cmath>
 
@@ -343,6 +344,142 @@ public:
             fc.press (0, 100, 1.0);
             fc.press (0, 100, 2.0);
             expect (fc.summary().fullCombo && fc.summary().stars == 5);
+        }
+
+        beginTest (L"trecho: só as notas do trecho contam");
+        {
+            GameOptions o;
+            o.fromSec = 3.0;
+            o.toSec = 6.0;
+            Game g (line (10), o);   // notas em 1..10 s
+            expectEquals (g.total(), 3);
+            expect (g.noteState (0) == Game::NoteState::outside && g.noteState (2) == Game::NoteState::pending
+                    && g.noteState (5) == Game::NoteState::outside);
+            expect (g.press (0, 100, 1.0)->grade == Grade::wrong, "nota antes do trecho não é julgada");
+            expect (g.press (0, 100, 3.0)->grade == Grade::perfect);
+            g.advance (6.9);
+            const auto s = g.summary();
+            expectEquals (s.total, 3);
+            expectEquals (s.miss, 2);
+            expect (! g.finished());
+            expectWithinAbsoluteError (g.endSec(), 7.0, 1e-9);
+            g.advance (7.0);
+            expect (g.finished(), "termina 1 s depois do fim do trecho");
+        }
+
+        beginTest (L"trecho: frase dourada conta só as notas do trecho");
+        {
+            Chart c = chartOf ({ note (1.0, 0, 0, 0, true), note (2.0, 0, 0, 0, true), note (3.0, 0, 0, 0, true) });
+            GameOptions o;
+            o.fromSec = 2.0;
+            Game g (c, o);
+            g.press (0, 100, 2.0);
+            g.press (0, 100, 3.0);
+            expectWithinAbsoluteError (g.rubatoMeter(), 0.25, 1e-9);
+        }
+
+        beginTest (L"repetir trecho: notas voltam a pendentes, placar continua");
+        {
+            GameOptions o;
+            o.fromSec = 1.0;
+            o.toSec = 3.0;
+            Game g (line (5), o);
+            g.press (0, 100, 1.0);
+            g.press (0, 100, 2.0);
+            expectEquals (g.pendingCount(), 0);
+            const int score = g.score();
+            g.restartSection();
+            expectEquals (g.pendingCount(), 2);
+            expectEquals (g.total(), 2);
+            expectEquals (g.score(), score);
+            expect (g.press (0, 100, 1.0)->grade == Grade::perfect);
+            expectEquals (g.combo(), 3);
+        }
+
+        beginTest (L"chart vazio não é combo perfeito");
+        {
+            Game g (chartOf ({}, 1.0), {});
+            g.advance (2.0);
+            const auto s = g.summary();
+            expect (! s.fullCombo);
+            expectEquals (s.stars, 0);
+        }
+
+        beginTest (L"nota do jogador -> pista");
+        {
+            expectEquals (playerLane (Mode::keys, 61, 48, true), 61);
+            expectEquals (playerLane (Mode::pads, 36, 48, true), 0);
+            expectEquals (playerLane (Mode::pads, 42, 48, true), 2);
+            expectEquals (playerLane (Mode::pads, 60, 48, true), keyToPadLane (60, 48));
+            expectEquals (playerLane (Mode::pads, 60, 48, false), -1);
+            expectEquals (keyToPadLane (48, 48), 0);
+            expectEquals (keyToPadLane (50, 48), 1);
+            expectEquals (keyToPadLane (49, 48), -1);
+            expectEquals (keyToPadLane (62, 48), 0);    // 8a branca volta ao bumbo
+            expectEquals (keyToPadLane (40, 48), 0);    // abaixo da extensão = 0 (Rubato)
+            expectEquals (pcKeysBase (48, 0), 48);
+            expectEquals (pcKeysBase (50, 0), 60);
+            expectEquals (pcKeysBase (48, -1), 36);
+        }
+
+        beginTest (L"calibração: mediana, IQR, mínimo de 6 toques");
+        {
+            std::vector<double> clicks;
+            for (int i = 0; i < 16; ++i)
+                clicks.push_back (-9.6 + 0.6 * i);
+            std::vector<double> taps;
+            const double dev[] = { 0.030, 0.020, 0.040, 0.025, 0.035, 0.030, 0.045, 0.015 };
+            for (int i = 0; i < 8; ++i)
+                taps.push_back (clicks[(size_t) (4 + i)] + dev[i]);
+            taps.push_back (clicks[0] + 0.01);       // na entrada: casa com o clique 4 e fica longe (>300 ms)
+            taps.push_back (clicks[10] + 0.29);      // 290 ms depois do 10 = 310 ms antes do 11: conta como +290
+            auto c = calibrate (clicks, taps);
+            expect (c.ok);
+            expectEquals (c.taps, 9);
+            // ordenado: 15 20 25 30 30 35 40 45 290 -> mediana d[4] = 30; IQR d[6]-d[2] = 40-25 = 15 -> ±8
+            expectEquals (c.medianMs, 30);
+            expectEquals (c.spreadMs, 8);
+
+            auto few = calibrate (clicks, { clicks[4], clicks[5], clicks[6], clicks[7], clicks[8] });
+            expect (! few.ok);
+            expectEquals (few.taps, 5);
+
+            expectEquals (offsetFromMeasured (30, 0.010), 20);
+            expectEquals (offsetFromMeasured (500, 0.0), 250);
+            expectEquals (offsetFromMeasured (-400, 0.0), -150);
+        }
+
+        beginTest (L"assistente de extensão");
+        {
+            expect (rangeFromNotes (72, 48) == std::make_pair (48, 72));
+            expect (! rangeFromNotes (60, 70).has_value());
+            expect (rangeFromNotes (60, 71) == std::make_pair (60, 71));
+        }
+
+        beginTest (L"banda a partir do chart");
+        {
+            Song song;
+            song.parts.resize (3);
+            song.parts[1].preset = "organ";
+            song.parts[2].drums = true;
+            Chart c;
+            auto acc = [] (double t, double d, int n, int part) { ChartNote x; x.t = t; x.d = d; x.n = x.lane = n; x.v = 90; x.part = part; return x; };
+            c.acc = { acc (0.0, 1.0, 60, 1), acc (0.5, 0.0, 36, 2), acc (0.5, 0.0, 36, 2), acc (0.6, 0.0, 36, 2), acc (0.8, 1.0, 60, 1) };
+            const auto b = bandFor (song, c);
+            expectEquals ((int) b.presets.size(), 2);
+            expect (b.presets[0] == "organ" && ! b.drums[0] && b.drums[1]);
+            for (size_t i = 1; i < b.events.size(); ++i)
+            {
+                expect (b.events[i - 1].sec <= b.events[i].sec);
+                if (b.events[i - 1].sec == b.events[i].sec)
+                    expect (! b.events[i - 1].on || b.events[i].on, "off antes de on no mesmo instante");
+            }
+            // a melodia de 0..1 s solta em 0,8 s, quando a mesma nota liga de novo
+            bool cut = false;
+            for (const auto& e : b.events)
+                if (! e.on && e.part == 0 && std::abs (e.sec - 0.8) < 1e-9)
+                    cut = true;
+            expect (cut);
         }
 
         beginTest (L"fim da partida");

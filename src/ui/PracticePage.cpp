@@ -1,86 +1,23 @@
 #include "ui/PracticePage.h"
 
+#include "ui/PracticeStage.h"
 #include "ui/Theme.h"
 
 namespace bb
 {
-
-namespace
-{
-// Espaço reservado até a Task 5: mostra o que seria jogado e deixa voltar (Esc).
-class PlaceholderStage final : public PracticeStage
-{
-public:
-    PlaceholderStage (const PracticeLaunch& l, std::function<void()> backFn)
-        : back (std::move (backFn))
-    {
-        text = l.song.title + L" · " + (l.mode == practice::Mode::pads ? L"Pads" : L"Teclado") + L" · "
-             + practice::difficultyId (l.diff) + (l.isPractice() ? L" · treino" : L"");
-        backButton.getProperties().set ("icon", "undo");
-        backButton.setWantsKeyboardFocus (false);
-        backButton.onClick = [this] { if (back) back(); };
-        addAndMakeVisible (backButton);
-    }
-
-    bool handleKeyPressed (const juce::KeyPress& key) override
-    {
-        if (key == juce::KeyPress::escapeKey)
-        {
-            if (back)
-                back();
-            return true;
-        }
-        return false;
-    }
-
-    void paint (juce::Graphics& g) override
-    {
-        theme::drawPanel (g, getLocalBounds().toFloat());
-        g.setColour (theme::text);
-        g.setFont (theme::font (18.0f, theme::Weight::semibold));
-        g.drawText (text, getLocalBounds().withHeight (getHeight() / 2), juce::Justification::centredBottom);
-        g.setColour (theme::muted);
-        g.setFont (theme::font (13.0f));
-        g.drawText (L"O jogo chega na próxima etapa.", getLocalBounds().withTrimmedTop (getHeight() / 2).withHeight (30),
-                    juce::Justification::centredTop);
-    }
-
-    void resized() override
-    {
-        backButton.setBounds (getLocalBounds().withSizeKeepingCentre (150, 32).translated (0, 56));
-    }
-
-private:
-    std::function<void()> back;
-    juce::String text;
-    juce::TextButton backButton { "Biblioteca" };
-};
-} // namespace
 
 PracticePage::PracticePage (PracticeContext context)
     : ctx (std::move (context)),
       library (std::make_unique<PracticeLibrary> (PracticeContext (ctx)))
 {
     library->onPlay = [this] (const PracticeLaunch& launch) { startGame (launch); };
-    library->onCalibrate = [this]
-    {
-        if (onCalibrate)
-            onCalibrate();
-        else
-            ctx.setStatus (L"A calibração chega na próxima etapa do Praticar.", false);
-    };
-    library->onRangeWizard = [this]
-    {
-        if (onRangeWizard)
-            onRangeWizard();
-        else
-            ctx.setStatus (L"O assistente de extensão chega na próxima etapa do Praticar.", false);
-    };
+    library->onCalibrate = [this] { openCalibration(); };
+    library->onRangeWizard = [this] { openRangeWizard(); };
     addAndMakeVisible (*library);
 
-    stageFactory = [] (const PracticeLaunch& launch, std::function<void()> back) -> std::unique_ptr<PracticeStage>
+    stageFactory = [this] (const PracticeLaunch& launch, std::function<void()> back) -> std::unique_ptr<PracticeStage>
     {
-        return std::make_unique<PlaceholderStage> (launch, std::move (back));
+        return std::make_unique<PracticeGameStage> (ctx, launch, std::move (back));
     };
 }
 
@@ -94,20 +31,103 @@ void PracticePage::refresh()
         library->refresh();
 }
 
+void PracticePage::openCalibration()
+{
+    if (stage != nullptr || calibration != nullptr)
+        return;
+    wizard.reset();
+    calibration = std::make_unique<PracticeCalibration> (ctx);
+    calibration->onClose = [this]
+    {
+        // pode vir de dentro do próprio componente (botão): destruir depois do retorno
+        std::shared_ptr<PracticeCalibration> leaving (std::move (calibration));
+        removeChildComponent (leaving.get());
+        library->reloadPrefs();
+        juce::MessageManager::callAsync ([leaving] {});
+    };
+    addAndMakeVisible (*calibration);
+    calibration->setBounds (getLocalBounds());
+}
+
+void PracticePage::openRangeWizard()
+{
+    if (stage != nullptr || calibration != nullptr || wizard != nullptr)
+        return;
+    wizard = std::make_unique<RangeWizard> (ctx);
+    wizard->onDone = [this]
+    {
+        std::shared_ptr<RangeWizard> leaving (std::move (wizard));
+        removeChildComponent (leaving.get());
+        library->reloadPrefs();
+        juce::MessageManager::callAsync ([leaving] {});
+    };
+    addAndMakeVisible (*wizard);
+    wizard->setBounds (getLocalBounds());
+}
+
 bool PracticePage::handleKeyPressed (const juce::KeyPress& key)
 {
     if (stage != nullptr)
         return stage->handleKeyPressed (key);
+    if (calibration != nullptr)
+        return calibration->handleKeyPressed (key);
+    if (wizard != nullptr)
+        return wizard->handleKeyPressed (key);
     return library->handleKeyPressed (key);
+}
+
+void PracticePage::handleKeyStateChanged()
+{
+    if (stage != nullptr)
+        stage->handleKeyStateChanged();
+    if (calibration != nullptr)
+        calibration->handleKeyStateChanged();
+}
+
+void PracticePage::handleMidiMonitor (int device, const juce::MidiMessage& m)
+{
+    if (stage != nullptr && m.isController())
+        stage->handleController (device, m.getControllerNumber(), m.getControllerValue());
+    else if (wizard != nullptr && m.isNoteOn())
+        wizard->handleNote (m.getNoteNumber());
 }
 
 void PracticePage::startGame (const PracticeLaunch& launch)
 {
     if (stage != nullptr || ! stageFactory)
         return;
+    calibration.reset();
+    wizard.reset();
     stage = stageFactory (launch, [this] { backToLibrary(); });
     if (stage == nullptr)
         return;
+    addAndMakeVisible (*stage);
+    stage->setBounds (getLocalBounds());
+    library->setVisible (false);
+}
+
+void PracticePage::showDemo (const juce::String& kind)
+{
+    const bool pads = kind == "pads";
+    const practice::Song* song = nullptr;
+    for (const auto& s : ctx.store.songs())
+        if (s.builtin && s.kind == (pads ? "pads" : "keys"))
+        {
+            song = &s;
+            break;
+        }
+    if (song == nullptr || stage != nullptr)
+        return;
+    PracticeLaunch launch;
+    launch.song = *song;
+    launch.mode = pads ? practice::Mode::pads : practice::Mode::keys;
+    launch.diff = pads ? practice::Difficulty::hard : practice::Difficulty::medium;
+    launch.part = practice::defaultPart (*song, launch.mode);
+    launch.range = practice::loadPrefs (ctx.settings).range;
+    PracticeGameStage::Demo demo;
+    demo.atSec = 5.0;
+    demo.result = kind == "resultado";
+    stage = std::make_unique<PracticeGameStage> (ctx, launch, [this] { backToLibrary(); }, demo);
     addAndMakeVisible (*stage);
     stage->setBounds (getLocalBounds());
     library->setVisible (false);
@@ -121,6 +141,7 @@ void PracticePage::backToLibrary()
     std::shared_ptr<PracticeStage> leaving (std::move (stage));
     removeChildComponent (leaving.get());
     library->setVisible (true);
+    library->reloadPrefs();
     library->refresh();
     juce::MessageManager::callAsync ([leaving] {});
 }
@@ -130,6 +151,10 @@ void PracticePage::resized()
     library->setBounds (getLocalBounds());
     if (stage != nullptr)
         stage->setBounds (getLocalBounds());
+    if (calibration != nullptr)
+        calibration->setBounds (getLocalBounds());
+    if (wizard != nullptr)
+        wizard->setBounds (getLocalBounds());
 }
 
 } // namespace bb

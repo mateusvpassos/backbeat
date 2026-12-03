@@ -889,6 +889,8 @@ void MainComponent::drainMidiMonitor()
             mappingWindow->handleMidi (e);
         if (mode == Mode::tocar && playPage != nullptr && m.isController())
             playPage->handleController ((int) e.device, m.getControllerNumber(), m.getControllerValue());
+        if (mode == Mode::praticar && practicePage != nullptr)
+            practicePage->handleMidiMonitor ((int) e.device, m);
 
         if (m.isNoteOn())
         {
@@ -1894,7 +1896,7 @@ bool MainComponent::keyPressed (const juce::KeyPress& key)
     if (mode == Mode::tocar && playPage != nullptr && playPage->handleKeyPressed (key))
         return true;
 
-    // Tela Praticar: Enter joga, ↑/↓ escolhem a música; as teclas de nota do perfil ficam mudas.
+    // Tela Praticar: Enter joga, ↑/↓ escolhem a música, no jogo Esc/Espaço/teclas de nota; as teclas de nota do perfil ficam mudas.
     if (mode == Mode::praticar && practicePage != nullptr && practicePage->handleKeyPressed (key))
         return true;
 
@@ -1953,6 +1955,8 @@ bool MainComponent::keyStateChanged (bool)
 {
     if (playPage != nullptr)
         playPage->handleKeyStateChanged();
+    if (practicePage != nullptr)
+        practicePage->handleKeyStateChanged();
     for (auto it = heldKeys.begin(); it != heldKeys.end();)
     {
         if (! juce::KeyPress::isKeyCurrentlyDown (it->first))
@@ -2870,6 +2874,14 @@ void MainComponent::setupPractice()
     PracticeContext context { engine, rack, projectEditor, settings, practiceStore,
                               [this] { createPlayTrack(); },
                               [this] (const juce::String& text, bool isError) { setStatus (text, isError); },
+                              [this]
+                              {
+                                  auto* device = deviceManager.getCurrentAudioDevice();
+                                  if (device == nullptr || device->getCurrentSampleRate() <= 0)
+                                      return 0.0;
+                                  return device->getOutputLatencyInSamples() / device->getCurrentSampleRate();
+                              },
+                              [this] (const tl::Track& t) { return midiRouter.indexFor (t.source.midiInput); },
                               preview };
     practicePage = std::make_unique<PracticePage> (std::move (context));
     addChildComponent (*practicePage);

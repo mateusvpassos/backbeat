@@ -57,6 +57,7 @@ public:
 
     // Modo do trilho: troca só a página visível (o motor e a gravação não são tocados). Salvo em ui.modo.
     void setMode (Mode);
+    void showPracticeDemo (const juce::String& kind) { if (practicePage != nullptr) practicePage->showDemo (kind); }   // --pratica-demo
 
     // TransportControl (barra de transporte)
     TransportSnapshot transportSnapshot() override;
