@@ -400,10 +400,17 @@ juce::String trackProfile (const Project& p, const Track& t)
     return i != nullptr && i->input.kind == InputKind::midi ? i->profile : juce::String();
 }
 
-float trackSlotGainDb (const Project& p, const Track& t)
+int trackInstrumentIndex (const Project& p, const Track& t)
 {
-    const auto* i = trackInstrument (p, t);
-    return t.gainDb + (i != nullptr ? i->gainDb : 0.0f);
+    for (int i = 0; i < (int) p.instruments.size() && i < maxInstruments; ++i)
+        if (t.instrumentId.isNotEmpty() && p.instruments[(size_t) i].id == t.instrumentId)
+            return i;
+    return -1;
+}
+
+int trackInstrumentIndex (const Project& p, int trackIndex)
+{
+    return juce::isPositiveAndBelow (trackIndex, (int) p.tracks.size()) ? trackInstrumentIndex (p, p.tracks[(size_t) trackIndex]) : -1;
 }
 
 // TODO(Task 4): com a tela de Instrumentos, instrumento sem faixa é legítimo; tirar esta limpeza do adaptador.

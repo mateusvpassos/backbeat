@@ -181,10 +181,8 @@ bool Recorder::startRecording (const juce::File& takeDir, const Metadata& meta, 
         const auto& spec = meta.tracks[k];
         targets.trackWriters[spec.slot] = writers[k].get();
         kinds[spec.slot] = spec.source.kind;
-        if (spec.source.kind == tl::SourceKind::instrument)
-        {
-            targets.pluginLatency[spec.slot] = engine.getTrackLatency (spec.slot);
-        }
+        // Canal de instrumento que a faixa grava: instrumento + efeitos ligados (entrada/programa: só efeitos).
+        targets.latency[spec.slot] = engine.getInstrumentLatency (engine.getTrackRecordSource (spec.slot));
     }
     targets.inputCompensation = meta.inputCompensationSamples;
 
@@ -200,7 +198,8 @@ bool Recorder::startRecording (const juce::File& takeDir, const Metadata& meta, 
     for (const auto& spec : meta.tracks)
     {
         endPadding.push_back (recordSkipFor (targets, kinds, spec.slot) - minSkip);
-        latencies.push_back (spec.source.kind == tl::SourceKind::instrument ? targets.pluginLatency[spec.slot] : maxLatency);
+        latencies.push_back (spec.source.kind == tl::SourceKind::instrument ? targets.latency[spec.slot]
+                                                                            : maxLatency + targets.latency[spec.slot]);
     }
     targets.countInBeats = juce::jmax (0, meta.countInBars) * juce::jmax (1, meta.beatsPerBar);
     targets.timelineStart = timelineStart;

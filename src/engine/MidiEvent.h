@@ -23,11 +23,11 @@ struct MidiEvent
     // Índice do dispositivo de origem: 0 = teclado do PC e pads; 1..maxMidiInputs = dispositivos abertos.
     std::uint8_t device = 0;
 
-    // Nota de teste da janela de mapeamento ("testar"): vai só ao slot em audição, sem mapeamento.
+    // Nota de teste da janela de mapeamento ("testar"): vai só ao canal de instrumento em audição, sem mapeamento.
     bool audition = false;
 
-    // Nota da tela Tocar: vai só ao slot indicado (-1 = não é endereçada), sem mapeamento.
-    std::int8_t targetSlot = -1;
+    // Nota da tela Tocar/Praticar: vai só ao canal de instrumento indicado (-1 = não é endereçada), sem mapeamento.
+    std::int8_t targetChannel = -1;
 };
 
 // Mensagem MIDI numa posição em amostras (gravação e reprodução de takes).
@@ -36,7 +36,7 @@ struct TimedMidi
     std::uint64_t samplePos = 0;
     std::uint8_t data[3] {};
     std::uint8_t size = 0;
-    std::uint8_t slot = 0;   // canal de faixa cujo instrumento recebeu a mensagem (gravação)
+    std::uint8_t slot = 0;   // faixa que grava o canal de instrumento que recebeu a mensagem (gravação)
 };
 
 } // namespace bb

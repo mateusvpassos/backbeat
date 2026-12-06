@@ -9,6 +9,7 @@
 #include "util/BuiltinIds.h"
 
 #include <algorithm>
+#include <array>
 
 namespace bb
 {
@@ -250,7 +251,7 @@ PlayPage::PlayPage (PlayContext context) : ctx (std::move (context))
     pluginCaption.setJustificationType (juce::Justification::topLeft);
     addAndMakeVisible (pluginCaption);
     openPluginButton.getProperties().set ("variant", "primary");
-    openPluginButton.onClick = [this] { if (const int s = mainSlot(); s >= 0) ctx.rack.openWindow (s); };
+    openPluginButton.onClick = [this] { ctx.rack.openWindow (channelOf (mainSlot())); };
     styleButton (openPluginButton);
     addAndMakeVisible (openPluginButton);
 
@@ -318,13 +319,7 @@ PlayPage::PlayPage (PlayContext context) : ctx (std::move (context))
         {
             if (i == 0)
             {
-                if (const int s = mainSlot(); s >= 0)
-                {
-                    // Provisório: o slot soma o volume do instrumento (o knob edita o da faixa).
-                    const auto& project = ctx.editor.project();
-                    const auto& t = project.tracks[(size_t) s];
-                    ctx.engine.setTrackGain (s, mixexport::dbToGain (v + tl::trackSlotGainDb (project, t) - t.gainDb));
-                }
+                ctx.engine.setInstrumentGain (channelOf (mainSlot()), mixexport::dbToGain (v));   // volume do instrumento
                 volumeDirty = true;
                 commitAt = juce::Time::getMillisecondCounter() + 400;
             }
@@ -472,8 +467,8 @@ PlayPage::~PlayPage()
 {
     stopTimer();
     releaseAll();
-    for (int i = 0; i < tl::maxTracks; ++i)
-        ctx.engine.setTrackBlockedNoteChannels (i, 0);
+    for (int c = 0; c < tl::maxInstruments; ++c)
+        ctx.engine.setInstrumentBlockedNoteChannels (c, 0);
 }
 
 void PlayPage::visibilityChanged()
@@ -529,10 +524,15 @@ const tl::Track* PlayPage::trackById (const juce::String& id) const
     return slot >= 0 ? &ctx.editor.project().tracks[(size_t) slot] : nullptr;
 }
 
+int PlayPage::channelOf (int slot) const
+{
+    return tl::trackInstrumentIndex (ctx.editor.project(), slot);
+}
+
 template <class T>
 T* PlayPage::instrumentAt (int slot) const
 {
-    return slot >= 0 ? dynamic_cast<T*> (ctx.engine.getTrackInstrument (slot)) : nullptr;
+    return dynamic_cast<T*> (ctx.engine.getInstrumentPlugin (channelOf (slot)));
 }
 
 void PlayPage::selectTrack (const juce::String& id)
@@ -705,8 +705,8 @@ void PlayPage::rebuildSounds()
     pluginCaption.setVisible (! list);
     if (! list)
     {
-        const bool loaded = slot >= 0 && ctx.rack.isLoaded (slot);
-        const auto error = slot >= 0 ? ctx.rack.loadError (slot) : juce::String();
+        const bool loaded = slot >= 0 && ctx.rack.isLoaded (channelOf (slot));
+        const auto error = slot >= 0 ? ctx.rack.loadError (channelOf (slot)) : juce::String();
         pluginCaption.setText (slot < 0 ? juce::String()
                              : path.isEmpty() ? juce::String (L"A faixa não tem instrumento. Escolha um no cabeçalho da faixa (timeline) ou na página Bateria.")
                                               : pluginDisplayName (path) + (error.isNotEmpty() ? L" — " + error
@@ -725,9 +725,10 @@ void PlayPage::updateKnobs()
     const bool isSons = track != nullptr && tl::trackPluginPath (ctx.editor.project(), *track) == builtin::sons;
 
     auto& volume = knobs[0];
-    volume.setActive (track != nullptr);
-    if (track != nullptr && ! volume.isDragging() && ! volumeDirty)
-        volume.setValue (track->gainDb);
+    const auto* instrument = track != nullptr ? tl::trackInstrument (ctx.editor.project(), *track) : nullptr;
+    volume.setActive (instrument != nullptr);
+    if (instrument != nullptr && ! volume.isDragging() && ! volumeDirty)
+        volume.setValue (instrument->gainDb);
 
     const auto* sons = instrumentAt<inst::SonsInstrument> (slot);
     const inst::Knobs k = sons != nullptr ? sons->getKnobs() : inst::Knobs();
@@ -761,16 +762,16 @@ void PlayPage::commitVolume()
 {
     volumeDirty = false;
     const auto* track = trackById (trackId);
-    if (track == nullptr)
+    if (track == nullptr || track->instrumentId.isEmpty())
         return;
-    const auto id = track->id;
+    const auto id = track->instrumentId;   // provisório: o instrumento da faixa (Task 5: o instrumento escolhido)
     const auto db = (float) knobs[0].getValue();
-    ctx.editor.apply (L"Volume da faixa", [&] (tl::Project& p)
+    ctx.editor.apply (L"Volume do instrumento", [&] (tl::Project& p)
     {
-        auto* t = tl::findTrack (p, id);
-        if (t == nullptr || std::abs (t->gainDb - db) < 0.01f)
+        auto* i = tl::findInstrument (p, id);
+        if (i == nullptr || std::abs (i->gainDb - db) < 0.01f)
             return false;
-        t->gainDb = db;
+        i->gainDb = db;
         return true;
     });
 }
@@ -846,7 +847,7 @@ void PlayPage::stepSound (int delta)
 void PlayPage::sendNote (int slot, int note, int velocity, bool on)
 {
     if (slot >= 0)
-        ctx.engine.pushTargetedNote (slot, note, velocity, on);
+        ctx.engine.pushTargetedNote (channelOf (slot), note, velocity, on);
 }
 
 void PlayPage::releaseHeld (const Held& h)
@@ -879,7 +880,7 @@ void PlayPage::setSustain (bool on)
     sustainOn = on;
     sustainButton.setToggleState (on, juce::dontSendNotification);
     if (const int slot = mainSlot(); slot >= 0)
-        ctx.engine.pushTargetedMessage (slot, 0xB0, 64, on ? 127 : 0);
+        ctx.engine.pushTargetedMessage (channelOf (slot), 0xB0, 64, on ? 127 : 0);
     updatePads();
 }
 
@@ -1208,14 +1209,18 @@ void PlayPage::updatePadsMidiMask()
 {
     const bool active = isVisible() && padsFromMidi;
     const int device = active ? padsMidiDevice() : -1;
-    const auto& tracks = ctx.editor.project().tracks;
-    for (int i = 0; i < tl::maxTracks; ++i)
+    // Provisório: por faixa de instrumento, no canal do instrumento dela.
+    const auto& project = ctx.editor.project();
+    std::array<bool, tl::maxInstruments> blocked {};
+    for (int i = 0; device > 0 && i < juce::jmin ((int) project.tracks.size(), tl::maxTracks); ++i)
     {
-        const bool blocked = device > 0 && i < (int) tracks.size()
-                          && tl::trackSource (ctx.editor.project(), tracks[(size_t) i]).kind == tl::SourceKind::instrument
-                          && ctx.midiDeviceOf (tracks[(size_t) i]) == device;
-        ctx.engine.setTrackBlockedNoteChannels (i, blocked ? (std::uint16_t) (1u << (play::padsMidiChannel - 1)) : (std::uint16_t) 0);
+        const auto& t = project.tracks[(size_t) i];
+        if (const int c = channelOf (i); c >= 0 && tl::trackSource (project, t).kind == tl::SourceKind::instrument
+                                         && ctx.midiDeviceOf (t) == device)
+            blocked[(size_t) c] = true;
     }
+    for (int c = 0; c < tl::maxInstruments; ++c)
+        ctx.engine.setInstrumentBlockedNoteChannels (c, blocked[(size_t) c] ? (std::uint16_t) (1u << (play::padsMidiChannel - 1)) : (std::uint16_t) 0);
 }
 
 void PlayPage::updatePadsMidiButtons()

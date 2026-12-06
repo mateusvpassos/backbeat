@@ -64,6 +64,11 @@ int PracticeCalibration::playerSlot() const
     return -1;
 }
 
+int PracticeCalibration::playerChannel() const
+{
+    return tl::trackInstrumentIndex (ctx.editor.project(), playerSlot());
+}
+
 void PracticeCalibration::start()
 {
     if (ctx.preview)
@@ -77,7 +82,7 @@ void PracticeCalibration::start()
     }
     const auto& project = ctx.editor.project();
     const auto& t = project.tracks[(size_t) slot];
-    if ((! tl::trackMonitor (project, t) && ! t.armed) || tl::trackPluginPath (project, t).isEmpty() || ! ctx.rack.isLoaded (slot))
+    if ((! tl::trackMonitor (project, t) && ! t.armed) || tl::trackPluginPath (project, t).isEmpty() || ! ctx.rack.isLoaded (playerChannel()))
     {
         status = L"A faixa do jogador precisa estar ouvindo e com instrumento.";
         repaint();
@@ -88,7 +93,7 @@ void PracticeCalibration::start()
     pe.setBandOn (false);
     pe.setHoldAt (-1);
     pe.setLoop (0, 0);
-    pe.setPlayerSlot (slot);
+    pe.setPlayerChannel (playerChannel());
     // os 16 cliques são a "contagem" do motor: terminam no 0 da música
     pe.start (0.0, numClicks * beatSec, 1.0, numClicks);
     clicks.clear();
@@ -106,15 +111,15 @@ void PracticeCalibration::start()
 
 void PracticeCalibration::stopEngine()
 {
-    if (const int slot = playerSlot(); slot >= 0 && ! ctx.preview)
+    if (const int c = playerChannel(); c >= 0 && ! ctx.preview)
         for (const auto& [code, note] : pcKeys)
-            ctx.engine.pushTargetedNote (slot, note, 0, false);
+            ctx.engine.pushTargetedNote (c, note, 0, false);
     pcKeys.clear();
     if (! running || ctx.preview)
         return;
     auto& pe = ctx.engine.getPractice();
     pe.stop();
-    pe.setPlayerSlot (-1);
+    pe.setPlayerChannel (-1);
     running = false;
 }
 
@@ -201,9 +206,9 @@ bool PracticeCalibration::handleKeyPressed (const juce::KeyPress& key)
     else if (c >= '1' && c <= '8')
         note = practice::padLaneNotes[(size_t) (c - '1')];
     if (note >= 0 && running)
-        if (const int slot = playerSlot(); slot >= 0)
+        if (const int player = playerChannel(); player >= 0)
         {
-            ctx.engine.pushTargetedNote (slot, note, 100, true);
+            ctx.engine.pushTargetedNote (player, note, 100, true);
             pcKeys[code] = note;
         }
     return true;
@@ -215,8 +220,8 @@ void PracticeCalibration::handleKeyStateChanged()
     {
         if (! juce::KeyPress::isKeyCurrentlyDown (it->first))
         {
-            if (const int slot = playerSlot(); slot >= 0)
-                ctx.engine.pushTargetedNote (slot, it->second, 0, false);
+            if (const int player = playerChannel(); player >= 0)
+                ctx.engine.pushTargetedNote (player, it->second, 0, false);
             it = pcKeys.erase (it);
         }
         else

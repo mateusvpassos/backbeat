@@ -131,15 +131,15 @@ void LooperEngine::requestStop() noexcept
     pendingRequest.store (reqStop);
 }
 
-void LooperEngine::setRecordSource (int slot, int skipSamples) noexcept
+void LooperEngine::setRecordSource (int channel, int skipSamples) noexcept
 {
-    if (slot < 0)
+    if (channel < 0)
         recordSourcePacked.store (-1);
     else
-        recordSourcePacked.store ((std::int64_t (slot) << 32) | std::int64_t (std::uint32_t (juce::jmax (0, skipSamples))));
+        recordSourcePacked.store ((std::int64_t (channel) << 32) | std::int64_t (std::uint32_t (juce::jmax (0, skipSamples))));
 }
 
-int LooperEngine::recordSlotForBlock() noexcept
+int LooperEngine::recordChannelForBlock() noexcept
 {
     blockRecordPacked = recording.load (std::memory_order_relaxed) ? recordSourcePacked.load (std::memory_order_relaxed) : -1;
     return blockRecordPacked < 0 ? -1 : int (blockRecordPacked >> 32);

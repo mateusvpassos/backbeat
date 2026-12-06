@@ -854,7 +854,7 @@ void PracticeLibrary::refreshTracks()
     }
     else if (chosen->path.isEmpty())
         text = L"A faixa não tem instrumento: escolha um na faixa para o jogo captar as notas.";
-    else if (! ctx.preview && ! ctx.rack.isLoaded (chosen->slot))
+    else if (! ctx.preview && ! ctx.rack.isLoaded (tl::trackInstrumentIndex (ctx.editor.project(), chosen->slot)))
         text = L"O instrumento da faixa ainda não carregou.";
 
     const bool changed = text != warnLabel.getText() || wasCreate != showCreate || wasListen != showListen

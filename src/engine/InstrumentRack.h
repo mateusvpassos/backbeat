@@ -26,10 +26,11 @@ juce::String builtinDisplayName (const juce::String& path);   // "Sons Backbeat"
 juce::String pluginDisplayName (const juce::String& path);    // embutido: o nome dele; VST3: nome do arquivo sem extensão
 std::unique_ptr<juce::AudioPluginInstance> createBuiltin (const juce::String& path, juce::String& error);
 
-// Instrumentos das faixas (thread de mensagens): um plugin VST3 por faixa de instrumento, no slot da faixa
-// (slot i = faixa i). sync() segue o projeto: descarrega o que saiu, move o plugin de uma faixa que mudou de
-// posição e enfileira o que falta carregar (um por volta do laço de mensagens, para a interface não travar).
-// Janelas dos plugins por faixa, sempre destruídas antes do plugin.
+// Plugins dos instrumentos do projeto (thread de mensagens): o plugin de instrumento de cada instrumento MIDI no
+// canal de instrumento do motor (slot i = canal i = Project::instruments[i]). sync() segue o projeto: descarrega o
+// que saiu, move o plugin de um instrumento que mudou de posição e enfileira o que falta carregar (um por volta do
+// laço de mensagens, para a interface não travar). Janelas dos plugins por instrumento, sempre destruídas antes do
+// plugin. Provisório até a Task 3: só o plugin de instrumento (os efeitos ainda não são carregados).
 class InstrumentRack final : private juce::Timer
 {
 public:
@@ -54,8 +55,8 @@ public:
     InstrumentRack (AudioEngine&, ProfileManager&, Factory);
     ~InstrumentRack() override;   // fecha as janelas e descarrega tudo
 
-    // Carrega/descarrega por slot conforme pluginPath das faixas de instrumento. Nunca recarrega se o caminho
-    // da faixa não mudou (nem depois de um erro); o estado salvo (stateBase64) vale ao carregar.
+    // Carrega/descarrega por canal conforme o plugin dos instrumentos MIDI. Nunca recarrega se o caminho do
+    // instrumento não mudou (nem depois de um erro); o estado salvo (stateBase64) vale ao carregar.
     void sync (const tl::Project&);
     bool loadNext();                         // carrega o próximo pendente (false = nada pendente)
     void loadAllPending();                   // tudo de uma vez (testes)
@@ -82,36 +83,36 @@ public:
     void profilesChanged() { tableCache.clear(); }
 
     void unloadAll();
-    // Esquece os estados ao vivo guardados (trocar de projeto: ids de faixa de outro projeto não valem mais).
+    // Esquece os estados ao vivo guardados (trocar de projeto: ids de instrumento de outro projeto não valem mais).
     void forgetLiveStates() { liveStates.clear(); }
-    // Esquece o estado ao vivo de uma faixa num caminho (o estado do projeto passa a valer no próximo load:
-    // escolher um som do Sons Backbeat no menu da faixa).
-    void forgetLiveState (const juce::String& trackId, const juce::String& path) { liveStates.erase (trackId + "|" + path); }
-    // Faixa ainda carregando (pendente): troca o estado que será aplicado ao abrir. false = não está pendente.
-    bool setPendingState (const juce::String& trackId, const juce::String& stateBase64);
+    // Esquece o estado ao vivo de um instrumento num caminho (o estado do projeto passa a valer no próximo load:
+    // escolher um som do Sons Backbeat no menu).
+    void forgetLiveState (const juce::String& instrumentId, const juce::String& path) { liveStates.erase (instrumentId + "|" + path); }
+    // Instrumento ainda carregando (pendente): troca o estado que será aplicado ao abrir. false = não está pendente.
+    bool setPendingState (const juce::String& instrumentId, const juce::String& stateBase64);
 
     std::function<void()> onChanged;          // carregou, descarregou ou falhou
 
 private:
     struct Slot
     {
-        juce::String trackId, trackName, path, state, error;
+        juce::String instrumentId, name, path, state, error;
         bool pending = false;
     };
 
     void timerCallback() override;
-    int slotOf (const juce::String& trackId) const;
-    juce::String windowTitle (int slot) const;   // "plugin · faixa"
+    int slotOf (const juce::String& instrumentId) const;
+    juce::String windowTitle (int slot) const;   // "plugin · instrumento"
     void notify() { if (onChanged) onChanged(); }
 
     AudioEngine& engine;
     ProfileManager& profiles;
     Factory factory;
-    std::array<Slot, tl::maxTracks> slots;
-    std::map<juce::String, std::unique_ptr<PluginWindow>> windows;   // por id da faixa
+    std::array<Slot, tl::maxInstruments> slots;
+    std::map<juce::String, std::unique_ptr<PluginWindow>> windows;   // por id do instrumento
     DrumCatalog ssd5Catalog = DrumCatalog::builtInSsd5();
     mutable std::map<juce::String, MappingTable> tableCache;
-    std::map<juce::String, juce::String> liveStates;   // "id da faixa|caminho" -> estado do plugin ao descarregar
+    std::map<juce::String, juce::String> liveStates;   // "id do instrumento|caminho" -> estado do plugin ao descarregar
 
     JUCE_DECLARE_WEAK_REFERENCEABLE (InstrumentRack)
     JUCE_DECLARE_NON_COPYABLE (InstrumentRack)

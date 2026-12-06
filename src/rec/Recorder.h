@@ -18,14 +18,16 @@ namespace bb
 // Orquestra a gravação na thread de mensagens (o AudioEngine faz a parte de tempo real).
 //
 // Cada gravação vai direto para a pasta do take indicada por quem chamou, com:
-//   <stem>.wav    um por faixa armada (origem ao vivo antes do fader), 24 bits; mono só para entrada mono.
-//                 Todos do mesmo tamanho; o de instrumento alinhado amostra a amostra com o MIDI do slot
+//   <stem>.wav    um por faixa armada (canal de instrumento da faixa depois dos efeitos, antes do ganho), 24 bits;
+//                 mono só para entrada mono. Todos do mesmo tamanho; o de instrumento alinhado amostra a amostra
+//                 com o MIDI do canal
 //   <stem>.mid    uma por faixa de instrumento: as notas que o instrumento daquela faixa recebeu (depois do mapeamento)
 //   sessao.json   metadados (taxa, duração, perfil, kit, faixas gravadas, perdas)
 struct TrackRecordSpec
 {
     juce::String trackId, fileStem;   // stem já sanitizado e único (o Recorder recusa repetidos)
-    int slot = 0;                     // canal de faixa do motor (= índice da faixa na timeline)
+    int slot = 0;                     // faixa do motor (= índice da faixa na timeline; o canal de instrumento
+                                      // gravado é o setTrackRecordSource dela)
     tl::Source source;
     juce::String plugin, profile, kit;   // faixa de instrumento: nome do plugin, perfil e kit dela (sessao.json)
 };

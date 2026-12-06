@@ -266,30 +266,29 @@ public:
             expect (! rig.practice().isRunning());
         }
 
-        beginTest (L"nota do slot do jogador capturada com a posição da música");
+        beginTest (L"nota do canal de instrumento do jogador capturada com a posição da música (o canal roda sem ouvir)");
         for (const double speed : { 1.0, 0.5 })
         {
             Rig rig;
             auto player = std::make_unique<ImpulseInstrument>();
-            rig.engine.setTrackInstrument (0, std::move (player));
+            rig.engine.setInstrumentPlugin (3, std::move (player));
             LiveSource src;
             src.kind = tl::SourceKind::instrument;
-            rig.engine.setTrackSource (0, src);
-            rig.engine.setTrackMonitor (0, true);
-            rig.engine.setTrackMidiInput (0, 0);
-            rig.practice().setPlayerSlot (0);
+            rig.engine.setInstrumentInput (3, src);   // sem "ouvir": o canal do jogador roda por ser o do jogador
+            rig.engine.setInstrumentMidiInput (3, 0);
+            rig.practice().setPlayerChannel (3);
 
-            rig.engine.pushTargetedNote (0, 64, 90, true);   // parado: descartada
+            rig.engine.pushTargetedNote (3, 64, 90, true);   // parado: descartada
             rig.run (1);
             PracticeEngine::PlayerNote n {};
             expect (! rig.practice().popPlayerNote (n), "parado não captura");
 
             rig.practice().start (0.0, 0.0, speed);
             rig.run (10);
-            rig.engine.pushTargetedNote (0, 64, 90, true);
+            rig.engine.pushTargetedNote (3, 64, 90, true);
             rig.run (1);
-            rig.engine.pushTargetedNote (0, 64, 0, false);
-            rig.engine.pushTargetedNote (1, 65, 90, true);   // outro slot: não é o jogador
+            rig.engine.pushTargetedNote (3, 64, 0, false);
+            rig.engine.pushTargetedNote (1, 65, 90, true);   // outro canal: não é o jogador
             rig.run (1);
 
             expect (rig.practice().popPlayerNote (n));
@@ -349,14 +348,14 @@ public:
         {
             Rig rig;
             auto player = std::make_unique<ImpulseInstrument>();
-            rig.engine.setTrackInstrument (0, std::move (player));
+            rig.engine.setInstrumentPlugin (0, std::move (player));
             LiveSource src;
             src.kind = tl::SourceKind::instrument;
-            rig.engine.setTrackSource (0, src);
-            rig.engine.setTrackMidiInput (0, 0);
-            rig.engine.setTrackGain (0, 0.0f);   // só a captura: o impulso do jogador não entra na saída
-            rig.engine.setTrackMonitor (0, true);
-            rig.practice().setPlayerSlot (0);
+            rig.engine.setInstrumentInput (0, src);
+            rig.engine.setInstrumentMidiInput (0, 0);
+            rig.engine.setInstrumentGain (0, 0.0f);   // só a captura: o impulso do jogador não entra na saída
+            rig.engine.setInstrumentMonitor (0, true);
+            rig.practice().setPlayerChannel (0);
 
             rig.practice().start (0.5, 1.0, 0.5, 4);   // posição começa em -0,5
             rig.run (10);
@@ -404,14 +403,14 @@ public:
         beginTest (L"nota do jogador traz o canal MIDI");
         {
             Rig rig;
-            rig.engine.setTrackInstrument (0, std::make_unique<ImpulseInstrument>());
+            rig.engine.setInstrumentPlugin (0, std::make_unique<ImpulseInstrument>());
             LiveSource src;
             src.kind = tl::SourceKind::instrument;
-            rig.engine.setTrackSource (0, src);
-            rig.engine.setTrackMidiInput (0, 0);
-            rig.engine.setTrackGain (0, 0.0f);
-            rig.engine.setTrackMonitor (0, true);
-            rig.practice().setPlayerSlot (0);
+            rig.engine.setInstrumentInput (0, src);
+            rig.engine.setInstrumentMidiInput (0, 0);
+            rig.engine.setInstrumentGain (0, 0.0f);
+            rig.engine.setInstrumentMonitor (0, true);
+            rig.practice().setPlayerChannel (0);
             rig.practice().start (0.0, 0.0, 1.0);
             rig.run (2);
             rig.engine.pushTargetedMessage (0, 0x99, 38, 100);

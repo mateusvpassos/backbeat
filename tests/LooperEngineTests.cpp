@@ -333,10 +333,10 @@ public:
             expectEquals (rig.outL.back(), 0.0f);
         }
 
-        beginTest (L"fila de gravação: entrada do slot de origem com o relógio certo");
+        beginTest (L"fila de gravação: entrada do canal de instrumento de origem com o relógio certo");
         {
             LooperRig rig;
-            rig.engine.setTrackSource (2, { tl::SourceKind::input, 0, -1, -1 });   // mono, sem "ouvir"
+            rig.engine.setInstrumentInput (2, { tl::SourceKind::input, 0, -1, -1 });   // mono, sem "ouvir"
             rig.looper().setRecordSource (2, 100);
             rig.run (2, true);
             juce::AudioBuffer<float> chunk;
@@ -367,7 +367,7 @@ public:
             expectEquals (chunks, 6);
             expectEquals (total, 6 * block, "tamanho total = renderizado gravando");
             expect (clocksOk, "clock = relógio do bloco - descarte da origem");
-            expect (samplesOk, "sinal da entrada do slot, mono nos dois canais");
+            expect (samplesOk, "sinal da entrada do canal, mono nos dois canais");
             expectEquals ((int) rig.looper().getRecordDropped(), 0);
             expectEquals (rig.outL[(size_t) firstPos + 10], 0.0f, "origem sem \"ouvir\" não soa");
         }
@@ -375,7 +375,7 @@ public:
         beginTest (L"fila de gravação: origem indisponível grava silêncio");
         {
             LooperRig rig;
-            rig.engine.setTrackSource (0, { tl::SourceKind::input, 5, -1, -1 });   // canal que não existe
+            rig.engine.setInstrumentInput (0, { tl::SourceKind::input, 5, -1, -1 });   // canal que não existe
             rig.looper().setRecordSource (0);
             rig.looper().setRecording (true);
             rig.looper().requestPlay (0);   // só um relógio andando enfileira
@@ -394,11 +394,13 @@ public:
             expectEquals (peak, 0.0f);
         }
 
-        beginTest (L"fila de gravação: instrumento sem ouvir nem armar ainda grava");
+        beginTest (L"fila de gravação: instrumento sem ouvir nem armar ainda grava, depois dos efeitos e antes do volume");
         {
             LooperRig rig;
-            rig.engine.setTrackInstrument (1, std::make_unique<ConstantPlugin>());
-            rig.engine.setTrackSource (1, { tl::SourceKind::instrument });
+            rig.engine.setInstrumentPlugin (1, std::make_unique<ConstantPlugin>());
+            rig.engine.setInstrumentEffect (1, 0, std::make_unique<testing::GainDelayEffect> (2.0f, 0));   // 0,25 × 2
+            rig.engine.setInstrumentInput (1, { tl::SourceKind::instrument });
+            rig.engine.setInstrumentGain (1, 0.1f);
             rig.looper().setRecordSource (1);
             rig.looper().setRecording (true);
             rig.looper().requestPlay (0);
@@ -410,11 +412,11 @@ public:
             while (rig.looper().popRecorded (chunk, info))
             {
                 for (int i = 0; i < info.numSamples; ++i)
-                    ok = ok && chunk.getSample (0, i) == 0.25f && chunk.getSample (1, i) == 0.25f;
+                    ok = ok && chunk.getSample (0, i) == 0.5f && chunk.getSample (1, i) == 0.5f;
                 total += info.numSamples;
             }
             expectEquals (total, 3 * block);
-            expect (ok, "saída do instrumento na fila");
+            expect (ok, "saída do instrumento depois do efeito na fila (volume não conta)");
             expectEquals (rig.outL.back(), 0.0f, "sem ouvir: não soa");
         }
 
@@ -437,7 +439,7 @@ public:
         beginTest (L"fila de gravação: parado não enfileira (relógio velho); ao tocar o bloco sai com o relógio novo");
         {
             LooperRig rig;
-            rig.engine.setTrackSource (0, { tl::SourceKind::input, 0, -1, -1 });
+            rig.engine.setInstrumentInput (0, { tl::SourceKind::input, 0, -1, -1 });
             rig.looper().setRecordSource (0, 0);
             rig.looper().setRecording (true);
             rig.run (4, true);

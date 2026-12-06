@@ -70,15 +70,16 @@ public:
     Pos anchor() const noexcept      { return anchorValue.load (std::memory_order_acquire); }
     bool isPlaying() const noexcept  { return playing.load (std::memory_order_acquire); }
 
-    // Faixa (slot) cujo sinal ao vivo antes do fader vai para a fila; -1 = nenhuma. `skipSamples` = o descarte de
-    // começo que a gravação da faixa usaria (recordSkipFor): o sinal chega atrasado desse tanto, então cada bloco
-    // vai para a fila marcado com `clock - skipSamples` (atraso fixo; o consumidor alinha pelo relógio).
-    void setRecordSource (int slot, int skipSamples = 0) noexcept;
+    // Canal de instrumento cujo sinal (depois dos efeitos, antes do ganho) vai para a fila; -1 = nenhum.
+    // `skipSamples` = o descarte de começo que a gravação de uma faixa nesse canal usaria (recordSkipFor): o sinal
+    // chega atrasado desse tanto, então cada bloco vai para a fila marcado com `clock - skipSamples` (atraso fixo;
+    // o consumidor alinha pelo relógio).
+    void setRecordSource (int channel, int skipSamples = 0) noexcept;
     void setRecording (bool on) noexcept         { recording.store (on); }
     int getRecordSource() const noexcept         { const auto p = recordSourcePacked.load(); return p < 0 ? -1 : int (p >> 32); }
-    // Slot a capturar neste bloco (-1 = não grava). Thread de áudio, uma vez por bloco antes do render: fotografa
-    // slot e descarte juntos; o render usa o descarte desta mesma leitura.
-    int recordSlotForBlock() noexcept;
+    // Canal a capturar neste bloco (-1 = não grava). Thread de áudio, uma vez por bloco antes do render: fotografa
+    // canal e descarte juntos; o render usa o descarte desta mesma leitura.
+    int recordChannelForBlock() noexcept;
 
     struct Chunk
     {
@@ -171,7 +172,7 @@ private:
     std::atomic<Pos> clockValue { 0 };
     std::atomic<bool> playing { false };
 
-    std::atomic<std::int64_t> recordSourcePacked { -1 };   // (slot << 32) | skip; -1 = nenhum
+    std::atomic<std::int64_t> recordSourcePacked { -1 };   // (canal << 32) | skip; -1 = nenhum
     std::atomic<bool> recording { false };
     std::atomic<std::uint32_t> recordDropped { 0 };
 

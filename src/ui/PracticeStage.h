@@ -51,6 +51,7 @@ private:
     void releaseEngine();
 
     int playerSlot() const;               // slot da faixa do jogador (-1 = sumiu)
+    int playerChannel() const;            // provisório: canal de instrumento do motor da faixa do jogador (-1)
     juce::String trackProblem() const;    // por que a faixa do jogador não capta notas (vazio = tudo certo)
     double drawTime() const;              // instante desenhado na linha de acerto = o instante julgado (songNow - compensação)
     double compensationSec() const;       // (latência de saída + ajuste) em segundos da música

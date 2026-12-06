@@ -327,7 +327,9 @@ public:
                 expect (p.tracks[0].armed && p.tracks[2].solo);
                 expect (trackSource (p, p.tracks[0]) == instrumentSource ("edrum-id") && trackMonitor (p, p.tracks[0]));
                 expect (trackPluginPath (p, p.tracks[0]) == "C:/x/SSDSampler5.vst3");
-                expectEquals (trackSlotGainDb (p, p.tracks[0]), -6.0f);   // provisorio: slot soma os dois ate a Task 2
+                expectEquals (trackInstrumentIndex (p, p.tracks[0]), 0);
+                expectEquals (trackInstrumentIndex (p, 2), 2);
+                expectEquals (trackInstrumentIndex (p, 3), -1, "faixa que nao existe");
             }
         }
 
@@ -458,7 +460,7 @@ public:
                     expect (trackSource (q, q.tracks[i]) == trackSource (p, p.tracks[i]));
                     expect (q.tracks[i].name == p.tracks[i].name);
                     expectEquals (q.tracks[i].gainDb, p.tracks[i].gainDb);
-                    expectEquals (trackSlotGainDb (q, q.tracks[i]), trackSlotGainDb (p, p.tracks[i]));
+                    expectEquals (trackInstrumentIndex (q, q.tracks[i]), trackInstrumentIndex (p, p.tracks[i]));
                     expectEquals ((int) q.tracks[i].clips.size(), 1);
                     expect (q.tracks[i].clips[0].file == p.tracks[i].clips[0].file);
                 }

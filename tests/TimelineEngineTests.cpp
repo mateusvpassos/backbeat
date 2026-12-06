@@ -341,7 +341,7 @@ public:
             engine.audioDeviceStopped();
         }
 
-        beginTest (L"canais de faixa: ganho do slot 2, mudo no slot 0, origem do slot 5 não interfere");
+        beginTest (L"faixas: ganho da faixa 2, mudo na faixa 0, entrada do canal de instrumento 5 não interfere");
         {
             const auto halfFile = tempFile ("backbeat-tle-050.wav");
             testing::writeConstantWav (halfFile, 2, (int) rate, 0.5f, 0.5f, rate);
@@ -352,17 +352,16 @@ public:
             rig.player.setPlan (std::move (plan));
             rig.engine.setTrackGain (2, 0.25f);
             rig.engine.setTrackMute (0, true);
-            rig.engine.setTrackMute (5, true);         // slot 5 ouve uma entrada que soa, mas está mudo
+            rig.engine.setTrackRecordSource (5, 5);    // a faixa 5 grava o canal 5 (desarmada, sem ouvir)
             std::vector<float> live ((size_t) block, 0.3f);
             const float* inputs[] = { live.data() };
             expect (rig.engine.requestPlayFrom (0));
             rig.run (4, inputs, 1);
             for (int b = 0; b < 4; ++b)
             {
-                // Trocar a origem e o "ouvir" de outro slot entre blocos não muda a saída do slot 2.
-                rig.engine.setTrackSource (5, b % 2 == 0 ? LiveSource { tl::SourceKind::input, 0, -1 }
-                                                         : LiveSource { tl::SourceKind::app, -1, -1, 0 });
-                rig.engine.setTrackMonitor (5, b % 2 == 0);
+                // Trocar a entrada de outro canal (sem ouvir) entre blocos não muda a saída da faixa 2.
+                rig.engine.setInstrumentInput (5, b % 2 == 0 ? LiveSource { tl::SourceKind::input, 0, -1 }
+                                                             : LiveSource { tl::SourceKind::app, -1, -1, 0 });
                 rig.run (1, inputs, 1);
             }
             int bad = 0;
@@ -371,15 +370,23 @@ public:
             expectEquals (bad, 0, L"saída = clipe do slot 2 × 0,25");
             expectWithinAbsoluteError (rig.engine.takeTrackPeak (2), 0.25f * 0.25f, 1.0e-5f, L"medidor depois do fader");
             expectEquals (rig.engine.takeTrackPeak (0), 0.0f, L"slot mudo: medidor zerado");
-            rig.engine.setTrackSource (2, { tl::SourceKind::input, -1, -1 });
-            rig.engine.setTrackMonitor (2, true);
+            rig.engine.setInstrumentInput (2, { tl::SourceKind::input, -1, -1 });
+            rig.engine.setTrackRecordSource (2, 2);
+            rig.engine.setTrackArmed (2, true);
+            rig.engine.setInstrumentMonitor (2, true);
             rig.run (1, inputs, 1);
             expectWithinAbsoluteError (rig.engine.takeTrackPeak (2), 0.25f * 0.25f, 1.0e-5f,
-                                       L"ouvindo origem indisponível: medidor mostra a reprodução");
-            rig.engine.setTrackSource (5, { tl::SourceKind::input, 0, -1 });
-            rig.engine.setTrackMonitor (5, true);
+                                       L"armada numa entrada indisponível: medidor mostra a reprodução");
+            rig.engine.setInstrumentInput (5, { tl::SourceKind::input, 0, -1 });
+            rig.engine.setInstrumentMonitor (5, true);
+            rig.engine.setTrackMute (5, true);   // mudo da faixa não cala o instrumento
+            rig.output.clear();
             rig.run (1, inputs, 1);
-            expectWithinAbsoluteError (rig.engine.takeTrackPeak (5), 0.3f, 1.0e-6f, L"a entrada do slot 5 soa (medidor antes do fader)");
+            expectWithinAbsoluteError (rig.engine.takeInstrumentPeak (5), 0.3f, 1.0e-6f, L"a entrada do canal 5 soa (medidor antes do volume)");
+            int wrong = 0;
+            for (auto v : rig.output)
+                wrong += near (v, 0.25f * 0.25f + 0.3f) ? 0 : 1;
+            expectEquals (wrong, 0, L"saída = clipe da faixa 2 + entrada ao vivo do canal 5");
             rig.engine.requestStop();
             rig.run (1);
             halfFile.deleteFile();
@@ -412,7 +419,8 @@ public:
         Recorder::Metadata meta;
         meta.tracks.push_back ({ "t1", "t1", 0, tl::instrumentSource() });
         meta.tracks.push_back ({ "t2", "Guitarra", 3, tl::inputSource (0) });
-        engine.setTrackSource (0, { tl::SourceKind::instrument });
+        engine.setInstrumentInput (0, { tl::SourceKind::instrument });
+        engine.setTrackRecordSource (0, 0);
 
         beginTest (L"stems repetidos ou nenhuma faixa: recusa sem criar nada");
         {
@@ -500,7 +508,8 @@ public:
             Recorder::Metadata m;
             m.inputCompensationSamples = 500;
             m.tracks.push_back ({ "t2", "t2", 3, tl::inputSource (0) });
-            engine.setTrackSource (3, { tl::SourceKind::input, 0, -1 });   // o motor descarta a compensação
+            engine.setInstrumentInput (3, { tl::SourceKind::input, 0, -1 });   // o motor descarta a compensação
+            engine.setTrackRecordSource (3, 3);
             juce::String error;
             expect (rec.startRecording (dir2, m, 0, error), error);
             runBlocks (20);

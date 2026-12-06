@@ -43,37 +43,38 @@ Pos LooperSession::barLength() const
 
 int LooperSession::sourceSlot (const juce::String& trackId) const
 {
+    // Provisório (Task 5: origem = instrumento): a faixa de origem grava o canal do instrumento dela.
     if (trackId.isEmpty())
         return -1;
-    const auto& tracks = editor.project().tracks;
-    for (int i = 0; i < (int) tracks.size() && i < tl::maxTracks; ++i)
-        if (tracks[(size_t) i].id == trackId)
-            return tl::trackSource (editor.project(), tracks[(size_t) i]).canRecord() ? i : -1;
+    const auto& p = editor.project();
+    for (int i = 0; i < (int) p.tracks.size() && i < tl::maxTracks; ++i)
+        if (p.tracks[(size_t) i].id == trackId)
+            return tl::trackSource (p, p.tracks[(size_t) i]).canRecord() ? tl::trackInstrumentIndex (p, p.tracks[(size_t) i]) : -1;
     return -1;
 }
 
-int LooperSession::sourceSkip (int slot) const
+int LooperSession::sourceSkip (int channel) const
 {
-    // O mesmo descarte da gravação da faixa, como se só ela gravasse.
-    bool recorded[tl::maxTracks] {};
-    int latency[tl::maxTracks] {};
-    tl::SourceKind kinds[tl::maxTracks] {};
-    const auto& tracks = editor.project().tracks;
-    for (int i = 0; i < (int) tracks.size() && i < tl::maxTracks; ++i)
-        kinds[i] = tl::trackSource (editor.project(), tracks[(size_t) i]).kind;
-    recorded[slot] = true;
-    latency[slot] = engine.getTrackLatency (slot);
-    return recordSkipFor (recorded, latency, inputCompensation, kinds, slot);
+    // O mesmo descarte da gravação de uma faixa nesse canal de instrumento, como se só ela gravasse.
+    bool recorded[tl::maxInstruments] {};
+    int latency[tl::maxInstruments] {};
+    tl::SourceKind kinds[tl::maxInstruments] {};
+    const auto& instruments = editor.project().instruments;
+    for (int i = 0; i < (int) instruments.size() && i < tl::maxInstruments; ++i)
+        kinds[i] = tl::sourceOf (instruments[(size_t) i].input).kind;
+    recorded[channel] = true;
+    latency[channel] = engine.getInstrumentLatency (channel);
+    return recordSkipFor (recorded, latency, inputCompensation, kinds, channel);
 }
 
-void LooperSession::setRecordSource (int slot)
+void LooperSession::setRecordSource (int channel)
 {
-    const int skip = slot >= 0 ? sourceSkip (slot) : 0;
-    if (slot == recordSlot && skip == recordSkip)
+    const int skip = channel >= 0 ? sourceSkip (channel) : 0;
+    if (channel == recordSlot && skip == recordSkip)
         return;
-    recordSlot = slot;
+    recordSlot = channel;
     recordSkip = skip;
-    looperEngine.setRecordSource (slot, skip);
+    looperEngine.setRecordSource (channel, skip);
 }
 
 void LooperSession::reportWriteFailures()
@@ -563,7 +564,7 @@ bool LooperSession::refreshRecordSource()
         cancelTake();   // faixa de origem apagada (ou sem origem ao vivo)
         return true;
     }
-    setRecordSource (slot);   // a faixa pode ter mudado de lugar ou de latência
+    setRecordSource (slot);   // o instrumento pode ter mudado de lugar ou de latência
     return false;
 }
 

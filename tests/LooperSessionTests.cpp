@@ -49,7 +49,7 @@ namespace
                 trackId = tl::addTrack (p, tl::inputSource (0), "Guitarra");
                 return true;
             });
-            engine.setTrackSource (0, { tl::SourceKind::input, 0, -1, -1 });
+            engine.setInstrumentInput (0, { tl::SourceKind::input, 0, -1, -1 });
         }
 
         LooperEngine& looper() { return engine.getLooper(); }
@@ -664,7 +664,7 @@ public:
             expectEquals (rig.info (i).layers, 2);
         }
 
-        beginTest (L"faixa de origem trocada de lugar durante o take: onTracksChanged re-resolve o slot");
+        beginTest (L"instrumento da faixa de origem trocado de lugar durante o take: onTracksChanged re-resolve o canal");
         {
             SessionRig rig;
             const int i = rig.s().addLoop();
@@ -675,9 +675,10 @@ public:
             {
                 tl::addTrack (p, tl::inputSource (1), "Outra");
                 std::swap (p.tracks[0], p.tracks[1]);
+                std::swap (p.instruments[0], p.instruments[1]);   // o canal segue o instrumento, não a faixa
                 return true;
             });
-            rig.engine.setTrackSource (1, { tl::SourceKind::input, 0, -1, -1 });
+            rig.engine.setInstrumentInput (1, { tl::SourceKind::input, 0, -1, -1 });
             rig.s().onTracksChanged();
             expectEquals (rig.looper().getRecordSource(), 1);
         }

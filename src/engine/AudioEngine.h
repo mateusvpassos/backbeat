@@ -13,6 +13,7 @@
 #include "util/SeqLock.h"
 #include "util/SpscQueue.h"
 
+#include <array>
 #include <atomic>
 #include <memory>
 
@@ -30,7 +31,7 @@ enum class TransportState
     countIn     // contagem antes de gravar (metrônomo tocando, nada sendo gravado ainda)
 };
 
-// Origem ao vivo de um canal de faixa (o que "ouvir" soma na saída).
+// Entrada ao vivo de um canal de instrumento (instrument = MIDI -> plugin; input = canais; app = programa).
 struct LiveSource
 {
     tl::SourceKind kind = tl::SourceKind::none;
@@ -42,33 +43,38 @@ struct LiveSource
 constexpr int maxAppSources = 4;
 
 // O que gravar e onde (writers podem ser nulos). Pertencem a quem pediu até takeResourcesReleased().
-// Writer da faixa i = origem ao vivo do canal i antes do fader, travada no início da gravação.
+// Writer da faixa i = sinal do canal de instrumento que a faixa grava (setTrackRecordSource), depois dos efeitos e
+// antes do ganho/ouvir; o canal é travado no início da gravação.
 struct RecordTargets
 {
     DiskWriter* trackWriters[tl::maxTracks] {};   // nulo = faixa não grava
-    int pluginLatency[tl::maxTracks] {};  // latência do instrumento de cada slot (só vale para faixa de instrumento)
+    int latency[tl::maxTracks] {};  // latência do canal de instrumento de cada faixa (getInstrumentLatency)
     int inputCompensation = 0;  // entradas descartam mais isto: latência de entrada + saída (+ ajuste fino)
     int countInBeats = 0;       // tempos de contagem antes de começar (0 = grava na hora)
     tl::SamplePos timelineStart = 0;   // posição da timeline em que o take começa (cursor)
 };
 
-// Amostras que a faixa `slot` descarta do começo da gravação (`kinds[i]` = origem de cada slot; só contam
-// os slots com writer):
-//   instrumento = latência do próprio plugin (WAV alinhado ao MIDI que o slot recebeu);
-//   entrada = inputCompensation + maior latência entre os instrumentos gravando ("como ouvido");
-//   programa (e nenhuma) = essa mesma maior latência.
+// Amostras que a faixa `slot` descarta do começo da gravação (`kinds[i]` = entrada do canal de instrumento da
+// faixa i; `latency[i]` = latência desse canal: instrumento + efeitos ligados; só contam as faixas com writer):
+//   instrumento (MIDI) = a própria latência (WAV alinhado ao MIDI que o canal recebeu);
+//   entrada = inputCompensation + maior latência entre os instrumentos MIDI gravando ("como ouvido") + a dos
+//   próprios efeitos;
+//   programa (e nenhuma) = essa mesma maior latência + a dos próprios efeitos.
 int maxRecordedInstrumentLatency (const RecordTargets&, const tl::SourceKind* kinds) noexcept;
 int recordSkipFor (const RecordTargets&, const tl::SourceKind* kinds, int slot) noexcept;
-// Mesma regra com os slots gravados dados direto (`recorded[i]` no lugar de trackWriters[i] != nullptr).
-int recordSkipFor (const bool* recorded, const int* pluginLatency, int inputCompensation,
+// Mesma regra com as faixas gravadas dadas direto (`recorded[i]` no lugar de trackWriters[i] != nullptr). Serve
+// também indexada por canal de instrumento (looper): os vetores têm tl::maxTracks == tl::maxInstruments posições.
+int recordSkipFor (const bool* recorded, const int* latency, int inputCompensation,
                    const tl::SourceKind* kinds, int slot) noexcept;
+static_assert (tl::maxTracks == tl::maxInstruments, "recordSkipFor indexa faixas e canais com o mesmo tamanho");
 
-// Callback ASIO: recebe o MIDI das filas lock-free, roda o instrumento de cada faixa e manda pra saída.
+// Callback ASIO: recebe o MIDI das filas lock-free, roda os canais de instrumento (entrada ao vivo -> plugin de
+// instrumento -> efeitos -> volume/ouvir), soma a reprodução das faixas e manda pra saída.
 //
 // Regras da thread de áudio (audioDeviceIOCallbackWithContext):
 //   - sem alocação, sem lock bloqueante, sem I/O;
-//   - o instrumento de cada slot é protegido por um SpinLock usado só com tryLock: se a thread de
-//     mensagens estiver trocando aquele instrumento, o slot sai em silêncio naquele bloco em vez de esperar.
+//   - o plugin de instrumento e cada efeito de um canal têm um SpinLock usado só com tryLock: trocando o
+//     instrumento, o canal sai em silêncio naquele bloco; trocando um efeito, o sinal passa direto por ele.
 class AudioEngine final : public juce::AudioIODeviceCallback
 {
 public:
@@ -81,23 +87,36 @@ public:
     AudioEngine();
     ~AudioEngine() override;
 
-    // ---- Instrumento por faixa (thread de mensagens) ----
-    // Prepara o plugin (se o dispositivo estiver aberto) e troca o instrumento do slot de forma segura.
-    // Devolve o anterior para ser destruído fora da thread de áudio (nulo = slot sem instrumento).
-    std::unique_ptr<juce::AudioPluginInstance> setTrackInstrument (int slot, std::unique_ptr<juce::AudioPluginInstance>);
-    juce::AudioPluginInstance* getTrackInstrument (int slot) const noexcept;
-    // Dispositivo MIDI que o slot escuta (0 = teclado do PC e pads, 1..maxMidiInputs; -1 = nenhum).
-    // O instrumento recebe MIDI com "ouvir" ligado ou armado (e gravando); soa só com "ouvir".
-    void setTrackMidiInput (int slot, int device) noexcept;
-    // Mapeamento aplicado ao MIDI que chega ao instrumento do slot (SeqLock por slot). Não vale para o
+    // ---- Canais de instrumento c (0..tl::maxInstruments-1; thread de mensagens) ----
+    // Entrada ao vivo do canal (tipo + canais ativos / slot de programa). SeqLock: o áudio nunca vê tipo novo com
+    // canais velhos.
+    void setInstrumentInput (int c, const LiveSource&) noexcept;
+    // Prepara o plugin (se o dispositivo estiver aberto) e troca de forma segura o instrumento (MIDI -> áudio) ou o
+    // efeito `index` (0..tl::maxEffects-1, em série na ordem dos índices; nulo = vaga vazia, pulada). Devolvem o
+    // anterior para ser destruído fora da thread de áudio.
+    std::unique_ptr<juce::AudioPluginInstance> setInstrumentPlugin (int c, std::unique_ptr<juce::AudioPluginInstance>);
+    std::unique_ptr<juce::AudioPluginInstance> setInstrumentEffect (int c, int index, std::unique_ptr<juce::AudioPluginInstance>);
+    juce::AudioPluginInstance* getInstrumentPlugin (int c) const noexcept;
+    juce::AudioPluginInstance* getInstrumentEffect (int c, int index) const noexcept;
+    void setInstrumentEffectBypass (int c, int index, bool) noexcept;   // desligado = pulado (não conta na latência)
+    void setInstrumentGain (int c, float linear) noexcept;   // só o som ao vivo (a gravação é antes do ganho)
+    void setInstrumentMonitor (int c, bool) noexcept;        // "ouvir": o canal soa no mixBus
+    // Dispositivo MIDI que o canal escuta (0 = teclado do PC e pads, 1..maxMidiInputs; -1 = nenhum).
+    // O canal roda (recebe MIDI) com "ouvir", armado por alguma faixa (setTrackRecordSource + setTrackArmed),
+    // gravando, como origem do looper ou do jogador do Praticar; soa só com "ouvir".
+    void setInstrumentMidiInput (int c, int device) noexcept;
+    // Mapeamento aplicado ao MIDI que chega ao instrumento do canal (SeqLock por canal). Não vale para o
     // dispositivo 0: teclado do PC, pads e "testar" já mandam a nota do instrumento.
     // Trocar a entrada ou o mapeamento manda CC120/123 ao instrumento (o note-off viria por outro caminho).
-    void setTrackMapping (int slot, const MappingTable&) noexcept;
-    // Canais (bit c = canal c+1) cujas notas vindas do dispositivo MIDI o slot ignora (pads do Master25 na tela
+    void setInstrumentMapping (int c, const MappingTable&) noexcept;
+    // Canais MIDI (bit k = canal k+1) cujas notas vindas do dispositivo o canal ignora (pads do Master25 na tela
     // Tocar viram pads, sem tocar o instrumento direto). Notas endereçadas e do dispositivo 0 passam sempre.
-    // Mudar a máscara dispara pânico no slot.
-    void setTrackBlockedNoteChannels (int slot, std::uint16_t channelMask) noexcept;
-    int getTrackLatency (int slot) const noexcept;   // latência do instrumento do slot (0 sem instrumento)
+    // Mudar a máscara dispara pânico no canal.
+    void setInstrumentBlockedNoteChannels (int c, std::uint16_t channelMask) noexcept;
+    // Pico do sinal do canal (depois dos efeitos, antes do ganho) desde a última leitura; 0 se o canal não roda.
+    float takeInstrumentPeak (int c) noexcept;
+    // Latência do canal: plugin de instrumento + efeitos ligados (0 sem plugins). O que a gravação descarta.
+    int getInstrumentLatency (int c) const noexcept;
 
     void setMidiTiming (MidiTiming t) noexcept   { midiTiming.store ((int) t); }
     MidiTiming getMidiTiming() const noexcept    { return (MidiTiming) midiTiming.load(); }
@@ -105,19 +124,19 @@ public:
     void setOutputPair (int firstChannel) noexcept { outputPair.store (juce::jmax (0, firstChannel)); }
     int getOutputPair() const noexcept             { return outputPair.load(); }
 
-    // ---- Canais de faixa (slot i = faixa i da timeline): só afetam o que você ouve ----
-    // Cada canal soma a reprodução do slot e, com "ouvir", a origem ao vivo (entrada/programa/instrumento), com o
-    // ganho da faixa (0 se muda, ou se há solo em outro canal). Atômicos por campo; lidos no começo do bloco.
-    void setTrackSource (int slot, const LiveSource&) noexcept;
-    void setTrackGain (int slot, float linear) noexcept;
-    void setTrackMute (int slot, bool) noexcept;
-    void setTrackSolo (int slot, bool) noexcept;
-    void setTrackMonitor (int slot, bool) noexcept;
-    void setTrackArmed (int slot, bool) noexcept;   // só o medidor: armada mostra a origem ao vivo
-    // Pico desde a última leitura: origem ao vivo antes do fader quando armada, grava ou com "ouvir" (se disponível);
+    // ---- Faixas t (= faixa t da timeline): reprodução dos clipes + gravação ----
+    // Ganho/mudo/solo valem para a reprodução (o solo nunca cala o som ao vivo dos instrumentos). Armar só liga o
+    // medidor (mostra o canal de instrumento gravado) e faz o canal rodar; a gravação usa os writers do pedido.
+    void setTrackRecordSource (int t, int instrumentChannel) noexcept;   // -1 = nenhum
+    int getTrackRecordSource (int t) const noexcept;
+    void setTrackGain (int t, float linear) noexcept;
+    void setTrackMute (int t, bool) noexcept;
+    void setTrackSolo (int t, bool) noexcept;
+    void setTrackArmed (int t, bool) noexcept;
+    // Pico desde a última leitura: armada ou gravando = canal de instrumento gravado (antes do ganho, se rodando);
     // senão reprodução depois do fader.
-    float takeTrackPeak (int slot) noexcept;
-    bool takeTrackClip (int slot) noexcept;
+    float takeTrackPeak (int t) noexcept;
+    bool takeTrackClip (int t) noexcept;
 
     void setMasterGain (float g) noexcept        { masterGain.store (g); }
 
@@ -140,7 +159,7 @@ public:
     // Último tempo que passou (contado desde a amostra 0 da timeline; negativo só na contagem antes do 0).
     std::int64_t getMetronomeBeat() const noexcept { return metronomeBeat.load(); }
 
-    // Para todas as notas (CC120/CC123 em todos os canais) em todos os instrumentos.
+    // Para todas as notas (CC120/CC123 em todos os canais MIDI) em todos os instrumentos.
     void panic();
 
     std::uint32_t getDroppedMidiCount() const noexcept { return droppedMidi.load(); }
@@ -164,20 +183,21 @@ public:
         if (! uiMidiQueue.push (e))
         {
             droppedMidi.fetch_add (1, std::memory_order_relaxed);
-            // perdeu uma nota endereçada (talvez um note-off): o slot solta tudo em vez de deixar nota presa
-            if (juce::isPositiveAndBelow ((int) e.targetSlot, tl::maxTracks))
-                instruments[e.targetSlot].panicRequest.store (true);
+            // perdeu uma nota endereçada (talvez um note-off): o canal solta tudo em vez de deixar nota presa
+            if (juce::isPositiveAndBelow ((int) e.targetChannel, tl::maxInstruments))
+                instruments[e.targetChannel].panicRequest.store (true);
         }
     }
     void playNote (int note, int velocity, bool on) noexcept;   // teclado do PC e pads: dispositivo 0
-    // Botão "testar" da janela de mapeamento: só o slot em audição recebe (qualquer entrada MIDI, sem mapeamento).
+    // Botão "testar" da janela de mapeamento: só o canal em audição recebe (qualquer entrada MIDI, sem mapeamento).
     void auditionNote (int note, int velocity, bool on) noexcept;
-    // Slot que recebe as notas de auditionNote (a faixa editada na página Bateria; -1 = nenhum).
-    void setAuditionSlot (int slot) noexcept { auditionSlot.store (juce::isPositiveAndBelow (slot, tl::maxTracks) ? slot : -1); }
-    // Tela Tocar: nota (canal 1) ou mensagem curta só para o slot indicado, sem mapeamento e qualquer que seja a
-    // entrada MIDI dele; chega se a faixa ouve ou está armada (como o resto do MIDI do slot). Slot inválido: ignorada.
-    void pushTargetedNote (int slot, int note, int velocity, bool on) noexcept;
-    void pushTargetedMessage (int slot, int status, int data1, int data2) noexcept;
+    // Canal de instrumento que recebe as notas de auditionNote (o instrumento editado; -1 = nenhum).
+    void setAuditionChannel (int c) noexcept { auditionChannel.store (juce::isPositiveAndBelow (c, tl::maxInstruments) ? c : -1); }
+    // Tela Tocar/Praticar: nota (canal MIDI 1) ou mensagem curta só para o canal de instrumento indicado, sem
+    // mapeamento e qualquer que seja a entrada MIDI dele; chega se o canal roda (ouvir, armado, looper, jogador).
+    // Canal inválido: ignorada.
+    void pushTargetedNote (int c, int note, int velocity, bool on) noexcept;
+    void pushTargetedMessage (int c, int status, int data1, int data2) noexcept;
 
     // ---- Transporte (pedidos da thread de mensagens; a thread de áudio aplica no começo do próximo bloco) ----
     //
@@ -187,11 +207,13 @@ public:
     // tocar no bloco exato em que o transporte começa. Devolvem false (nada pedido) com a taxa do projeto
     // diferente da do dispositivo ou se o cue não encher a tempo.
     //
-    // Gravar: cada `trackWriters[i]` recebe a origem ao vivo do canal i (antes do fader), travada no início:
-    // instrumento = saída do plugin do slot, programa = saída do resampler (já no relógio do ASIO), entrada =
-    // canais do dispositivo (mono = 1 canal). Sempre escreve (silêncio se a origem não existe ou sem plugin).
-    // As notas que o instrumento de um slot gravando recebeu saem por popRecordedMidi() com o slot e a posição
-    // em amostras desde o início da gravação (mesmo contador do áudio: alinhados amostra a amostra).
+    // Gravar: cada `trackWriters[i]` recebe o canal de instrumento da faixa i (setTrackRecordSource, travado no
+    // início) depois dos efeitos e antes do ganho: plugin de instrumento, programa (saída do resampler, já no
+    // relógio do ASIO) ou canais do dispositivo (mono = 1 canal), passados pelos efeitos. Sempre escreve (silêncio
+    // se a entrada não existe ou sem plugin). Duas faixas no mesmo canal gravam o mesmo sinal.
+    // As notas que o instrumento de um canal gravado recebeu saem por popRecordedMidi(), uma vez por faixa que o
+    // grava (TimedMidi::slot = a faixa), com a posição em amostras desde o início da gravação (mesmo contador do
+    // áudio: alinhados amostra a amostra).
     // O começo descartado de cada faixa é recordSkipFor (quem gravou completa o fim com silêncio para
     // igualar os tamanhos).
     //
@@ -236,15 +258,15 @@ public:
     void setTimelinePlayer (TimelinePlayer* player) noexcept;
 
     // ---- Looper ----
-    // Toca depois dos canais de faixa (soma no mixBus) e recebe a origem ao vivo antes do fader do slot pedido
-    // em setRecordSource. Com a timeline parada e o looper tocando, o metrônomo segue o relógio do looper
+    // Toca depois das faixas e instrumentos (soma no mixBus) e recebe o sinal do canal de instrumento pedido em
+    // setRecordSource (depois dos efeitos, antes do ganho; o canal roda por isso). Com a timeline parada e o looper tocando, o metrônomo segue o relógio do looper
     // (tempo 1 na âncora); com a timeline andando, segue a timeline.
     LooperEngine& getLooper() noexcept { return looper; }
 
     // ---- Praticar ----
-    // Relógio da música, banda e contagem: toca depois dos canais de faixa (soma no mixBus). O MIDI que o slot do
-    // jogador (PracticeEngine::setPlayerSlot) recebe no bloco vai para PracticeEngine::capture (só quando o
-    // instrumento do slot roda: ouvir ou armada, com plugin).
+    // Relógio da música, banda e contagem: toca depois das faixas e instrumentos (soma no mixBus). O MIDI que o
+    // canal do jogador (PracticeEngine::setPlayerChannel) recebe no bloco vai para PracticeEngine::capture (o canal
+    // roda por ser o do jogador; precisa de plugin).
     PracticeEngine& getPractice() noexcept { return practice; }
 
     // ---- AudioIODeviceCallback ----
@@ -266,20 +288,30 @@ private:
         const AudioEngine& engine;
     };
 
-    struct InstrumentSlot;
+    struct InstrumentChannel;
+    struct EffectSlot;
     void preparePlugin (juce::AudioPluginInstance& p, double sr, int bs);
-    static void allocateSlotBuffer (InstrumentSlot&, int bs);
+    // Prepara o plugin novo, troca sob o lock (o áudio só faz tryLock) e devolve o anterior já liberado.
+    std::unique_ptr<juce::AudioPluginInstance> swapPlugin (juce::SpinLock&, std::unique_ptr<juce::AudioPluginInstance>& current,
+                                                           juce::AudioBuffer<float>& buffer, int& channels,
+                                                           std::unique_ptr<juce::AudioPluginInstance> newPlugin);
+    static void allocatePluginBuffer (juce::AudioBuffer<float>& buffer, int& channels,
+                                      const juce::AudioPluginInstance* plugin, int bs);
     void collectMidi (int numSamples, double blockStartSec);
-    void renderInstruments (int numSamples) noexcept;
-    void renderChunk (int slot, int startSample, int numSamples);
+    void renderInstruments (const float* const* inputs, int numInputs, int numSamples) noexcept;
+    bool renderInstrumentPlugin (int c, int numSamples) noexcept;
+    void renderChunk (int c, int startSample, int numSamples);
+    void processEffects (int c, int numSamples) noexcept;
     void snapshotTracks() noexcept;
-    void liveSignal (int slot, const LiveSource&, const float* const* inputs, int numInputs,
-                     const float*& left, const float*& right) const noexcept;
-    void recordTracks (const float* const* inputs, int numInputs, int numSamples) noexcept;
-    void mixTracks (const float* const* inputs, int numInputs, int numSamples) noexcept;
+    void inputSignal (const LiveSource&, const float* const* inputs, int numInputs,
+                      const float*& left, const float*& right) const noexcept;
+    void channelSignal (int c, const float*& left, const float*& right) const noexcept;
+    void recordTracks (int numSamples) noexcept;
+    void mixTracks (int numSamples) noexcept;
+    void mixInstruments (int numSamples) noexcept;
     void processMaster (float* const* outputs, int numOutputs, int numSamples) noexcept;
     void renderMetronome (int numSamples) noexcept;
-    void renderLooper (const float* const* inputs, int numInputs, int numSamples) noexcept;
+    void renderLooper (int numSamples) noexcept;
     void beginRecording() noexcept;
     static void storePeak (std::atomic<float>& target, float value) noexcept;
 
@@ -287,38 +319,58 @@ private:
     void applyTransportRequest (int numSamples);
     void renderTimeline (int numSamples) noexcept;
     void advanceTransport (int numSamples) noexcept;
-    void captureRecordedMidi (int slot, int chunkStart);
+    void captureRecordedMidi (int c, int chunkStart);
     void endTransport();
     void processApps (int numSamples) noexcept;
 
-    // ---- instrumentos (um por slot de faixa) ----
-    struct InstrumentSlot
+    // ---- canais de instrumento ----
+    struct EffectSlot
     {
         juce::SpinLock lock;                                  // thread de áudio: só tryLock
         std::unique_ptr<juce::AudioPluginInstance> plugin;
         juce::AudioBuffer<float> buffer;                      // processBlock (canais do plugin)
         int bufferChannels = 2;
+        std::atomic<bool> bypass { false };
+    };
+    struct InstrumentChannel
+    {
+        juce::SpinLock lock;                                  // plugin de instrumento; thread de áudio: só tryLock
+        std::unique_ptr<juce::AudioPluginInstance> plugin;
+        juce::AudioBuffer<float> buffer;                      // processBlock (canais do plugin)
+        int bufferChannels = 2;
+        EffectSlot effects[tl::maxEffects];
+        SeqLock<LiveSource> input;
+        std::atomic<float> gain { 1.0f };
+        std::atomic<bool> monitor { false };
+        std::atomic<float> peak { 0.0f };
         std::atomic<int> midiInput { -1 };
         std::atomic<std::uint16_t> blockedNoteChannels { 0 };   // notas do dispositivo nesses canais: ignoradas
         SeqLock<MappingTable> mapping { MappingTable::identity() };
         std::atomic<bool> panicRequest { false };   // entrada/mapeamento mudou: notas seguradas não fecham mais
-        // Só a thread de áudio:
+        // Só a thread de áudio (fotografia do começo do bloco e estado do bloco):
+        LiveSource source;
+        float blockGain = 0.0f;
+        bool live = false;              // "ouvir" ligado numa entrada que existe
+        bool needed = false;            // roda neste bloco (ouvir, armado, gravando, looper, jogador)
         bool panicPending = false;      // CC120/123 na próxima vez que o instrumento rodar
         bool wasActive = false;
-        bool rendered = false;          // canais do slot no instrumentBus valem neste bloco
+        bool rendered = false;          // canais do canal no instrumentBus valem neste bloco
     };
-    EnginePlayHead engineHead { *this };   // antes dos slots: os instrumentos guardam o ponteiro
-    InstrumentSlot instruments[tl::maxTracks];
-    juce::AudioBuffer<float> instrumentBus;   // saída crua do instrumento do slot i nos canais 2i, 2i+1
+    EnginePlayHead engineHead { *this };   // antes dos canais: os plugins guardam o ponteiro
+    // No heap (alocado no construtor): o motor fica pequeno o bastante para morar na pilha (testes).
+    std::unique_ptr<std::array<InstrumentChannel, tl::maxInstruments>> instrumentStorage {
+        std::make_unique<std::array<InstrumentChannel, tl::maxInstruments>>() };
+    std::array<InstrumentChannel, tl::maxInstruments>& instruments = *instrumentStorage;
+    juce::AudioBuffer<float> instrumentBus;   // sinal do canal c (depois dos efeitos, antes do ganho) em 2c, 2c+1
 
-    // MIDI do bloco, recolhido das filas uma vez e distribuído aos slots (só a thread de áudio).
+    // MIDI do bloco, recolhido das filas uma vez e distribuído aos canais (só a thread de áudio).
     struct BlockMidi
     {
         std::uint8_t data[3] {};
         std::uint8_t size = 0;
         std::uint8_t device = 0;
         bool audition = false;
-        std::int8_t targetSlot = -1;
+        std::int8_t targetChannel = -1;
         int offset = 0;
     };
     static constexpr int maxBlockMidi = 1024 + 256;
@@ -327,9 +379,9 @@ private:
 
     SpscQueue<MidiEvent, 1024> midiQueue;
     SpscQueue<MidiEvent, 256> uiMidiQueue;
-    juce::MidiBuffer midiBuffer, chunkMidi;   // MIDI do slot sendo processado (bloco inteiro / pedaço)
+    juce::MidiBuffer midiBuffer, chunkMidi;   // MIDI do canal sendo processado (bloco inteiro / pedaço)
     std::atomic<bool> panicRequested { false };
-    std::atomic<int> auditionSlot { -1 };
+    std::atomic<int> auditionChannel { -1 };
 
     std::atomic<double> sampleRate { 0.0 };
     std::atomic<int> blockSize { 0 };
@@ -339,21 +391,19 @@ private:
     std::atomic<int> outputPair { 0 };
     std::atomic<std::uint32_t> droppedMidi { 0 }, skippedBlocks { 0 };
 
-    // ---- canais de faixa ----
+    // ---- faixas (reprodução + gravação) ----
     struct TrackChannel
     {
-        SeqLock<LiveSource> source;     // publicado inteiro: a thread de áudio nunca vê tipo novo com canais velhos
+        std::atomic<int> recordSource { -1 };   // canal de instrumento gravado/medido
         std::atomic<float> gain { 1.0f };
-        std::atomic<bool> mute { false }, solo { false }, monitor { false }, armed { false };
+        std::atomic<bool> mute { false }, solo { false }, armed { false };
         std::atomic<float> peak { 0.0f };
         std::atomic<bool> clip { false };
     };
-    struct TrackBlock   // fotografia do canal no começo do bloco (só a thread de áudio)
+    struct TrackBlock   // fotografia da faixa no começo do bloco (só a thread de áudio)
     {
         float gain = 0.0f;
-        bool live = false;              // "ouvir" ligado numa origem que dá para ouvir
-        bool armed = false;             // armada com origem: o medidor mostra a origem ao vivo
-        LiveSource source;
+        int armedChannel = -1;          // armada com canal: o medidor mostra o canal
     };
     TrackChannel trackChannels[tl::maxTracks];
     TrackBlock trackBlocks[tl::maxTracks];
@@ -362,7 +412,7 @@ private:
     std::atomic<bool> masterClip { false };
     std::atomic<int> numDeviceInputs { 0 };
     juce::AudioBuffer<float> mixBus;         // soma de tudo antes do master
-    juce::AudioBuffer<float> slotBus;        // reprodução crua: slot i nos canais 2i, 2i+1
+    juce::AudioBuffer<float> slotBus;        // reprodução crua: faixa i nos canais 2i, 2i+1
     bool timelineRendered = false;           // slotBus válido neste bloco (só a thread de áudio)
 
     // ---- transporte ----
@@ -392,7 +442,7 @@ private:
     std::uint64_t sampleCounter = 0;      // amostras desde que o dispositivo abriu
     std::uint64_t transportStart = 0;     // sampleCounter no início da gravação/reprodução
     DiskWriter* activeTrackWriters[tl::maxTracks] {};
-    LiveSource recordSources[tl::maxTracks];   // origem travada no início da gravação
+    int recordChannels[tl::maxTracks] {};      // canal de instrumento de cada faixa, travado no início da gravação
     int recordSkipRemaining[tl::maxTracks] {};
 
     // ---- Programas ----
@@ -408,7 +458,7 @@ private:
 
     // ---- Looper ----
     LooperEngine looper;
-    int looperRecordSlot = -1;          // só a thread de áudio: slot que o looper grava neste bloco (-1 = nenhum)
+    int looperRecordChannel = -1;       // só a thread de áudio: canal que o looper grava neste bloco (-1 = nenhum)
 
     // ---- Praticar ----
     PracticeEngine practice;

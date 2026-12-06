@@ -155,9 +155,10 @@ Instrument* trackInstrument (Project&, const Track&);
 bool trackMonitor (const Project&, const Track&);
 juce::String trackPluginPath (const Project&, const Track&);
 juce::String trackProfile (const Project&, const Track&);
-// Ganho do slot do motor: o slot ainda mistura ao vivo e reprodução, então soma o da faixa e o do instrumento.
-// Projeto migrado (instrumento copia o volume da faixa) aplica o volume duas vezes no slot até a Task 2 separar.
-float trackSlotGainDb (const Project&, const Track&);
+// Canal de instrumento do motor da faixa = índice do instrumento dela em Project::instruments (-1 = sem
+// instrumento, ou índice de faixa inválido).
+int trackInstrumentIndex (const Project&, const Track&);
+int trackInstrumentIndex (const Project&, int trackIndex);
 
 // Faixa nova com um instrumento novo para a origem (Source{} = sem instrumento). "" se já há maxTracks ou
 // maxInstruments (projeto intacto). Ouvir desligado. Antes de criar, apaga instrumentos que nenhuma faixa usa.

@@ -166,14 +166,14 @@ public:
             instOf (p, p.tracks[0].id).plugin.path = pluginPath ("B.vst3");
             rack.sync (p);
             expectEquals (c.destroyed, 1, "antigo destruido no sync");
-            expect (engine.getTrackInstrument (0) == nullptr);
+            expect (engine.getInstrumentPlugin (0) == nullptr);
             rack.loadAllPending();
-            expect (engine.getTrackInstrument (0) != nullptr);   // o novo (o endereco pode repetir o do antigo)
+            expect (engine.getInstrumentPlugin (0) != nullptr);   // o novo (o endereco pode repetir o do antigo)
             expectEquals (rack.pluginName (0), juce::String ("B"));
             expectEquals (c.opened.size(), 2);
         }
 
-        beginTest ("apagar a faixa descarrega; mudar de lugar nao recarrega");
+        beginTest ("apagar o instrumento descarrega; mudar de lugar nao recarrega");
         {
             AudioEngine engine;
             ProfileManager profiles (data);
@@ -186,18 +186,21 @@ public:
             instOf (p, b).plugin.path = pluginPath ("B.vst3");
             rack.sync (p);
             rack.loadAllPending();
-            auto* pluginB = engine.getTrackInstrument (1);
+            auto* pluginB = engine.getInstrumentPlugin (1);
             expectEquals (c.created, 2);
 
-            removeTrack (p, a);   // B vai para o slot 0
+            removeTrack (p, a);   // o instrumento A continua no projeto: segue carregado
+            rack.sync (p);
+            expectEquals (c.destroyed, 0, "apagar a faixa nao apaga o instrumento");
+            removeInstrument (p, p.instruments[0].id);   // B vai para o canal 0
             rack.sync (p);
             rack.loadAllPending();
             expectEquals (c.created, 2, "B nao reabre");
             expectEquals (c.destroyed, 1);
-            expect (engine.getTrackInstrument (0) == pluginB);
-            expect (engine.getTrackInstrument (1) == nullptr);
+            expect (engine.getInstrumentPlugin (0) == pluginB);
+            expect (engine.getInstrumentPlugin (1) == nullptr);
 
-            removeTrack (p, b);
+            removeInstrument (p, p.instruments[0].id);
             rack.sync (p);
             expectEquals (c.destroyed, 2);
             expect (! rack.isLoaded (0));
@@ -230,7 +233,7 @@ public:
             ed.reset (withInstrument (pluginPath ("Kit.vst3"), &id));
             rack.sync (ed.project());
             rack.loadAllPending();
-            auto* fake = dynamic_cast<FakeInstrument*> (engine.getTrackInstrument (0));
+            auto* fake = dynamic_cast<FakeInstrument*> (engine.getInstrumentPlugin (0));
             expect (fake != nullptr);
             if (fake != nullptr)
                 fake->state = "kit novo";
@@ -248,7 +251,7 @@ public:
             InstrumentRack rack (engine, profiles, fakeFactory (c));
             const auto tweak = [&engine] (int slot, const juce::String& state)
             {
-                if (auto* f = dynamic_cast<FakeInstrument*> (engine.getTrackInstrument (slot)))
+                if (auto* f = dynamic_cast<FakeInstrument*> (engine.getInstrumentPlugin (slot)))
                     f->state = state;
             };
             juce::String id;
@@ -258,7 +261,8 @@ public:
             rack.loadAllPending();
             tweak (0, "A mexido");
 
-            expect (ed.apply ("apagar", [&] (Project& pr) { return removeTrack (pr, id); }));
+            const auto instrumentId = instOf (ed.project(), id).id;
+            expect (ed.apply ("apagar", [&] (Project& pr) { return removeInstrument (pr, instrumentId); }));
             rack.sync (ed.project());
             expect (ed.undo());
             rack.sync (ed.project());
@@ -299,7 +303,7 @@ public:
             ed.reset (p);
             rack.sync (ed.project());
             rack.loadAllPending();
-            if (auto* f = dynamic_cast<FakeInstrument*> (engine.getTrackInstrument (0)))
+            if (auto* f = dynamic_cast<FakeInstrument*> (engine.getInstrumentPlugin (0)))
                 f->state = "A mexido";
 
             expect (ed.apply ("apagar", [&] (Project& pr) { return removeTrack (pr, id); }));
@@ -351,7 +355,7 @@ public:
             rack.loadAllPending();
             expectEquals (c.opened.size(), 0);
             expect (rack.isLoaded (0) && rack.loadError (0).isEmpty());
-            auto* sons = dynamic_cast<inst::SonsInstrument*> (engine.getTrackInstrument (0));
+            auto* sons = dynamic_cast<inst::SonsInstrument*> (engine.getInstrumentPlugin (0));
             expect (sons != nullptr);
             if (sons == nullptr)
                 return;
@@ -372,7 +376,7 @@ public:
             InstrumentRack rack2 (engine2, profiles, fakeFactory (c));
             rack2.sync (reread);
             rack2.loadAllPending();
-            auto* again = dynamic_cast<inst::SonsInstrument*> (engine2.getTrackInstrument (0));
+            auto* again = dynamic_cast<inst::SonsInstrument*> (engine2.getInstrumentPlugin (0));
             expect (again != nullptr);
             if (again != nullptr)
             {
@@ -394,7 +398,7 @@ public:
             ed.reset (withInstrument ("builtin:sons", &id));
             rack.sync (ed.project());
             rack.loadAllPending();
-            if (auto* s = dynamic_cast<inst::SonsInstrument*> (engine.getTrackInstrument (0)))
+            if (auto* s = dynamic_cast<inst::SonsInstrument*> (engine.getInstrumentPlugin (0)))
                 s->setPreset ("strings");
 
             // troca para um VST3: o Sons ao vivo ("strings") fica guardado no cache
@@ -416,11 +420,11 @@ public:
                     return true;
                 });
             };
-            rack.forgetLiveState (id, "builtin:sons");
+            rack.forgetLiveState (instOf (ed.project(), id).id, "builtin:sons");   // chave = id do instrumento
             expect (chooseFlute());
             rack.sync (ed.project());
             rack.loadAllPending();
-            auto* sons = dynamic_cast<inst::SonsInstrument*> (engine.getTrackInstrument (0));
+            auto* sons = dynamic_cast<inst::SonsInstrument*> (engine.getInstrumentPlugin (0));
             expect (sons != nullptr && sons->getPresetId() == "flute", "o som escolhido vence o cache");
             if (sons != nullptr)
                 expectWithinAbsoluteError (sons->getKnobs().cutoff, inst::Knobs().cutoff, 1e-6f);
@@ -437,18 +441,21 @@ public:
             }));
             rack.sync (ed.project());
             rack.loadAllPending();
-            sons = dynamic_cast<inst::SonsInstrument*> (engine.getTrackInstrument (0));
+            sons = dynamic_cast<inst::SonsInstrument*> (engine.getInstrumentPlugin (0));
             expect (sons != nullptr && sons->getPresetId() == "flute", "cache sem forgetLiveState vence o projeto");
 
             // pendente: o estado novo vale ao abrir
             AudioEngine engine2;
             InstrumentRack rack2 (engine2, profiles, fakeFactory (c));
-            rack2.sync (withInstrument ("builtin:sons", &id));
+            const auto p2 = withInstrument ("builtin:sons", &id);
+            const auto instrument2 = instOf (p2, id).id;
+            rack2.sync (p2);
             expect (! rack2.setPendingState ("outra", "x"));
-            expect (rack2.setPendingState (id, inst::SonsInstrument::presetStateBase64 ("marimba")));
+            expect (! rack2.setPendingState (id, "x"), "chave = id do instrumento, não da faixa");
+            expect (rack2.setPendingState (instrument2, inst::SonsInstrument::presetStateBase64 ("marimba")));
             rack2.loadAllPending();
-            expect (! rack2.setPendingState (id, "x"), "carregado: não está mais pendente");
-            sons = dynamic_cast<inst::SonsInstrument*> (engine2.getTrackInstrument (0));
+            expect (! rack2.setPendingState (instrument2, "x"), "carregado: não está mais pendente");
+            sons = dynamic_cast<inst::SonsInstrument*> (engine2.getInstrumentPlugin (0));
             expect (sons != nullptr && sons->getPresetId() == "marimba");
         }
 
@@ -461,7 +468,7 @@ public:
             auto p = withInstrument ("builtin:bateria");
             rack.sync (p);
             rack.loadAllPending();
-            auto* kit = dynamic_cast<inst::DrumKitInstrument*> (engine.getTrackInstrument (0));
+            auto* kit = dynamic_cast<inst::DrumKitInstrument*> (engine.getInstrumentPlugin (0));
             expect (kit != nullptr);
             if (kit == nullptr)
                 return;
@@ -478,7 +485,7 @@ public:
             InstrumentRack rack2 (engine2, profiles, fakeFactory (c));
             rack2.sync (reread);
             rack2.loadAllPending();
-            auto* again = dynamic_cast<inst::DrumKitInstrument*> (engine2.getTrackInstrument (0));
+            auto* again = dynamic_cast<inst::DrumKitInstrument*> (engine2.getInstrumentPlugin (0));
             expect (again != nullptr && again->getKit() == inst::Kit::b808);
             expectEquals (c.opened.size(), 0);
 
@@ -505,7 +512,7 @@ public:
             rack.sync (p);
             expectEquals (c.destroyed, 1);
             rack.loadAllPending();
-            expect (dynamic_cast<inst::DrumKitInstrument*> (engine.getTrackInstrument (0)) != nullptr);
+            expect (dynamic_cast<inst::DrumKitInstrument*> (engine.getInstrumentPlugin (0)) != nullptr);
             expectEquals (rack.pluginName (0), juce::String ("Bateria Backbeat"));
         }
 
@@ -525,7 +532,7 @@ public:
                 InstrumentRack rack (engine, profiles, fakeFactory (c));
                 rack.sync (withInstrument ("builtin:sons"));
                 rack.loadAllPending();
-                auto* sons = dynamic_cast<inst::SonsInstrument*> (engine.getTrackInstrument (0));
+                auto* sons = dynamic_cast<inst::SonsInstrument*> (engine.getInstrumentPlugin (0));
                 expect (sons != nullptr);
                 if (sons == nullptr)
                     return -1.0;
@@ -548,9 +555,9 @@ public:
                 inst::Knobs k;
                 k.reverb = 0; k.delay = 1; k.release = 0;
                 sons->setKnobs (k);
-                engine.setTrackSource (0, { SourceKind::instrument });
-                engine.setTrackMidiInput (0, 0);
-                engine.setTrackMonitor (0, true);
+                engine.setInstrumentInput (0, { SourceKind::instrument });
+                engine.setInstrumentMidiInput (0, 0);
+                engine.setInstrumentMonitor (0, true);
 
                 MidiEvent on;
                 on.size = 3; on.data[0] = 0x90; on.data[1] = 69; on.data[2] = 110;

@@ -2,7 +2,7 @@
 
 // Looper na thread de mensagens: estados dos loops, gravação a partir da fila do LooperEngine, esperar som,
 // primeiro loop (fechar, sincronizar, compassos, contagem), loops armados nas voltas, camadas de overdub com
-// desfazer/refazer, aparar, limpar/remover e a origem de cada loop (faixa por id; slot = índice da faixa).
+// desfazer/refazer, aparar, limpar/remover e a origem de cada loop (faixa por id; grava o canal do instrumento dela).
 // Só um loop grava por vez (o motor tem uma origem de gravação).
 
 #include <juce_graphics/juce_graphics.h>
@@ -162,9 +162,10 @@ private:
     double bpm() const;
     int beatsPerBar() const;
     Pos barLength() const;
+    // Canal de instrumento da faixa de origem (provisório até a origem do loop ser o instrumento).
     int sourceSlot (const juce::String& trackId) const;    // -1 = faixa sumiu ou sem origem ao vivo
-    int sourceSkip (int slot) const;
-    void setRecordSource (int slot);                       // só avisa o motor quando slot/descarte mudam
+    int sourceSkip (int channel) const;
+    void setRecordSource (int channel);                    // só avisa o motor quando canal/descarte mudam
     void reportWriteFailures();
     bool refreshRecordSource();                            // true = cancelou o take (origem sumiu)
 
@@ -204,7 +205,7 @@ private:
     float thresholdDb = -36.0f, masterGainValue = 1.0f;
 
     int takeLoop = -1;
-    int recordSlot = -1, recordSkip = 0;   // último setRecordSource enviado
+    int recordSlot = -1, recordSkip = 0;   // último setRecordSource enviado (canal de instrumento, descarte)
     Take take;
     int lastLoop = -1;
 

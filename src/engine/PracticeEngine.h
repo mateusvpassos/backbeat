@@ -40,7 +40,7 @@ struct BandEvent
 // preparados em load() (thread de mensagens) e trocados com handshake (a thread de áudio nunca cria nem destrói
 // instrumento). Barramento próprio com liga/desliga e volume (rampa de 10 ms); começa desligado.
 //
-// Captura: o AudioEngine passa o MIDI que o slot do jogador recebeu no bloco (capture, antes do render); o render
+// Captura: o AudioEngine passa o MIDI que o canal de instrumento do jogador recebeu no bloco (capture, antes do render); o render
 // marca cada note-on/off com a posição da música na amostra do evento (andando, esperando ou na contagem; parado ou
 // pausado, descarta) e põe na fila SPSC lida por popPlayerNote na thread de mensagens.
 class PracticeEngine
@@ -82,8 +82,8 @@ public:
 
     void setHoldAt (double sec) noexcept      { holdAt.store (sec); }   // -1 = livre
     void setLoop (double fromSec, double toSec) noexcept;               // toSec <= 0 = sem laço
-    void setPlayerSlot (int slot) noexcept    { playerSlot.store (slot); }
-    int getPlayerSlot() const noexcept        { return playerSlot.load (std::memory_order_relaxed); }
+    void setPlayerChannel (int c) noexcept    { playerChannel.store (c); }   // canal de instrumento do jogador (-1 = nenhum)
+    int getPlayerChannel() const noexcept     { return playerChannel.load (std::memory_order_relaxed); }
 
     double songPosition() const noexcept      { return position.load (std::memory_order_relaxed); }
     bool isPlaying() const noexcept           { return playing.load (std::memory_order_relaxed); }   // só no estado tocando (nem pausado nem parado)
@@ -141,7 +141,7 @@ private:
     std::atomic<float> bandGain { 1.0f };
     std::atomic<double> holdAt { -1.0 };
     SeqLock<LoopRange> loopRange;
-    std::atomic<int> playerSlot { -1 };
+    std::atomic<int> playerChannel { -1 };
     std::atomic<double> position { 0.0 };
     std::atomic<bool> running { false };
     std::atomic<bool> playing { false };

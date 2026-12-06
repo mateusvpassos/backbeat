@@ -69,6 +69,8 @@ private:
     const tl::Track* trackById (const juce::String& id) const;
     int mainSlot() const { return slotOfTrack (trackId); }
     int padSlot() const { return slotOfTrack (padsTrackId); }
+    // Provisório (Task 5: o seletor passa a ser o instrumento): canal de instrumento do motor da faixa no slot.
+    int channelOf (int slot) const;
     template <class T> T* instrumentAt (int slot) const;
     void selectTrack (const juce::String& id);
     void selectPadsTrack (const juce::String& id);

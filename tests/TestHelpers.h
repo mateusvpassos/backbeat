@@ -4,8 +4,10 @@
 
 #include <juce_audio_devices/juce_audio_devices.h>
 #include <juce_audio_formats/juce_audio_formats.h>
+#include <juce_audio_processors/juce_audio_processors.h>
 
 #include <memory>
+#include <vector>
 
 namespace bb::testing
 {
@@ -61,5 +63,72 @@ inline void writeConstantWav (const juce::File& file, int channels, int length, 
                                               .withBitsPerSample (24));
     w->writeFromAudioSampleBuffer (data, 0, length);
 }
+
+// Efeito falso: multiplica por `gain` e atrasa `latency` amostras de verdade (e informa essa latência).
+class GainDelayEffect final : public juce::AudioPluginInstance
+{
+public:
+    GainDelayEffect (float g, int latencySamples)
+        : juce::AudioPluginInstance (BusesProperties().withInput ("Entrada", juce::AudioChannelSet::stereo(), true)
+                                                      .withOutput ("Saida", juce::AudioChannelSet::stereo(), true)),
+          gain (g), latency (latencySamples)
+    {
+        setLatencySamples (latency);
+        delay.assign (2, std::vector<float> ((size_t) juce::jmax (1, latency), 0.0f));
+    }
+
+    void fillInPluginDescription (juce::PluginDescription& d) const override { d.name = "Ganho"; d.isInstrument = false; }
+    const juce::String getName() const override { return "Ganho"; }
+    void prepareToPlay (double, int) override {}
+    void releaseResources() override {}
+
+    void processBlock (juce::AudioBuffer<float>& buffer, juce::MidiBuffer&) override
+    {
+        ++processCalls;
+        for (int ch = 0; ch < juce::jmin (2, buffer.getNumChannels()); ++ch)
+        {
+            auto* d = buffer.getWritePointer (ch);
+            auto& line = delay[(size_t) ch];
+            size_t pos = writePos;
+            for (int i = 0; i < buffer.getNumSamples(); ++i)
+            {
+                const float in = d[i] * gain;
+                if (latency > 0)
+                {
+                    d[i] = line[pos];
+                    line[pos] = in;
+                    pos = (pos + 1) % line.size();
+                }
+                else
+                {
+                    d[i] = in;
+                }
+            }
+            if (ch == 1 || buffer.getNumChannels() == 1)
+                writePos = pos;
+        }
+    }
+
+    double getTailLengthSeconds() const override { return 0.0; }
+    bool acceptsMidi() const override { return false; }
+    bool producesMidi() const override { return false; }
+    juce::AudioProcessorEditor* createEditor() override { return nullptr; }
+    bool hasEditor() const override { return false; }
+    int getNumPrograms() override { return 1; }
+    int getCurrentProgram() override { return 0; }
+    void setCurrentProgram (int) override {}
+    const juce::String getProgramName (int) override { return {}; }
+    void changeProgramName (int, const juce::String&) override {}
+    void getStateInformation (juce::MemoryBlock&) override {}
+    void setStateInformation (const void*, int) override {}
+
+    int processCalls = 0;
+
+private:
+    const float gain;
+    const int latency;
+    std::vector<std::vector<float>> delay;
+    size_t writePos = 0;
+};
 
 } // namespace bb::testing

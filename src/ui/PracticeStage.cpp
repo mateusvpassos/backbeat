@@ -206,7 +206,7 @@ void PracticeGameStage::releaseEngine()
         pe.setHoldAt (-1);
         pe.setLoop (0, 0);
         pe.setBandOn (false);
-        pe.setPlayerSlot (-1);
+        pe.setPlayerChannel (-1);
         pe.load ({}, {}, {}, {});   // solta os instrumentos da banda
         engineOwned = false;
     }
@@ -239,7 +239,7 @@ void PracticeGameStage::startPlay()
         if (ctx.stopTransports)
             ctx.stopTransports();   // o jogo manda no áudio: timeline e looper param
         auto& pe = ctx.engine.getPractice();
-        pe.setPlayerSlot (playerSlot());
+        pe.setPlayerChannel (playerChannel());
         pe.setBandGain (launch.bandGain);
         pe.setBandOn (launch.bandOn);
         pe.setLoop (fromSec, loopEndSec);
@@ -382,6 +382,11 @@ int PracticeGameStage::playerSlot() const
     return -1;
 }
 
+int PracticeGameStage::playerChannel() const
+{
+    return tl::trackInstrumentIndex (ctx.editor.project(), playerSlot());
+}
+
 juce::String PracticeGameStage::trackProblem() const
 {
     if (! ctx.engine.isDeviceRunning())
@@ -397,7 +402,7 @@ juce::String PracticeGameStage::trackProblem() const
         return L"\"Ouvir\" da faixa do jogador está desligado: ligue para o jogo captar as notas.";
     if (tl::trackPluginPath (project, t).isEmpty())
         return L"A faixa do jogador está sem instrumento: escolha um para o jogo captar as notas.";
-    if (! ctx.rack.isLoaded (slot))
+    if (! ctx.rack.isLoaded (playerChannel()))
         return L"O instrumento da faixa do jogador não está carregado.";
     return {};
 }
@@ -511,8 +516,7 @@ void PracticeGameStage::timerCallback()
         auto& pe = ctx.engine.getPractice();
         if (phase == Phase::playing || phase == Phase::countdown)
         {
-            const int slot = playerSlot();
-            pe.setPlayerSlot (slot);
+            pe.setPlayerChannel (playerChannel());
             if (! isShowing() || ! juce::Process::isForegroundProcess())
                 pauseGame();
             else if (const auto problem = trackProblem(); problem.isNotEmpty())
@@ -569,8 +573,8 @@ void PracticeGameStage::sendPcNote (int note, int velocity, bool on)
         return;
     // Pads: as notas do PC são as GM das pistas, no canal dos pads (como um kit de verdade)
     const int channel = launch.mode == practice::Mode::pads ? juce::jlimit (1, 16, prefs.padChannel) : 1;
-    if (const int slot = playerSlot(); slot >= 0)
-        ctx.engine.pushTargetedMessage (slot, (on ? 0x90 : 0x80) | (channel - 1), note, on ? juce::jlimit (1, 127, velocity) : 0);
+    if (const int c = playerChannel(); c >= 0)
+        ctx.engine.pushTargetedMessage (c, (on ? 0x90 : 0x80) | (channel - 1), note, on ? juce::jlimit (1, 127, velocity) : 0);
 }
 
 bool PracticeGameStage::handleKeyPressed (const juce::KeyPress& key)

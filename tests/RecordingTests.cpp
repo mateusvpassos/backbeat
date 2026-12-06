@@ -99,12 +99,12 @@ namespace
         std::vector<std::int64_t> pending; // só no teste: alocar aqui não importa
     };
 
-    // Faixa de instrumento no slot 0 (o Harness põe um instrumento nele).
-    RecordTargets targetsFor (DiskWriter* drum, int pluginLatency)
+    // Faixa 0 gravando o canal de instrumento 0 (o Harness põe um instrumento nele).
+    RecordTargets targetsFor (DiskWriter* drum, int latency)
     {
         RecordTargets t;
         t.trackWriters[0] = drum;
-        t.pluginLatency[0] = pluginLatency;
+        t.latency[0] = latency;
         return t;
     }
 
@@ -142,7 +142,8 @@ namespace
         return e;
     }
 
-    // Faixa de instrumento no slot 0 escutando o dispositivo 1, sem "ouvir" (recebe MIDI só armada ou gravando).
+    // Canal de instrumento 0 escutando o dispositivo 1, sem "ouvir" (recebe MIDI só armado ou gravando), gravado pela
+    // faixa 0. Por padrão a faixa N grava o canal N (addInstrument/setSource).
     struct Harness
     {
         explicit Harness (int pluginLatency)
@@ -157,10 +158,18 @@ namespace
         {
             auto plugin = std::make_unique<ImpulsePlugin> (latency);
             auto& ref = *plugin;
-            engine.setTrackInstrument (slot, std::move (plugin));
-            engine.setTrackSource (slot, { tl::SourceKind::instrument });
-            engine.setTrackMidiInput (slot, midiDevice);
+            engine.setInstrumentPlugin (slot, std::move (plugin));
+            engine.setInstrumentInput (slot, { tl::SourceKind::instrument });
+            engine.setInstrumentMidiInput (slot, midiDevice);
+            engine.setTrackRecordSource (slot, slot);
             return ref;
+        }
+
+        // Canal `slot` com a entrada dada, gravado pela faixa `slot`.
+        void setSource (int slot, const LiveSource& src)
+        {
+            engine.setInstrumentInput (slot, src);
+            engine.setTrackRecordSource (slot, slot);
         }
 
         ~Harness() { engine.audioDeviceStopped(); }
@@ -235,7 +244,7 @@ public:
             h.runBlock(); // bloco antes de gravar
             auto targets = targetsFor (writer.get(), latency);
             targets.trackWriters[4] = writer2.get();
-            targets.pluginLatency[4] = latency;
+            targets.latency[4] = latency;
             expect (h.engine.requestRecord (targets));
 
             // Notas chegam antes dos blocos 0, 3, 3 (duas no mesmo bloco) e 10 da gravação.
@@ -290,7 +299,7 @@ public:
             auto writer = DiskWriter::createWav (file, testRate, 2, 24, 2.0, error);
             expect (h.engine.requestRecord (targetsFor (writer.get(), 0)));
             h.runBlock();
-            h.engine.setTrackInstrument (0, nullptr);   // simula troca de plugin no meio da gravação
+            h.engine.setInstrumentPlugin (0, nullptr);   // simula troca de plugin no meio da gravação
             h.runBlock();
             h.runBlock();
             h.engine.requestStop();
@@ -314,7 +323,7 @@ public:
 
             LoopbackStream stream ((int) testRate);
             h.engine.setAppStream (2, &stream);
-            h.engine.setTrackSource (1, { tl::SourceKind::app, -1, -1, 2 });
+            h.setSource (1, { tl::SourceKind::app, -1, -1, 2 });
 
             std::vector<float> tone ((size_t) testBlock * 2, 0.5f); // "música" constante, mesma taxa
             const auto feed = [&] { stream.pushInterleaved (tone.data(), testBlock, 2); };
@@ -477,48 +486,53 @@ public:
         {
             Harness h (0);
             h.engine.setMasterGain (0.8f);
-            h.engine.setTrackSource (3, { tl::SourceKind::input, 0, -1 });
-            h.engine.setTrackMonitor (3, true);
-            h.engine.setTrackGain (3, 0.5f);
+            h.setSource (3, { tl::SourceKind::input, 0, -1 });
+            h.engine.setInstrumentMonitor (3, true);
+            h.engine.setInstrumentGain (3, 0.5f);
+            h.engine.setTrackGain (3, 0.0f);   // volume da faixa = reprodução: não mexe no som ao vivo
             h.runBlockWithInputs (twoInputs, 2);
             expectWithinAbsoluteError (h.out.getSample (0, mid), 0.2f * 0.5f * 0.8f, 1.0e-6f);
             expectWithinAbsoluteError (h.out.getSample (1, mid), 0.2f * 0.5f * 0.8f, 1.0e-6f);
-            expectWithinAbsoluteError (h.engine.takeTrackPeak (3), 0.2f, 1.0e-6f, L"medidor antes do fader");
+            expectWithinAbsoluteError (h.engine.takeInstrumentPeak (3), 0.2f, 1.0e-6f, L"medidor antes do volume");
         }
 
         beginTest (L"entrada estéreo");
         {
             Harness h (0);
-            h.engine.setTrackSource (0, { tl::SourceKind::input, 0, 1 });
-            h.engine.setTrackMonitor (0, true);
-            h.engine.setTrackGain (0, 0.5f);
+            h.setSource (0, { tl::SourceKind::input, 0, 1 });
+            h.engine.setInstrumentMonitor (0, true);
+            h.engine.setInstrumentGain (0, 0.5f);
             h.runBlockWithInputs (twoInputs, 2);
             expectWithinAbsoluteError (h.out.getSample (0, mid), 0.1f, 1.0e-6f);
             expectWithinAbsoluteError (h.out.getSample (1, mid), 0.2f, 1.0e-6f);
         }
 
-        beginTest (L"solo entre faixas");
+        beginTest (L"solo e mudo das faixas não calam o som ao vivo dos instrumentos");
         {
             Harness h (0);
-            h.engine.setTrackSource (0, { tl::SourceKind::input, 0, -1 });
-            h.engine.setTrackSource (1, { tl::SourceKind::input, 1, -1 });
-            h.engine.setTrackMonitor (0, true);
-            h.engine.setTrackMonitor (1, true);
+            h.setSource (0, { tl::SourceKind::input, 0, -1 });
+            h.setSource (1, { tl::SourceKind::input, 1, -1 });
+            h.engine.setInstrumentMonitor (0, true);
+            h.engine.setInstrumentMonitor (1, true);
             h.runBlockWithInputs (twoInputs, 2);
             expectWithinAbsoluteError (h.out.getSample (0, mid), 0.6f, 1.0e-6f, L"as duas somadas");
             h.engine.setTrackSolo (1, true);
             h.runBlockWithInputs (twoInputs, 2);
-            expectWithinAbsoluteError (h.out.getSample (0, mid), 0.4f, 1.0e-6f, L"só a faixa em solo");
+            expectWithinAbsoluteError (h.out.getSample (0, mid), 0.6f, 1.0e-6f, L"solo vale só para a reprodução");
+            h.engine.setTrackMute (0, true);
             h.engine.setTrackMute (1, true);
             h.runBlockWithInputs (twoInputs, 2);
-            expectWithinAbsoluteError (h.out.getSample (0, mid), 0.0f, 1.0e-6f, L"solo e mudo: mudo vence");
+            expectWithinAbsoluteError (h.out.getSample (0, mid), 0.6f, 1.0e-6f, L"mudo também");
+            h.engine.setInstrumentMonitor (1, false);
+            h.runBlockWithInputs (twoInputs, 2);
+            expectWithinAbsoluteError (h.out.getSample (0, mid), 0.2f, 1.0e-6f, L"sem ouvir: só o outro instrumento");
         }
 
-        beginTest (L"instrumento segue volume, solo e clip da faixa");
+        beginTest (L"instrumento segue o próprio volume; medidor antes do volume; solo de faixa não cala");
         {
             Harness h (0);
-            h.engine.setTrackMonitor (0, true);
-            h.engine.setTrackGain (0, 0.5f);
+            h.engine.setInstrumentMonitor (0, true);
+            h.engine.setInstrumentGain (0, 0.5f);
             const auto hit = [&]
             {
                 h.engine.pushMidi (noteOn (38));
@@ -530,17 +544,20 @@ public:
                 }
                 return maxOut;
             };
-            expectWithinAbsoluteError (hit(), 0.5f, 1.0e-6f, L"impulso do instrumento × volume da faixa");
-            expectWithinAbsoluteError (h.engine.takeTrackPeak (0), 1.0f, 1.0e-6f, L"medidor antes do fader");
-            expect (h.engine.takeTrackClip (0), L"pico >= 0,999: clip");
-            h.engine.setTrackSolo (5, true);   // outra faixa em solo cala o instrumento
-            expectEquals (hit(), 0.0f);
+            expectWithinAbsoluteError (hit(), 0.5f, 1.0e-6f, L"impulso do instrumento × volume do instrumento");
+            expectWithinAbsoluteError (h.engine.takeInstrumentPeak (0), 1.0f, 1.0e-6f, L"medidor antes do volume");
+            expectEquals (h.engine.takeTrackPeak (0), 0.0f, L"faixa desarmada não mostra o instrumento");
+            h.engine.setTrackSolo (5, true);   // outra faixa em solo: só a reprodução
+            expectWithinAbsoluteError (hit(), 0.5f, 1.0e-6f, L"solo de faixa não cala o instrumento");
+            h.engine.setTrackArmed (0, true);
+            hit();
+            expect (h.engine.takeTrackClip (0), L"armada: medidor da faixa mostra o instrumento; pico >= 0,999: clip");
         }
 
         beginTest (L"monitor desligado não soma origem ao vivo");
         {
             Harness h (0);
-            h.engine.setTrackSource (2, { tl::SourceKind::input, 0, 1 });
+            h.setSource (2, { tl::SourceKind::input, 0, 1 });
             h.engine.setTrackGain (2, 1.0f);
             h.runBlockWithInputs (twoInputs, 2);
             expectEquals (h.out.getMagnitude (0, testBlock), 0.0f);
@@ -550,7 +567,7 @@ public:
         beginTest (L"armada sem ouvir: medidor mostra a origem, mixagem não");
         {
             Harness h (0);
-            h.engine.setTrackSource (2, { tl::SourceKind::input, 0, 1 });
+            h.setSource (2, { tl::SourceKind::input, 0, 1 });
             h.engine.setTrackArmed (2, true);
             h.runBlockWithInputs (twoInputs, 2);
             expectEquals (h.out.getMagnitude (0, testBlock), 0.0f, L"armada sem ouvir não soa");
@@ -575,10 +592,10 @@ public:
         beginTest (L"canal indisponível (left = -1) = silêncio");
         {
             Harness h (0);
-            h.engine.setTrackSource (2, { tl::SourceKind::input, -1, -1 });
-            h.engine.setTrackSource (3, { tl::SourceKind::input, 7, -1 });   // fora dos canais ativos
-            h.engine.setTrackMonitor (2, true);
-            h.engine.setTrackMonitor (3, true);
+            h.setSource (2, { tl::SourceKind::input, -1, -1 });
+            h.setSource (3, { tl::SourceKind::input, 7, -1 });   // fora dos canais ativos
+            h.engine.setInstrumentMonitor (2, true);
+            h.engine.setInstrumentMonitor (3, true);
             h.runBlockWithInputs (twoInputs, 2);
             expectEquals (h.out.getMagnitude (0, testBlock), 0.0f);
             h.runBlock();                                                   // sem entradas
@@ -602,13 +619,13 @@ public:
                 block();                                                    // resampler do programa enche e começa
             expectWithinAbsoluteError (block(), 0.0f, 1.0e-6f, L"sem faixa ouvindo o programa: nada");
 
-            h.engine.setTrackSource (4, { tl::SourceKind::app, -1, -1, 3 });
-            h.engine.setTrackMonitor (4, true);
+            h.setSource (4, { tl::SourceKind::app, -1, -1, 3 });
+            h.engine.setInstrumentMonitor (4, true);
             expectWithinAbsoluteError (block(), 0.5f, 0.01f);
-            h.engine.setTrackMute (4, true);
+            h.engine.setInstrumentGain (4, 0.0f);
             expectWithinAbsoluteError (block(), 0.0f, 1.0e-6f);
-            expectWithinAbsoluteError (h.engine.takeTrackPeak (4), 0.5f, 0.01f, L"mudo: medidor segue antes do fader");
-            h.engine.setTrackMute (4, false);
+            expectWithinAbsoluteError (h.engine.takeInstrumentPeak (4), 0.5f, 0.01f, L"volume zero: medidor segue antes do volume");
+            h.engine.setInstrumentGain (4, 1.0f);
             h.engine.setMasterGain (0.5f);
             expectWithinAbsoluteError (block(), 0.25f, 0.01f);
             h.engine.setAppStream (3, nullptr);
@@ -627,7 +644,7 @@ public:
             constexpr int compensation = 500;     // ex.: 6,8 ms de entrada + 4,5 ms de saída
             constexpr int hitAt = 3000;           // posição (desde o início da gravação) em que a guitarra chega
 
-            h.engine.setTrackSource (3, { tl::SourceKind::input, 0, -1 });
+            h.setSource (3, { tl::SourceKind::input, 0, -1 });
             RecordTargets t;
             t.trackWriters[0] = drum.get();
             t.trackWriters[3] = input.get();
@@ -689,12 +706,12 @@ public:
             juce::String error;
             auto drum = DiskWriter::createWav (drumFile, testRate, 2, 24, 2.0, error);
             auto input = DiskWriter::createWav (inFile, testRate, channels, 24, 2.0, error);
-            h.engine.setTrackSource (6, src);
+            h.setSource (6, src);
             RecordTargets t;
             t.trackWriters[0] = drum.get();
             t.trackWriters[6] = input.get();
             expect (h.engine.requestRecord (t));
-            h.engine.setTrackGain (6, 0.5f);
+            h.engine.setInstrumentGain (6, 0.5f);   // não vai para o arquivo
             for (int b = 0; b < 12; ++b)
                 h.runBlockWithInputs (twoInputs, 2);
             recordingPeak = h.engine.takeTrackPeak (6);
@@ -759,10 +776,10 @@ public:
             auto& a = h.addInstrument (2, 0);
             auto& b = h.addInstrument (5, 0);
             auto& other = h.addInstrument (7, 0, 2);
-            h.engine.setTrackMapping (2, remap (36, 38));
-            h.engine.setTrackMapping (5, remap (36, 42));
+            h.engine.setInstrumentMapping (2, remap (36, 38));
+            h.engine.setInstrumentMapping (5, remap (36, 42));
             for (int slot : { 2, 5, 7 })
-                h.engine.setTrackMonitor (slot, true);
+                h.engine.setInstrumentMonitor (slot, true);
             h.engine.pushMidi (noteOn (36));
             h.runBlock();
             expect (a.receivedNotes == std::vector<int> { 38 }, L"slot 2: 36 → 38");
@@ -782,8 +799,8 @@ public:
             auto& a = h.addInstrument (3, 0);
             auto t = MappingTable::identity();
             t.noteTarget[36] = MappingTable::ignore;
-            h.engine.setTrackMapping (3, t);
-            h.engine.setTrackMonitor (3, true);
+            h.engine.setInstrumentMapping (3, t);
+            h.engine.setInstrumentMonitor (3, true);
             h.engine.pushMidi (noteOn (36));
             h.engine.pushMidi (noteOn (38));
             h.runBlock();
@@ -822,7 +839,7 @@ public:
 
             RecordTargets t;
             t.trackWriters[5] = writer.get();
-            t.pluginLatency[5] = latency;
+            t.latency[5] = latency;
             expect (h.engine.requestRecord (t));
             float maxOut = 0.0f;
             for (int block = 0; block < 12; ++block)
@@ -861,8 +878,8 @@ public:
             Harness h (0);
             auto& pc = h.addInstrument (1, 0, 0);
             auto& edrum = h.addInstrument (2, 0, 1);
-            h.engine.setTrackMonitor (1, true);
-            h.engine.setTrackMonitor (2, true);
+            h.engine.setInstrumentMonitor (1, true);
+            h.engine.setInstrumentMonitor (2, true);
             h.engine.pushUiMidi (noteOn (45, 1));   // pushUiMidi força o dispositivo 0
             h.runBlock();
             expect (pc.receivedNotes == std::vector<int> { 45 });
@@ -874,14 +891,14 @@ public:
             Harness h (0);
             auto& pc = h.addInstrument (1, 0, 0);
             auto& edrum = h.addInstrument (2, 0, 1);
-            h.engine.setTrackMapping (2, remap (45, 50));
-            h.engine.setTrackMonitor (1, true);
-            h.engine.setTrackMonitor (2, true);
+            h.engine.setInstrumentMapping (2, remap (45, 50));
+            h.engine.setInstrumentMonitor (1, true);
+            h.engine.setInstrumentMonitor (2, true);
             h.engine.auditionNote (45, 100, true);   // nenhum slot em audição: ninguém recebe
             h.runBlock();
             expect (pc.receivedNotes.empty() && edrum.receivedNotes.empty());
 
-            h.engine.setAuditionSlot (2);
+            h.engine.setAuditionChannel (2);
             h.engine.auditionNote (45, 100, true);
             h.runBlock();
             expect (edrum.receivedNotes == std::vector<int> { 45 }, L"sem mapeamento: a nota já é a do instrumento");
@@ -892,7 +909,7 @@ public:
             expect (pc.receivedNotes == std::vector<int> { 46 });
             expect (edrum.receivedNotes == std::vector<int> { 45 });
 
-            h.engine.setAuditionSlot (1);   // faixa do PC em audição: recebe uma vez só
+            h.engine.setAuditionChannel (1);   // faixa do PC em audição: recebe uma vez só
             h.engine.auditionNote (47, 100, true);
             h.runBlock();
             expect (pc.receivedNotes == std::vector<int> { 46, 47 });
@@ -903,13 +920,13 @@ public:
             Harness h (0);
             auto& pc = h.addInstrument (1, 0, 0);
             auto& edrum = h.addInstrument (2, 0, 1);
-            h.engine.setTrackMapping (2, remap (45, 50));
+            h.engine.setInstrumentMapping (2, remap (45, 50));
             h.engine.pushTargetedNote (2, 45, 100, true);   // nem ouvindo nem armada: ninguém recebe
             h.runBlock();
             expect (pc.receivedNotes.empty() && edrum.receivedNotes.empty());
 
-            h.engine.setTrackMonitor (1, true);
-            h.engine.setTrackMonitor (2, true);
+            h.engine.setInstrumentMonitor (1, true);
+            h.engine.setInstrumentMonitor (2, true);
             h.engine.pushTargetedNote (2, 45, 100, true);
             h.runBlock();
             expect (edrum.receivedNotes == std::vector<int> { 45 }, L"sem mapeamento, mesmo com entrada de dispositivo");
@@ -932,9 +949,9 @@ public:
             Harness h (0);
             auto& keys = h.addInstrument (1, 0, 1);
             auto& other = h.addInstrument (2, 0, 1);
-            h.engine.setTrackMonitor (1, true);
-            h.engine.setTrackMonitor (2, true);
-            h.engine.setTrackBlockedNoteChannels (1, (std::uint16_t) (1u << 9));
+            h.engine.setInstrumentMonitor (1, true);
+            h.engine.setInstrumentMonitor (2, true);
+            h.engine.setInstrumentBlockedNoteChannels (1, (std::uint16_t) (1u << 9));
             h.runBlock();   // pânico da troca de máscara
             h.engine.pushMidi (noteOn (36));   // 0x99 = canal 10
             auto ch1 = noteOn (60);
@@ -948,7 +965,7 @@ public:
             h.runBlock();
             expect (keys.receivedNotes == std::vector<int> { 60, 40 });
 
-            h.engine.setTrackBlockedNoteChannels (1, 0);
+            h.engine.setInstrumentBlockedNoteChannels (1, 0);
             h.runBlock();
             h.engine.pushMidi (noteOn (38));
             h.runBlock();
@@ -960,9 +977,9 @@ public:
             Harness h (0);
             auto& one = h.addInstrument (1, 0);
             auto& three = h.addInstrument (3, 0);
-            h.engine.setTrackMonitor (1, true);
-            h.engine.setTrackMonitor (3, true);
-            h.engine.setTrackGain (3, 0.5f);   // o slot 3 soa 0,5; o 1 soa 1,0
+            h.engine.setInstrumentMonitor (1, true);
+            h.engine.setInstrumentMonitor (3, true);
+            h.engine.setInstrumentGain (3, 0.5f);   // o canal 3 soa 0,5; o 1 soa 1,0
 
             // Outra thread segura o lock do instrumento do slot 3 durante um bloco (como numa troca).
             juce::WaitableEvent locked, release;
@@ -986,7 +1003,7 @@ public:
             expectEquals (three.allNotesOff, 16, L"perdeu MIDI do seu dispositivo: CC123 no bloco seguinte");
             expectEquals (one.allNotesOff, 0);
 
-            auto old = h.engine.setTrackInstrument (3, std::make_unique<ImpulsePlugin> (0));
+            auto old = h.engine.setInstrumentPlugin (3, std::make_unique<ImpulsePlugin> (0));
             expect (old.get() == &three, L"devolve o instrumento anterior");
             h.engine.pushMidi (noteOn (38));
             h.runBlock();
@@ -999,15 +1016,15 @@ public:
             auto& a = h.addInstrument (1, 0);
             auto& b = h.addInstrument (2, 0, 0);
             auto& idle = h.addInstrument (3, 0, -1);
-            h.engine.setTrackMonitor (1, true);
-            h.engine.setTrackMonitor (2, true);
+            h.engine.setInstrumentMonitor (1, true);
+            h.engine.setInstrumentMonitor (2, true);
             h.runBlock();
             h.engine.panic();
             h.runBlock();
             expectEquals (a.allNotesOff, 16);
             expectEquals (b.allNotesOff, 16);
             expectEquals (idle.allNotesOff, 0);
-            h.engine.setTrackMonitor (3, true);
+            h.engine.setInstrumentMonitor (3, true);
             h.runBlock();
             expectEquals (idle.allNotesOff, 16);
             h.runBlock();
@@ -1018,18 +1035,18 @@ public:
         {
             Harness h (0);
             auto& a = h.addInstrument (2, 0);
-            h.engine.setTrackMonitor (2, true);
+            h.engine.setInstrumentMonitor (2, true);
             h.engine.pushMidi (noteOn (38));
             h.runBlock();
             expectEquals (a.allNotesOff, 0);
-            h.engine.setTrackMidiInput (2, 1);   // mesmo valor: nada
-            h.engine.setTrackMapping (2, MappingTable::identity());
+            h.engine.setInstrumentMidiInput (2, 1);   // mesmo valor: nada
+            h.engine.setInstrumentMapping (2, MappingTable::identity());
             h.runBlock();
             expectEquals (a.allNotesOff, 0, L"sem mudança, sem pânico");
-            h.engine.setTrackMidiInput (2, 2);
+            h.engine.setInstrumentMidiInput (2, 2);
             h.runBlock();
             expectEquals (a.allNotesOff, 16, L"trocou o dispositivo");
-            h.engine.setTrackMapping (2, remap (36, 38));
+            h.engine.setInstrumentMapping (2, remap (36, 38));
             h.runBlock();
             expectEquals (a.allNotesOff, 32, L"trocou o mapeamento");
         }
@@ -1038,8 +1055,8 @@ public:
         {
             Harness h (0);
             auto& pc = h.addInstrument (1, 0, 0);
-            h.engine.setTrackMapping (1, remap (45, 50));
-            h.engine.setTrackMonitor (1, true);
+            h.engine.setInstrumentMapping (1, remap (45, 50));
+            h.engine.setInstrumentMonitor (1, true);
             h.engine.pushUiMidi (noteOn (45));
             h.runBlock();
             expect (pc.receivedNotes == std::vector<int> { 45 });
@@ -1049,7 +1066,7 @@ public:
         {
             Harness h (0);
             h.addInstrument (2, 64);
-            h.engine.setTrackMapping (2, remap (38, 42));   // as notas do slot 2 ficam distinguíveis
+            h.engine.setInstrumentMapping (2, remap (38, 42));   // as notas do slot 2 ficam distinguíveis
             const auto dir = juce::File::getSpecialLocation (juce::File::tempDirectory).getChildFile ("backbeat-rec-lat");
             dir.deleteRecursively();
 
@@ -1165,8 +1182,9 @@ public:
         {
             Harness h (0);
             h.addInstrument (6, 128);
-            expectEquals (h.engine.getTrackLatency (6), 128);
-            expectEquals (h.engine.getTrackLatency (7), 0);
+            expectEquals (h.engine.getInstrumentLatency (6), 128);
+            expectEquals (h.engine.getInstrumentLatency (7), 0);
+            expectEquals (h.engine.getInstrumentLatency (99), 0);
             RecordTargets t;
             DiskWriter* fake = reinterpret_cast<DiskWriter*> (1);   // só a presença conta
             tl::SourceKind kinds[tl::maxTracks] {};
@@ -1174,17 +1192,263 @@ public:
             kinds[0] = kinds[6] = tl::SourceKind::instrument;
             kinds[8] = tl::SourceKind::input;
             kinds[9] = tl::SourceKind::app;
-            t.pluginLatency[0] = 32;
-            t.pluginLatency[6] = 128;
-            t.pluginLatency[7] = 999;   // não grava: não conta
+            t.latency[0] = 32;
+            t.latency[6] = 128;
+            t.latency[7] = 999;   // não grava: não conta
             t.inputCompensation = 500;
             expectEquals (recordSkipFor (t, kinds, 0), 32);
             expectEquals (recordSkipFor (t, kinds, 6), 128);
             expectEquals (recordSkipFor (t, kinds, 8), 628, L"entrada: compensação + maior latência");
             expectEquals (recordSkipFor (t, kinds, 9), 128, L"programa: maior latência");
+            t.latency[8] = 40;   // efeitos da entrada
+            t.latency[9] = 16;   // efeitos do programa
+            expectEquals (recordSkipFor (t, kinds, 8), 668, L"entrada: + latência dos próprios efeitos");
+            expectEquals (recordSkipFor (t, kinds, 9), 144, L"programa: + latência dos próprios efeitos");
+            expectEquals (recordSkipFor (t, kinds, 0), 32, L"efeitos de entrada não mexem nos instrumentos");
         }
     }
 };
+
+// ---------------------------------------------------------------------------
+// Canais de instrumento: faixas que gravam o mesmo canal, cadeia de efeitos e latência total
+// ---------------------------------------------------------------------------
+
+class InstrumentChannelsTest final : public juce::UnitTest
+{
+public:
+    InstrumentChannelsTest() : juce::UnitTest (L"Canais de instrumento", "engine") {}
+
+    // Posições (canal 0) acima de `threshold` num WAV.
+    static std::vector<int> hitsAbove (const juce::AudioBuffer<float>& data, float threshold)
+    {
+        std::vector<int> hits;
+        for (int i = 0; i < data.getNumSamples(); ++i)
+            if (data.getSample (0, i) > threshold)
+                hits.push_back (i);
+        return hits;
+    }
+
+    void runTest() override
+    {
+        using testing::GainDelayEffect;
+        const auto dir = juce::File::getSpecialLocation (juce::File::tempDirectory);
+
+        // Nota no dispositivo 1 e maior pico da saída nos `blocks` blocos seguintes.
+        const auto hit = [] (Harness& h, int blocks = 2)
+        {
+            h.engine.pushMidi (noteOn (38));
+            float maxOut = 0.0f;
+            for (int b = 0; b < blocks; ++b)
+            {
+                h.runBlock();
+                maxOut = juce::jmax (maxOut, h.out.getMagnitude (0, 0, testBlock));
+            }
+            return maxOut;
+        };
+
+        beginTest (L"duas faixas armadas no mesmo instrumento: dois WAVs e .mid iguais, som ao vivo uma vez");
+        {
+            Harness h (0);
+            h.engine.setTrackRecordSource (3, 0);   // faixas 0 e 3 gravam o canal 0
+            h.engine.setInstrumentMonitor (0, true);
+            h.engine.setTrackArmed (0, true);
+            h.engine.setTrackArmed (3, true);
+            const auto fileA = dir.getChildFile ("backbeat-canal-a.wav");
+            const auto fileB = dir.getChildFile ("backbeat-canal-b.wav");
+            juce::String error;
+            auto a = DiskWriter::createWav (fileA, testRate, 2, 24, 2.0, error);
+            auto b = DiskWriter::createWav (fileB, testRate, 2, 24, 2.0, error);
+            expect (a != nullptr && b != nullptr, error);
+            if (a == nullptr || b == nullptr)
+                return;
+
+            RecordTargets t;
+            t.trackWriters[0] = a.get();
+            t.trackWriters[3] = b.get();
+            expect (h.engine.requestRecord (t));
+            float maxOut = 0.0f;
+            for (int block = 0; block < 12; ++block)
+            {
+                if (block == 2 || block == 7)
+                    h.engine.pushMidi (noteOn (38));
+                h.runBlock();
+                maxOut = juce::jmax (maxOut, h.out.getMagnitude (0, 0, testBlock));
+            }
+            expectWithinAbsoluteError (h.engine.takeTrackPeak (0), 1.0f, 1.0e-6f, L"medidor da faixa 0 = o instrumento");
+            expectWithinAbsoluteError (h.engine.takeTrackPeak (3), 1.0f, 1.0e-6f, L"medidor da faixa 3 = o instrumento");
+            h.engine.requestStop();
+            h.runBlock();
+            expect (h.engine.takeResourcesReleased());
+            a->finish();
+            b->finish();
+
+            expectWithinAbsoluteError (maxOut, 1.0f, 1.0e-6f, L"som ao vivo uma vez só (não dobra)");
+            std::vector<int> midi0, midi3;
+            TimedMidi m;
+            while (h.engine.popRecordedMidi (m))
+                if ((m.data[0] & 0xF0) == 0x90)
+                    (m.slot == 0 ? midi0 : midi3).push_back ((int) m.samplePos);
+            expect (midi0 == std::vector<int> { 2 * testBlock, 7 * testBlock }, L"MIDI da faixa 0");
+            expect (midi3 == midi0, L"a faixa 3 recebe as mesmas notas, marcadas com a faixa 3");
+            const auto wavA = readWav (fileA);
+            expect (sameSamples (wavA, readWav (fileB)), L"os dois WAVs iguais amostra a amostra");
+            expect (hitsAbove (wavA, 0.5f) == midi0, L"WAV alinhado ao MIDI");
+            fileA.deleteFile();
+            fileB.deleteFile();
+        }
+
+        beginTest (L"efeito na cadeia (×0,5, latência 32): WAV = saída × 0,5, alinhado ao .mid pela latência total");
+        {
+            Harness h (64);   // instrumento com latência 64
+            auto fx = std::make_unique<GainDelayEffect> (0.5f, 32);
+            auto& effect = *fx;
+            expect (h.engine.setInstrumentEffect (0, 2, std::move (fx)) == nullptr, L"vaga 2 vazia (0 e 1 vazias são puladas)");
+            expect (h.engine.getInstrumentEffect (0, 2) == &effect);
+            expectEquals (h.engine.getInstrumentLatency (0), 96, L"instrumento + efeito");
+            h.engine.setInstrumentMonitor (0, true);
+            expectWithinAbsoluteError (hit (h, 3), 0.5f, 1.0e-6f, L"som ao vivo passa pelo efeito");
+
+            const auto take = dir.getChildFile ("backbeat-rec-efeito");
+            take.deleteRecursively();
+            Recorder rec (h.engine);
+            Recorder::Metadata meta;
+            meta.tracks.push_back ({ "a", "a", 0, tl::instrumentSource() });
+            juce::String error;
+            expect (rec.startRecording (take, meta, 0, error), error);
+            for (int block = 0; block < 12; ++block)
+            {
+                if (block == 2 || block == 7)
+                    h.engine.pushMidi (noteOn (38));
+                h.runBlock();
+            }
+            rec.stop();
+            h.runBlock();
+            for (int i = 0; i < 400 && rec.getState() != Recorder::State::idle; ++i)
+            {
+                rec.poll();
+                juce::Thread::sleep (5);
+            }
+            expect (rec.getState() == Recorder::State::idle);
+
+            const auto wav = readWav (take.getChildFile ("a.wav"));
+            expectEquals (wav.getNumSamples(), 12 * testBlock - 96, L"descarta a latência total");
+            const auto hits = hitsAbove (wav, 0.25f);
+            expect (hits == std::vector<int> { 2 * testBlock, 7 * testBlock }, L"impulsos nas posições das notas");
+            for (const int at : hits)
+                expectWithinAbsoluteError (wav.getSample (0, at), 0.5f, 1.0e-4f, L"saída do instrumento × 0,5");
+            std::vector<int> times;
+            for (const auto& e : takefiles::readMidiFile (take.getChildFile ("a.mid")))
+                if ((e.data[0] & 0xF0) == 0x90 && e.data[2] > 0)
+                    times.push_back ((int) std::lround (e.timeSec * testRate));
+            expectEquals ((int) times.size(), (int) hits.size());
+            for (size_t i = 0; i < times.size() && i < hits.size(); ++i)
+                expect (std::abs (times[i] - hits[i]) <= 12, L".mid alinhado ao WAV");
+            take.deleteRecursively();
+
+            // Desligado (bypass): pulado e fora da latência.
+            const int callsBefore = effect.processCalls;
+            h.engine.setInstrumentEffectBypass (0, 2, true);
+            expectEquals (h.engine.getInstrumentLatency (0), 64, L"efeito desligado não conta na latência");
+            expectWithinAbsoluteError (hit (h, 3), 1.0f, 1.0e-6f, L"desligado: sinal direto");
+            expectEquals (effect.processCalls, callsBefore, L"desligado: não processa");
+            h.engine.setInstrumentEffectBypass (0, 2, false);
+            expectEquals (h.engine.getInstrumentLatency (0), 96);
+        }
+
+        beginTest (L"efeito ocupado (trocando): o sinal passa direto naquele bloco; trocar e remover");
+        {
+            Harness h (0);
+            auto fx = std::make_unique<GainDelayEffect> (0.5f, 0);
+            auto* first = fx.get();
+            h.engine.setInstrumentEffect (0, 0, std::move (fx));
+            h.engine.setInstrumentMonitor (0, true);
+            expectWithinAbsoluteError (hit (h), 0.5f, 1.0e-6f);
+
+            // Outra thread segura o lock do efeito durante um bloco (como numa troca).
+            juce::WaitableEvent locked, release;
+            std::thread holder ([&]
+            {
+                const juce::ScopedLock sl (first->getCallbackLock());
+                locked.signal();
+                release.wait (5000);
+            });
+            locked.wait (5000);
+            const int callsBefore = first->processCalls;
+            h.engine.pushMidi (noteOn (38));
+            h.runBlock();
+            const float busyOut = h.out.getMagnitude (0, 0, testBlock);
+            release.signal();
+            holder.join();
+            expectWithinAbsoluteError (busyOut, 1.0f, 1.0e-6f, L"efeito ocupado: passa direto (sem silêncio)");
+            expectEquals (first->processCalls, callsBefore);
+            expectWithinAbsoluteError (hit (h), 0.5f, 1.0e-6f, L"livre de novo: processa");
+
+            auto old = h.engine.setInstrumentEffect (0, 0, std::make_unique<GainDelayEffect> (0.25f, 0));
+            expect (old.get() == first, L"devolve o efeito anterior");
+            expectWithinAbsoluteError (hit (h), 0.25f, 1.0e-6f, L"efeito novo");
+            old = h.engine.setInstrumentEffect (0, 0, nullptr);
+            expect (old != nullptr);
+            expectWithinAbsoluteError (hit (h), 1.0f, 1.0e-6f, L"removido: sinal direto");
+            expect (h.engine.setInstrumentEffect (0, tl::maxEffects, std::make_unique<GainDelayEffect> (0.5f, 0)) != nullptr,
+                    L"índice fora da cadeia: devolve o próprio plugin");
+        }
+
+        beginTest (L"entrada com efeito: gravada depois do efeito, descartando a latência dele");
+        {
+            Harness h (0);
+            h.setSource (3, { tl::SourceKind::input, 0, -1 });
+            h.engine.setInstrumentEffect (3, 0, std::make_unique<GainDelayEffect> (0.5f, 32));
+            expectEquals (h.engine.getInstrumentLatency (3), 32);
+            const auto file = dir.getChildFile ("backbeat-entrada-efeito.wav");
+            juce::String error;
+            auto input = DiskWriter::createWav (file, testRate, 1, 24, 2.0, error);
+            expect (input != nullptr, error);
+            if (input == nullptr)
+                return;
+
+            RecordTargets t;
+            t.trackWriters[3] = input.get();
+            t.latency[3] = h.engine.getInstrumentLatency (3);
+            expect (h.engine.requestRecord (t));
+            constexpr int hitAt = 3000;
+            std::vector<float> in ((size_t) testBlock);
+            for (int b = 0; b < 20; ++b)
+            {
+                std::fill (in.begin(), in.end(), 0.0f);
+                if (hitAt / testBlock == b)
+                    in[(size_t) (hitAt % testBlock)] = 0.9f;
+                h.runBlock (in.data());
+            }
+            h.engine.requestStop();
+            h.runBlock (in.data());
+            expect (h.engine.takeResourcesReleased());
+            input->finish();
+            const auto data = readWav (file);
+            const auto hits = hitsAbove (data, 0.2f);
+            expect (hits == std::vector<int> { hitAt }, L"no lugar em que entrou (atraso do efeito descontado)");
+            if (! hits.empty())
+                expectWithinAbsoluteError (data.getSample (0, hits[0]), 0.45f, 1.0e-4f, L"0,9 × 0,5");
+            file.deleteFile();
+        }
+
+        beginTest (L"canal sem ouvir e sem faixa armada não roda; armar por uma faixa liga o canal");
+        {
+            Harness h (0);
+            auto& b = h.addInstrument (2, 0);
+            h.engine.setTrackRecordSource (2, -1);
+            h.engine.setTrackRecordSource (5, 2);   // a faixa 5 grava o canal 2
+            expectEquals (hit (h), 0.0f);
+            expect (b.receivedNotes.empty());
+            h.engine.setTrackArmed (5, true);
+            expectEquals (hit (h), 0.0f, L"armado sem ouvir não soa");
+            expect (b.receivedNotes == std::vector<int> { 38 }, L"mas recebe MIDI");
+            expectWithinAbsoluteError (h.engine.takeTrackPeak (5), 1.0f, 1.0e-6f);
+            expectWithinAbsoluteError (h.engine.takeInstrumentPeak (2), 1.0f, 1.0e-6f);
+        }
+    }
+};
+
+static InstrumentChannelsTest instrumentChannelsTest;
 
 class AppSlotsTest final : public juce::UnitTest
 {

@@ -33,6 +33,7 @@ private:
     void stopEngine();
     void close();
     int playerSlot() const;
+    int playerChannel() const;   // provisório: canal de instrumento do motor da faixa do jogador (-1)
     juce::Rectangle<int> card() const;
 
     PracticeContext ctx;
