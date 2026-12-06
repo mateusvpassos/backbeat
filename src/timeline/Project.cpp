@@ -5,6 +5,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <optional>
 
 namespace bb::tl
 {
@@ -405,12 +406,26 @@ float trackSlotGainDb (const Project& p, const Track& t)
     return t.gainDb + (i != nullptr ? i->gainDb : 0.0f);
 }
 
+// TODO(Task 4): com a tela de Instrumentos, instrumento sem faixa é legítimo; tirar esta limpeza do adaptador.
 void removeUnusedInstruments (Project& p)
 {
     p.instruments.erase (std::remove_if (p.instruments.begin(), p.instruments.end(), [&] (const Instrument& i)
     {
         return std::none_of (p.tracks.begin(), p.tracks.end(), [&] (const Track& t) { return t.instrumentId == i.id; });
     }), p.instruments.end());
+}
+
+namespace
+{
+    // Cabe mais um instrumento depois de apagar os que nenhuma faixa usa? (não muda o projeto)
+    bool roomForInstrument (const Project& p)
+    {
+        const auto used = std::count_if (p.instruments.begin(), p.instruments.end(), [&] (const Instrument& i)
+        {
+            return std::any_of (p.tracks.begin(), p.tracks.end(), [&] (const Track& t) { return t.instrumentId == i.id; });
+        });
+        return used < maxInstruments;
+    }
 }
 
 juce::String addTrack (Project& p, const Source& source, const juce::String& name)
@@ -423,10 +438,11 @@ juce::String addTrack (Project& p, const Source& source, const juce::String& nam
     t.name = name;
     if (source.kind != SourceKind::none)
     {
+        if (! roomForInstrument (p))
+            return {};
         removeUnusedInstruments (p);
         t.instrumentId = addInstrument (p, inputOf (source), name);
-        if (t.instrumentId.isEmpty())
-            return {};
+        jassert (t.instrumentId.isNotEmpty());
     }
     p.tracks.push_back (std::move (t));
     return p.tracks.back().id;
@@ -471,11 +487,28 @@ bool setTrackSource (Project& p, const juce::String& trackId, const Source& sour
         return true;
     }
 
+    // Instrumento compartilhado (ou nenhum): um novo só para esta faixa, levando a cadeia e o volume do antigo
+    // (plugin e perfil só se continuar MIDI).
+    if (! roomForInstrument (p))
+        return false;
     const auto trackName = t->name;
+    const auto* shared = trackInstrument (p, *t);
+    const auto old = shared != nullptr ? std::optional<Instrument> (*shared) : std::nullopt;
     removeUnusedInstruments (p);
     const auto id = addInstrument (p, inputOf (source), trackName);
-    if (id.isEmpty())
+    auto* added = findInstrument (p, id);
+    if (added == nullptr)
         return false;
+    if (old.has_value())
+    {
+        added->effects = old->effects;
+        added->gainDb = old->gainDb;
+        if (added->input.kind == InputKind::midi)
+        {
+            added->plugin = old->plugin;
+            added->profile = old->profile;
+        }
+    }
     findTrack (p, trackId)->instrumentId = id;
     return true;
 }

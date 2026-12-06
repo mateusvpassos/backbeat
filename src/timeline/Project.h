@@ -156,13 +156,15 @@ bool trackMonitor (const Project&, const Track&);
 juce::String trackPluginPath (const Project&, const Track&);
 juce::String trackProfile (const Project&, const Track&);
 // Ganho do slot do motor: o slot ainda mistura ao vivo e reprodução, então soma o da faixa e o do instrumento.
+// Projeto migrado (instrumento copia o volume da faixa) aplica o volume duas vezes no slot até a Task 2 separar.
 float trackSlotGainDb (const Project&, const Track&);
 
 // Faixa nova com um instrumento novo para a origem (Source{} = sem instrumento). "" se já há maxTracks ou
-// maxInstruments. Ouvir desligado. Antes de criar, apaga instrumentos que nenhuma faixa usa.
+// maxInstruments (projeto intacto). Ouvir desligado. Antes de criar, apaga instrumentos que nenhuma faixa usa.
 juce::String addTrack (Project&, const Source&, const juce::String& name);
-// Troca a origem: mexe no instrumento da faixa se só ela o usa (o plugin fica se continuar MIDI), senão cria outro;
-// ouvir desliga; Source{} solta o instrumento e desarma. Apaga instrumentos que ficaram sem faixa.
+// Troca a origem: mexe no instrumento da faixa se só ela o usa (o plugin fica se continuar MIDI), senão cria outro
+// copiando efeitos e volume (e plugin e perfil, se MIDI); ouvir desliga; Source{} solta o instrumento e desarma.
+// Apaga instrumentos que ficaram sem faixa. false se não cabe outro instrumento (projeto intacto).
 bool setTrackSource (Project&, const juce::String& trackId, const Source&);
 // Ouvir do instrumento da faixa. false = nada mudou (ou faixa sem instrumento).
 bool setTrackMonitor (Project&, const juce::String& trackId, bool on);

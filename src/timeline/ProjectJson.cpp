@@ -143,8 +143,8 @@ namespace
     }
 
     // v1–v3: a origem e o instrumento eram da faixa. Vira um instrumento do projeto (o mesmo para faixas de
-    // origem idêntica: mesma entrada e, se MIDI, mesmo plugin, estado e perfil); ouvir e volume da faixa vão
-    // para o instrumento e a faixa fica a 0 dB.
+    // origem idêntica: mesma entrada e, se MIDI, mesmo plugin, estado e perfil); ouvir vai para o instrumento
+    // (OU entre as faixas) e o volume é copiado (o da primeira faixa); a faixa mantém o volume dela.
     void migrateTrackSource (Project& p, Track& t, const juce::var& tv, int version, const LegacyDrumSettings& legacy)
     {
         const auto origem = tv.getProperty ("origem", {});
@@ -167,8 +167,8 @@ namespace
             inst.profile = iv.getProperty ("perfil", {}).toString();
         }
 
-        const float gainDb = (float) (double) tv.getProperty ("ganhoDb", 0.0);
-        t.gainDb = 0.0f;
+        // A faixa fica com o volume (vale para a reprodução dos clipes); o instrumento copia para o som ao vivo.
+        t.gainDb = (float) (double) tv.getProperty ("ganhoDb", 0.0);
         if (inst.input.kind == InputKind::none)
             return;
 
@@ -186,7 +186,7 @@ namespace
             added->plugin = inst.plugin;
             added->profile = inst.profile;
             added->monitor = monitor;
-            added->gainDb = gainDb;
+            added->gainDb = t.gainDb;
             t.instrumentId = id;
         }
     }

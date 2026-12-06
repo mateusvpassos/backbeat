@@ -322,28 +322,28 @@ public:
                 for (size_t i = 0; i < 3; ++i)
                 {
                     expect (p.tracks[i].instrumentId == p.instruments[i].id);
-                    expectEquals (p.tracks[i].gainDb, 0.0f);
+                    expectEquals (p.tracks[i].gainDb, p.instruments[i].gainDb, "faixa mantem o volume; instrumento copia");
                 }
                 expect (p.tracks[0].armed && p.tracks[2].solo);
                 expect (trackSource (p, p.tracks[0]) == instrumentSource ("edrum-id") && trackMonitor (p, p.tracks[0]));
                 expect (trackPluginPath (p, p.tracks[0]) == "C:/x/SSDSampler5.vst3");
-                expectEquals (trackSlotGainDb (p, p.tracks[0]), -3.0f);
+                expectEquals (trackSlotGainDb (p, p.tracks[0]), -6.0f);   // provisorio: slot soma os dois ate a Task 2
             }
         }
 
         beginTest ("JSON v3: faixas de mesma origem compartilham o instrumento");
         {
-            const auto track = [] (const char* id, const char* plugin, bool monitor)
+            const auto track = [] (const char* id, const char* plugin, bool monitor, int gain)
             {
                 return juce::String ("{\"id\":\"") + id + "\",\"nome\":\"" + id + "\",\"origem\":{\"tipo\":\"instrumento\","
-                       "\"midi\":\"kb\"},\"ganhoDb\":0,\"ouvir\":" + (monitor ? "true" : "false")
+                       "\"midi\":\"kb\"},\"ganhoDb\":" + juce::String (gain) + ",\"ouvir\":" + (monitor ? "true" : "false")
                        + ",\"instrumento\":{\"plugin\":\"" + plugin + "\",\"estado\":\"\",\"perfil\":\"\"},\"clipes\":[]}";
             };
-            const auto text = juce::String ("{\"versao\":3,\"faixas\":[") + track ("a", "builtin:sons", false) + ","
-                              + track ("b", "builtin:sons", true) + "," + track ("c", "builtin:bateria", false)
+            const auto text = juce::String ("{\"versao\":3,\"faixas\":[") + track ("a", "builtin:sons", false, -2) + ","
+                              + track ("b", "builtin:sons", true, -5) + "," + track ("c", "builtin:bateria", false, 0)
                               + ",{\"id\":\"d\",\"origem\":{\"tipo\":\"entrada\",\"esq\":1},\"clipes\":[]}"
                               + ",{\"id\":\"e\",\"origem\":{\"tipo\":\"entrada\",\"esq\":1},\"clipes\":[]}"
-                              + ",{\"id\":\"f\",\"origem\":{\"tipo\":\"nenhuma\"},\"armada\":true,\"clipes\":[]}]}";
+                              + ",{\"id\":\"f\",\"origem\":{\"tipo\":\"nenhuma\"},\"ganhoDb\":-4,\"armada\":true,\"clipes\":[]}]}";
             Project p;
             juce::String err;
             expect (fromVar (juce::JSON::parse (text), p, err), err);
@@ -356,6 +356,10 @@ public:
                 expect (p.tracks[3].instrumentId == p.tracks[4].instrumentId);
                 expect (p.tracks[5].instrumentId.isEmpty() && ! p.tracks[5].armed);
                 expect (p.instruments[0].monitor, "ouvir de qualquer faixa vale para o instrumento");
+                expectEquals (p.instruments[0].gainDb, -2.0f, "volume da primeira faixa");
+                expectEquals (p.tracks[0].gainDb, -2.0f);
+                expectEquals (p.tracks[1].gainDb, -5.0f, "cada faixa mantem o seu volume");
+                expectEquals (p.tracks[5].gainDb, -4.0f, "faixa sem origem mantem o volume");
             }
         }
 
@@ -440,8 +444,9 @@ public:
                 expect (trackSource (p, p.tracks[2]) == inputSource (0) && ! trackMonitor (p, p.tracks[2]));
                 expect (trackSource (p, p.tracks[3]) == inputSource (1));
                 expect (trackSource (p, p.tracks[4]) == Source{});
-                expectEquals (trackSlotGainDb (p, p.tracks[1]), -3.0f);
-                expectEquals (p.tracks[1].gainDb, 0.0f);
+                expectEquals (p.tracks[1].gainDb, -3.0f);
+                expectEquals (trackInstrument (p, p.tracks[1])->gainDb, -3.0f);
+                expectEquals (p.tracks[3].gainDb, 2.0f);
             }
 
             Project q;
@@ -452,6 +457,7 @@ public:
                 {
                     expect (trackSource (q, q.tracks[i]) == trackSource (p, p.tracks[i]));
                     expect (q.tracks[i].name == p.tracks[i].name);
+                    expectEquals (q.tracks[i].gainDb, p.tracks[i].gainDb);
                     expectEquals (trackSlotGainDb (q, q.tracks[i]), trackSlotGainDb (p, p.tracks[i]));
                     expectEquals ((int) q.tracks[i].clips.size(), 1);
                     expect (q.tracks[i].clips[0].file == p.tracks[i].clips[0].file);
@@ -526,6 +532,34 @@ public:
             expect (findTrack (p, ins)->instrumentId != keepId && findTrack (p, app)->instrumentId == keepId);
             expect (! setTrackSource (p, "nao-existe", Source{}));
 
+            {   // compartilhado: o novo instrumento leva a cadeia e o volume (plugin e perfil só se MIDI)
+                Project s;
+                const auto x = addTrack (s, instrumentSource ("kb"), "x");
+                const auto y = addTrack (s, Source{}, "y");
+                const auto z = addTrack (s, Source{}, "z");
+                auto* shared = findInstrument (s, findTrack (s, x)->instrumentId);
+                shared->plugin = { "builtin:sons", "U09OUw==" };
+                shared->effects = { { "C:/fx/Rev.vst3", "UkVW", true } };
+                shared->profile = "Nexus";
+                shared->gainDb = -4.0f;
+                const auto sharedId = shared->id;
+                findTrack (s, y)->instrumentId = sharedId;
+                findTrack (s, z)->instrumentId = sharedId;
+                expect (setTrackSource (s, y, instrumentSource ("outro")));
+                const auto* ny = trackInstrument (s, *findTrack (s, y));
+                expect (ny != nullptr && ny->id != sharedId);
+                expect (ny->plugin.path == "builtin:sons" && ny->plugin.stateBase64 == "U09OUw==" && ny->profile == "Nexus");
+                expect (ny->effects.size() == 1 && ny->effects[0].bypass);
+                expectEquals (ny->gainDb, -4.0f);
+                expect (ny->input.midiInput == "outro" && ! ny->monitor);
+                expect (setTrackSource (s, z, inputSource (0)));
+                const auto* nz = trackInstrument (s, *findTrack (s, z));
+                expect (nz != nullptr && nz->id != sharedId && nz->plugin.path.isEmpty() && nz->profile.isEmpty());
+                expect (nz->effects.size() == 1);
+                expectEquals (nz->gainDb, -4.0f);
+                expect (findInstrument (s, sharedId)->plugin.path == "builtin:sons", "o antigo continua com a faixa x");
+            }
+
             expect (sourceDefaultName (inputSource (0, 1)) == L"Entrada 1+2");
             expect (sourceDefaultName (appSource ("spotify.exe")) == L"spotify");
             expect (sourceDefaultName (instrumentSource()) == L"Instrumento");
@@ -544,6 +578,13 @@ public:
             removeTrack (full, full.tracks[0].id);
             expect (addTrack (full, inputSource (1), "y").isNotEmpty(), "instrumento sem faixa da lugar ao novo");
             expectEquals ((int) full.instruments.size(), 16);
+
+            Project busy;   // addTrack que falha nao muda o projeto
+            for (int i = 0; i < maxTracks; ++i)
+                addTrack (busy, Source{}, "x");
+            addInstrument (busy, inputOf (inputSource (0)), "solto");
+            expect (addTrack (busy, inputSource (1), "y").isEmpty());
+            expectEquals ((int) busy.instruments.size(), 1);
         }
 
         beginTest ("ProjectEditor: estado, perfil e entrada MIDI do instrumento fora do desfazer");
