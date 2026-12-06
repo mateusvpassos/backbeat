@@ -17,6 +17,7 @@ namespace
         return {};
     }
 
+    // v2/v3: objeto "origem" da faixa.
     Source sourceFromVar (const juce::var& v)
     {
         const auto kind = v.getProperty ("tipo", {}).toString();
@@ -35,37 +36,166 @@ namespace
         return {};
     }
 
-    juce::var sourceToVar (const Source& s)
+    juce::var obj (juce::DynamicObject* o) { return juce::var (o); }
+
+    juce::var inputToVar (const InstrumentInput& in)
     {
         auto* o = new juce::DynamicObject();
-        switch (s.kind)
+        switch (in.kind)
         {
-            case SourceKind::instrument:
-                o->setProperty ("tipo", "instrumento");
-                o->setProperty ("midi", s.midiInput);
-                o->setProperty ("midiNome", s.midiInputName);
+            case InputKind::midi:
+                o->setProperty ("tipo", "midi");
+                o->setProperty ("midi", in.midiInput);
+                o->setProperty ("midiNome", in.midiInputName);
                 break;
-            case SourceKind::input:
-                o->setProperty ("tipo", "entrada");
-                o->setProperty ("esq", s.inputLeft);
-                o->setProperty ("dir", s.inputRight);
+            case InputKind::audio:
+                o->setProperty ("tipo", "audio");
+                o->setProperty ("esq", in.left);
+                o->setProperty ("dir", in.right);
                 break;
-            case SourceKind::app:
+            case InputKind::app:
                 o->setProperty ("tipo", "programa");
-                o->setProperty ("exe", s.appExe);
+                o->setProperty ("exe", in.appExe);
                 break;
-            case SourceKind::none: o->setProperty ("tipo", "nenhuma"); break;
+            case InputKind::none: o->setProperty ("tipo", "nenhuma"); break;
         }
-        return juce::var (o);
+        return obj (o);
     }
 
-    juce::var obj (juce::DynamicObject* o) { return juce::var (o); }
+    InstrumentInput inputFromVar (const juce::var& v)
+    {
+        InstrumentInput in;
+        const auto kind = v.getProperty ("tipo", {}).toString();
+        if (kind == "midi")
+        {
+            in.kind = InputKind::midi;
+            in.midiInput = v.getProperty ("midi", {}).toString();
+            in.midiInputName = v.getProperty ("midiNome", {}).toString();
+        }
+        else if (kind == "audio")
+        {
+            const int left = (int) v.getProperty ("esq", -1);
+            if (left >= 0)   // canal inválido: sem entrada
+            {
+                in.kind = InputKind::audio;
+                in.left = left;
+                in.right = juce::jmax (-1, (int) v.getProperty ("dir", -1));
+            }
+        }
+        else if (kind == "programa")
+        {
+            in.kind = InputKind::app;
+            in.appExe = v.getProperty ("exe", {}).toString().toLowerCase();
+        }
+        return in;
+    }
+
+    juce::var pluginToVar (const PluginRef& r)
+    {
+        auto* o = new juce::DynamicObject();
+        o->setProperty ("caminho", r.path);
+        o->setProperty ("estado", r.stateBase64);
+        o->setProperty ("desligado", r.bypass);
+        return obj (o);
+    }
+
+    PluginRef pluginFromVar (const juce::var& v)
+    {
+        PluginRef r;
+        r.path = v.getProperty ("caminho", {}).toString();
+        r.stateBase64 = v.getProperty ("estado", {}).toString();
+        r.bypass = (bool) v.getProperty ("desligado", false);
+        return r;
+    }
+
+    juce::var instrumentToVar (const Instrument& i)
+    {
+        auto* o = new juce::DynamicObject();
+        o->setProperty ("id", i.id);
+        o->setProperty ("nome", i.name);
+        o->setProperty ("entrada", inputToVar (i.input));
+        o->setProperty ("plugin", pluginToVar (i.plugin));
+        juce::Array<juce::var> effects;
+        for (const auto& e : i.effects)
+            effects.add (pluginToVar (e));
+        o->setProperty ("efeitos", effects);
+        o->setProperty ("perfil", i.profile);
+        o->setProperty ("ganhoDb", (double) i.gainDb);
+        o->setProperty ("ouvir", i.monitor);
+        return obj (o);
+    }
+
+    Instrument instrumentFromVar (const juce::var& v)
+    {
+        Instrument i;
+        i.id = v.getProperty ("id", {}).toString();
+        i.name = v.getProperty ("nome", {}).toString();
+        i.input = inputFromVar (v.getProperty ("entrada", {}));
+        i.plugin = pluginFromVar (v.getProperty ("plugin", {}));
+        if (const auto* effects = v.getProperty ("efeitos", {}).getArray())
+            for (const auto& e : *effects)
+                if ((int) i.effects.size() < maxEffects)
+                    i.effects.push_back (pluginFromVar (e));
+        i.profile = v.getProperty ("perfil", {}).toString();
+        i.gainDb = (float) (double) v.getProperty ("ganhoDb", 0.0);
+        i.monitor = (bool) v.getProperty ("ouvir", false);
+        return i;
+    }
+
+    // v1–v3: a origem e o instrumento eram da faixa. Vira um instrumento do projeto (o mesmo para faixas de
+    // origem idêntica: mesma entrada e, se MIDI, mesmo plugin, estado e perfil); ouvir e volume da faixa vão
+    // para o instrumento e a faixa fica a 0 dB.
+    void migrateTrackSource (Project& p, Track& t, const juce::var& tv, int version, const LegacyDrumSettings& legacy)
+    {
+        const auto origem = tv.getProperty ("origem", {});
+        auto source = version == 1 ? sourceFromV1 (origem.toString()) : sourceFromVar (origem);
+        bool monitor = version == 1 ? source.kind == SourceKind::app : (bool) tv.getProperty ("ouvir", false);
+        Instrument inst;
+        inst.input = inputOf (source);
+        if (version < 3 && source.kind == SourceKind::instrument)
+        {
+            // Antiga faixa Bateria: leva os ajustes únicos de antes e segue soando como antes.
+            inst.input = inputOf (instrumentSource (legacy.midiInput, legacy.midiInputName));
+            inst.plugin = { legacy.pluginPath, legacy.stateBase64 };
+            inst.profile = legacy.profile;
+            monitor = true;
+        }
+        else if (const auto iv = tv.getProperty ("instrumento", {}); iv.isObject() && source.kind == SourceKind::instrument)
+        {
+            inst.plugin.path = iv.getProperty ("plugin", {}).toString();
+            inst.plugin.stateBase64 = iv.getProperty ("estado", {}).toString();
+            inst.profile = iv.getProperty ("perfil", {}).toString();
+        }
+
+        const float gainDb = (float) (double) tv.getProperty ("ganhoDb", 0.0);
+        t.gainDb = 0.0f;
+        if (inst.input.kind == InputKind::none)
+            return;
+
+        for (auto& other : p.instruments)
+            if (other.input == inst.input && other.plugin == inst.plugin && other.profile == inst.profile)
+            {
+                other.monitor = other.monitor || monitor;
+                t.instrumentId = other.id;
+                return;
+            }
+
+        const auto id = addInstrument (p, inst.input, t.name.isNotEmpty() ? t.name : instrumentDefaultName (inst.input, inst.plugin));
+        if (auto* added = findInstrument (p, id))
+        {
+            added->plugin = inst.plugin;
+            added->profile = inst.profile;
+            added->monitor = monitor;
+            added->gainDb = gainDb;
+            t.instrumentId = id;
+        }
+    }
 }
 
 juce::var toVar (const Project& p)
 {
     auto* root = new juce::DynamicObject();
-    root->setProperty ("versao", 3);
+    root->setProperty ("versao", 4);
     root->setProperty ("taxa", p.sampleRate);
     root->setProperty ("bpm", p.bpm);
     root->setProperty ("compasso", p.beatsPerBar);
@@ -76,26 +206,22 @@ juce::var toVar (const Project& p)
     loop->setProperty ("ligado", p.loopOn);
     root->setProperty ("loop", obj (loop));
 
+    juce::Array<juce::var> instruments;
+    for (const auto& i : p.instruments)
+        instruments.add (instrumentToVar (i));
+    root->setProperty ("instrumentos", instruments);
+
     juce::Array<juce::var> tracks;
     for (const auto& t : p.tracks)
     {
         auto* to = new juce::DynamicObject();
         to->setProperty ("id", t.id);
         to->setProperty ("nome", t.name);
-        to->setProperty ("origem", sourceToVar (t.source));
+        to->setProperty ("instrumento", t.instrumentId);
         to->setProperty ("ganhoDb", (double) t.gainDb);
         to->setProperty ("mudo", t.mute);
         to->setProperty ("solo", t.solo);
         to->setProperty ("armada", t.armed);
-        to->setProperty ("ouvir", t.monitor);
-        if (t.source.kind == SourceKind::instrument)
-        {
-            auto* io = new juce::DynamicObject();
-            io->setProperty ("plugin", t.instrument.pluginPath);
-            io->setProperty ("estado", t.instrument.stateBase64);
-            io->setProperty ("perfil", t.instrument.profile);
-            to->setProperty ("instrumento", obj (io));
-        }
 
         juce::Array<juce::var> clips;
         for (const auto& c : t.clips)
@@ -125,7 +251,7 @@ bool fromVar (const juce::var& v, Project& out, juce::String& error, const Legac
         return false;
     }
     const int version = (int) v.getProperty ("versao", 0);
-    if (version < 1 || version > 3)
+    if (version < 1 || version > 4)
     {
         error = L"Versão de projeto não suportada: " + v.getProperty ("versao", 0).toString();
         return false;
@@ -141,6 +267,18 @@ bool fromVar (const juce::var& v, Project& out, juce::String& error, const Legac
     p.loopEnd = (juce::int64) loop.getProperty ("fim", 0);
     p.loopOn = (bool) loop.getProperty ("ligado", false);
 
+    if (version >= 4)
+        if (const auto* instruments = v.getProperty ("instrumentos", {}).getArray())
+            for (const auto& iv : *instruments)
+            {
+                if ((int) p.instruments.size() >= maxInstruments)
+                    break;
+                auto inst = instrumentFromVar (iv);
+                if (inst.id.isEmpty() || findInstrument (p, inst.id) != nullptr)
+                    continue;   // sem id ou repetido: nenhuma faixa consegue apontar para ele
+                p.instruments.push_back (std::move (inst));
+            }
+
     if (const auto* tracks = v.getProperty ("faixas", {}).getArray())
         for (const auto& tv : *tracks)
         {
@@ -150,26 +288,20 @@ bool fromVar (const juce::var& v, Project& out, juce::String& error, const Legac
             Track t;
             t.id = tv.getProperty ("id", {}).toString();
             t.name = tv.getProperty ("nome", {}).toString();
-            const auto origem = tv.getProperty ("origem", {});
-            t.source = version == 1 ? sourceFromV1 (origem.toString()) : sourceFromVar (origem);
-            t.monitor = version == 1 ? t.source.kind == SourceKind::app : (bool) tv.getProperty ("ouvir", false);
-            if (version < 3 && t.source.kind == SourceKind::instrument)
+            if (version >= 4)
             {
-                // Antiga faixa Bateria: leva os ajustes únicos de antes e segue soando como antes.
-                t.source = instrumentSource (legacy.midiInput, legacy.midiInputName);
-                t.instrument = { legacy.pluginPath, legacy.stateBase64, legacy.profile };
-                t.monitor = true;
+                t.instrumentId = tv.getProperty ("instrumento", {}).toString();
+                if (findInstrument (p, t.instrumentId) == nullptr)
+                    t.instrumentId = {};
+                t.gainDb = (float) (double) tv.getProperty ("ganhoDb", 0.0);
             }
-            else if (const auto inst = tv.getProperty ("instrumento", {}); inst.isObject())
+            else
             {
-                t.instrument.pluginPath = inst.getProperty ("plugin", {}).toString();
-                t.instrument.stateBase64 = inst.getProperty ("estado", {}).toString();
-                t.instrument.profile = inst.getProperty ("perfil", {}).toString();
+                migrateTrackSource (p, t, tv, version, legacy);
             }
-            t.gainDb = (float) (double) tv.getProperty ("ganhoDb", 0.0);
             t.mute = (bool) tv.getProperty ("mudo", false);
             t.solo = (bool) tv.getProperty ("solo", false);
-            t.armed = (bool) tv.getProperty ("armada", false);
+            t.armed = (bool) tv.getProperty ("armada", false) && t.instrumentId.isNotEmpty();
 
             if (const auto* clips = tv.getProperty ("clipes", {}).getArray())
                 for (const auto& cv : *clips)

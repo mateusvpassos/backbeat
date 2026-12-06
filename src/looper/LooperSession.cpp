@@ -48,7 +48,7 @@ int LooperSession::sourceSlot (const juce::String& trackId) const
     const auto& tracks = editor.project().tracks;
     for (int i = 0; i < (int) tracks.size() && i < tl::maxTracks; ++i)
         if (tracks[(size_t) i].id == trackId)
-            return tracks[(size_t) i].source.canRecord() ? i : -1;
+            return tl::trackSource (editor.project(), tracks[(size_t) i]).canRecord() ? i : -1;
     return -1;
 }
 
@@ -60,7 +60,7 @@ int LooperSession::sourceSkip (int slot) const
     tl::SourceKind kinds[tl::maxTracks] {};
     const auto& tracks = editor.project().tracks;
     for (int i = 0; i < (int) tracks.size() && i < tl::maxTracks; ++i)
-        kinds[i] = tracks[(size_t) i].source.kind;
+        kinds[i] = tl::trackSource (editor.project(), tracks[(size_t) i]).kind;
     recorded[slot] = true;
     latency[slot] = engine.getTrackLatency (slot);
     return recordSkipFor (recorded, latency, inputCompensation, kinds, slot);

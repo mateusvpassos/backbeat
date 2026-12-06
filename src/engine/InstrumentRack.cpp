@@ -58,8 +58,9 @@ void InstrumentRack::sync (const tl::Project& project)
     for (int i = 0; i < juce::jmin ((int) project.tracks.size(), tl::maxTracks); ++i)
     {
         const auto& t = project.tracks[(size_t) i];
-        if (t.source.kind == tl::SourceKind::instrument)
-            wanted[(size_t) i] = { t.id, t.name, t.instrument.pluginPath, t.instrument.stateBase64 };
+        const auto* inst = tl::trackInstrument (project, t);   // provisório: um slot por faixa (Task 3 troca)
+        if (inst != nullptr && inst->input.kind == tl::InputKind::midi)
+            wanted[(size_t) i] = { t.id, t.name, inst->plugin.path, inst->plugin.stateBase64 };
     }
 
     // 1. Tira dos slots o que não está mais na faixa certa (apagada, mudou de lugar ou trocou de plugin).
@@ -201,14 +202,14 @@ juce::String InstrumentRack::captureState (int slot)
 void InstrumentRack::captureStateOf (tl::ProjectEditor& editor, int slot)
 {
     if (juce::isPositiveAndBelow (slot, tl::maxTracks) && isLoaded (slot))
-        editor.setInstrumentState (slots[(size_t) slot].trackId, captureState (slot));
+        editor.setTrackInstrumentState (slots[(size_t) slot].trackId, captureState (slot));
 }
 
 void InstrumentRack::captureStates (tl::ProjectEditor& editor)
 {
     for (int i = 0; i < tl::maxTracks; ++i)
         if (isLoaded (i))
-            editor.setInstrumentState (slots[(size_t) i].trackId, captureState (i));
+            editor.setTrackInstrumentState (slots[(size_t) i].trackId, captureState (i));
 }
 
 bool InstrumentRack::isLoaded (int slot) const

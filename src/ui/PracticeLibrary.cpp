@@ -407,8 +407,9 @@ std::vector<PracticeLibrary::TrackItem> PracticeLibrary::instrumentTracks() cons
     for (int i = 0; i < juce::jmin ((int) tracks.size(), tl::maxTracks); ++i)
     {
         const auto& t = tracks[(size_t) i];
-        if (t.source.kind == tl::SourceKind::instrument)
-            items.push_back ({ t.id, t.name, t.instrument.pluginPath, i, t.monitor });
+        const auto& project = ctx.editor.project();
+        if (tl::trackSource (project, t).kind == tl::SourceKind::instrument)
+            items.push_back ({ t.id, t.name, tl::trackPluginPath (project, t), i, tl::trackMonitor (project, t) });
     }
     return items;
 }

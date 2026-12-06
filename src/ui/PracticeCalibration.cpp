@@ -58,7 +58,8 @@ int PracticeCalibration::playerSlot() const
     const auto id = practice::loadPrefs (ctx.settings).playerTrack;
     const auto& tracks = ctx.editor.project().tracks;
     for (int i = 0; i < juce::jmin ((int) tracks.size(), tl::maxTracks); ++i)
-        if (tracks[(size_t) i].id == id && tracks[(size_t) i].source.kind == tl::SourceKind::instrument)
+        if (tracks[(size_t) i].id == id
+            && tl::trackSource (ctx.editor.project(), tracks[(size_t) i]).kind == tl::SourceKind::instrument)
             return i;
     return -1;
 }
@@ -74,8 +75,9 @@ void PracticeCalibration::start()
         repaint();
         return;
     }
-    const auto& t = ctx.editor.project().tracks[(size_t) slot];
-    if ((! t.monitor && ! t.armed) || t.instrument.pluginPath.isEmpty() || ! ctx.rack.isLoaded (slot))
+    const auto& project = ctx.editor.project();
+    const auto& t = project.tracks[(size_t) slot];
+    if ((! tl::trackMonitor (project, t) && ! t.armed) || tl::trackPluginPath (project, t).isEmpty() || ! ctx.rack.isLoaded (slot))
     {
         status = L"A faixa do jogador precisa estar ouvindo e com instrumento.";
         repaint();

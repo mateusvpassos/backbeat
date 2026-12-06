@@ -319,7 +319,12 @@ PlayPage::PlayPage (PlayContext context) : ctx (std::move (context))
             if (i == 0)
             {
                 if (const int s = mainSlot(); s >= 0)
-                    ctx.engine.setTrackGain (s, mixexport::dbToGain (v));
+                {
+                    // Provisório: o slot soma o volume do instrumento (o knob edita o da faixa).
+                    const auto& project = ctx.editor.project();
+                    const auto& t = project.tracks[(size_t) s];
+                    ctx.engine.setTrackGain (s, mixexport::dbToGain (v + tl::trackSlotGainDb (project, t) - t.gainDb));
+                }
                 volumeDirty = true;
                 commitAt = juce::Time::getMillisecondCounter() + 400;
             }
@@ -500,8 +505,9 @@ std::vector<PlayPage::TrackItem> PlayPage::instrumentTracks() const
     for (int i = 0; i < juce::jmin ((int) tracks.size(), tl::maxTracks); ++i)
     {
         const auto& t = tracks[(size_t) i];
-        if (t.source.kind == tl::SourceKind::instrument)
-            items.push_back ({ t.id, t.name, t.instrument.pluginPath, i, t.monitor });
+        const auto& project = ctx.editor.project();
+        if (tl::trackSource (project, t).kind == tl::SourceKind::instrument)
+            items.push_back ({ t.id, t.name, tl::trackPluginPath (project, t), i, tl::trackMonitor (project, t) });
     }
     return items;
 }
@@ -513,7 +519,7 @@ int PlayPage::slotOfTrack (const juce::String& id) const
     const auto& tracks = ctx.editor.project().tracks;
     for (int i = 0; i < juce::jmin ((int) tracks.size(), tl::maxTracks); ++i)
         if (tracks[(size_t) i].id == id)
-            return tracks[(size_t) i].source.kind == tl::SourceKind::instrument ? i : -1;
+            return tl::trackSource (ctx.editor.project(), tracks[(size_t) i]).kind == tl::SourceKind::instrument ? i : -1;
     return -1;
 }
 
@@ -716,7 +722,7 @@ void PlayPage::updateKnobs()
 {
     const auto* track = trackById (trackId);
     const int slot = mainSlot();
-    const bool isSons = track != nullptr && track->instrument.pluginPath == builtin::sons;
+    const bool isSons = track != nullptr && tl::trackPluginPath (ctx.editor.project(), *track) == builtin::sons;
 
     auto& volume = knobs[0];
     volume.setActive (track != nullptr);
@@ -1033,7 +1039,7 @@ void PlayPage::updatePads()
 
     // kit da faixa dos pads
     const auto* padTrack = trackById (padsTrackId);
-    const bool drums = padTrack != nullptr && padTrack->instrument.pluginPath == builtin::bateria;
+    const bool drums = padTrack != nullptr && tl::trackPluginPath (ctx.editor.project(), *padTrack) == builtin::bateria;
     if (drums)
     {
         const auto* kit = instrumentAt<inst::DrumKitInstrument> (padSlot());
@@ -1206,7 +1212,7 @@ void PlayPage::updatePadsMidiMask()
     for (int i = 0; i < tl::maxTracks; ++i)
     {
         const bool blocked = device > 0 && i < (int) tracks.size()
-                          && tracks[(size_t) i].source.kind == tl::SourceKind::instrument
+                          && tl::trackSource (ctx.editor.project(), tracks[(size_t) i]).kind == tl::SourceKind::instrument
                           && ctx.midiDeviceOf (tracks[(size_t) i]) == device;
         ctx.engine.setTrackBlockedNoteChannels (i, blocked ? (std::uint16_t) (1u << (play::padsMidiChannel - 1)) : (std::uint16_t) 0);
     }
@@ -1320,7 +1326,7 @@ void PlayPage::paint (juce::Graphics& g)
     juce::String soundsTitle = "Sons";
     if (const auto* track = trackById (trackId))
     {
-        const auto& path = track->instrument.pluginPath;
+        const auto path = tl::trackPluginPath (ctx.editor.project(), *track);
         soundsTitle = path == builtin::bateria ? juce::String ("Kits")
                     : path.isNotEmpty() && path != builtin::sons ? pluginDisplayName (path) : juce::String ("Sons");
     }

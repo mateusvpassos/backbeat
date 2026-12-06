@@ -19,14 +19,17 @@ public:
     bool setMeta (double bpm, int beatsPerBar);   // tempo/compasso: muda o projeto sem entrar no desfazer
     // Modelo do looper (sem desfazer e sem aviso: o LooperSession põe aqui antes de salvar).
     void setLooper (looper::LooperProject l) { current.looper = std::move (l); }
-    // Estado do plugin da faixa (sem desfazer e sem aviso de mudança: só vai para o próximo salvamento).
-    bool setInstrumentState (const juce::String& trackId, const juce::String& stateBase64);
-    // Perfil de mapeamento da faixa (sem desfazer, avisa).
-    bool setInstrumentProfile (const juce::String& trackId, const juce::String& profile);
-    // Perfil renomeado: toda faixa que usava `oldName` passa a usar `newName` (sem desfazer, avisa).
+    // Estado de um plugin do instrumento (index -1 = instrumento, 0.. = efeito); sem desfazer e sem aviso de mudança:
+    // só vai para o próximo salvamento.
+    bool setPluginState (const juce::String& instrumentId, int index, const juce::String& stateBase64);
+    // Perfil de mapeamento do instrumento (sem desfazer, avisa).
+    bool setInstrumentProfile (const juce::String& instrumentId, const juce::String& profile);
+    // Perfil renomeado: todo instrumento que usava `oldName` passa a usar `newName` (sem desfazer, avisa).
     bool renameInstrumentProfile (const juce::String& oldName, const juce::String& newName);
     // Entrada MIDI reencontrada pelo nome com outro identificador (sem desfazer e sem aviso, como o estado).
-    bool setMidiInputId (const juce::String& trackId, const juce::String& identifier);
+    bool setMidiInputId (const juce::String& instrumentId, const juce::String& identifier);
+    // ADAPTADOR PROVISÓRIO (o rack ainda é por faixa; Task 3 troca): estado do plugin do instrumento da faixa.
+    bool setTrackInstrumentState (const juce::String& trackId, const juce::String& stateBase64);
     bool undo();
     bool redo();
     bool canUndo() const { return history.canUndo(); }

@@ -18,7 +18,7 @@ namespace
     const Track* trackByOrigin (const Project& p, const Source& o)
     {
         for (const auto& t : p.tracks)
-            if (t.source == o)
+            if (trackSource (p, t) == o)
                 return &t;
         return nullptr;
     }
@@ -61,6 +61,7 @@ public:
             const auto& p = editor.project();
             expectEquals (p.sampleRate, sr);
             expectEquals ((int) p.tracks.size(), 0);
+            expectEquals ((int) p.instruments.size(), 0);
             expect (! editor.canUndo());
 
             juce::String error2;
@@ -164,7 +165,7 @@ public:
             if ((int) p.tracks.size() == before + 1)
             {
                 const auto& t = p.tracks.back();
-                expect (t.source == Source{}, "origem Nenhuma");
+                expect (t.instrumentId.isEmpty(), "origem Nenhuma");
                 expect (t.name == "entrada-1", t.name);
                 expectEquals ((int) t.clips.size(), 1);
                 if (t.clips.size() == 1)
@@ -322,9 +323,10 @@ public:
             expectEquals ((int) p.tracks.size(), 1);
             if (p.tracks.size() == 1)
             {
-                expect (p.tracks[0].source == instrumentSource ("edrum-id"));
-                expect (p.tracks[0].instrument.pluginPath == "C:/x/SSD5.vst3" && p.tracks[0].instrument.profile == "Nexus");
-                expect (p.tracks[0].monitor);
+                expect (trackSource (p, p.tracks[0]) == instrumentSource ("edrum-id"));
+                const auto* inst = trackInstrument (p, p.tracks[0]);
+                expect (inst != nullptr && inst->plugin.path == "C:/x/SSD5.vst3" && inst->profile == "Nexus");
+                expect (trackMonitor (p, p.tracks[0]));
             }
         }
 
@@ -338,7 +340,7 @@ public:
             juce::String error;
             session.create (root.getChildFile ("ImportarMidi"), sr, error);
             addDrums (editor);
-            editor.apply ("midi", [] (Project& p) { p.tracks[0].source = instrumentSource ("edrum-id", "EDRUM"); return true; });
+            editor.apply ("midi", [] (Project& p) { return setTrackSource (p, p.tracks[0].id, instrumentSource ("edrum-id", "EDRUM")); });
             expect (session.importOldTakeFolder (old, error), error);
             const auto& p = editor.project();
             expectEquals ((int) p.tracks.size(), 1);
@@ -380,6 +382,9 @@ public:
             {
                 expect (p.tracks[0].id == saved.tracks[0].id);
                 expect (p.tracks[0].armed == saved.tracks[0].armed);
+                expect (p.tracks[0].instrumentId.isNotEmpty() && p.tracks[0].instrumentId == saved.tracks[0].instrumentId);
+                expectEquals ((int) p.instruments.size(), 1);
+                expect (folder.getChildFile ("projeto.json").loadFileAsString().contains ("\"versao\": 4"));
                 expectEquals ((int) p.tracks[0].clips.size(), 1);
                 if (p.tracks[0].clips.size() == 1)
                 {

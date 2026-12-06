@@ -499,7 +499,7 @@ public:
             expectEquals ((int) tracks.size(), tracksBefore + 2);
             const auto& ta = tracks[(size_t) tracksBefore];
             expectEquals (ta.name, rig.info (a).name);
-            expect (ta.source.kind == tl::SourceKind::none);
+            expect (ta.instrumentId.isEmpty());
             expectEquals ((int) ta.clips.size(), 4);
             for (int r = 0; r < 4; ++r)
             {

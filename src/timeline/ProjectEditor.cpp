@@ -15,9 +15,9 @@ namespace
         bool undo() override    { restore (before); return true; }
 
     private:
-        // Tempo, compasso, looper, perfil e estado do plugin ficam fora do desfazer: o instantâneo não os traz de volta
-        // (o estado só fica o atual se o plugin da faixa for o mesmo; desfazer a troca de plugin volta o antigo
-        // com o estado que ele tinha).
+        // Tempo, compasso, looper, perfil e estado dos plugins ficam fora do desfazer: o instantâneo não os traz de
+        // volta (o estado só fica o atual se o plugin naquela posição for o mesmo; desfazer a troca de plugin volta o
+        // antigo com o estado que ele tinha).
         void restore (const Project& state)
         {
             const Project previous = project;
@@ -25,12 +25,15 @@ namespace
             project.bpm = previous.bpm;
             project.beatsPerBar = previous.beatsPerBar;
             project.looper = previous.looper;
-            for (auto& t : project.tracks)
-                if (const auto* old = findTrack (previous, t.id))
+            for (auto& i : project.instruments)
+                if (const auto* old = findInstrument (previous, i.id))
                 {
-                    t.instrument.profile = old->instrument.profile;
-                    if (old->instrument.pluginPath == t.instrument.pluginPath)
-                        t.instrument.stateBase64 = old->instrument.stateBase64;
+                    i.profile = old->profile;
+                    if (old->plugin.path == i.plugin.path)
+                        i.plugin.stateBase64 = old->plugin.stateBase64;
+                    for (size_t e = 0; e < i.effects.size() && e < old->effects.size(); ++e)
+                        if (old->effects[e].path == i.effects[e].path)
+                            i.effects[e].stateBase64 = old->effects[e].stateBase64;
                 }
         }
 
@@ -68,21 +71,24 @@ bool ProjectEditor::setMeta (double bpm, int beatsPerBar)
     return true;
 }
 
-bool ProjectEditor::setInstrumentState (const juce::String& trackId, const juce::String& stateBase64)
+bool ProjectEditor::setPluginState (const juce::String& instrumentId, int index, const juce::String& stateBase64)
 {
-    auto* t = findTrack (current, trackId);
-    if (t == nullptr || t->instrument.stateBase64 == stateBase64)
+    auto* i = findInstrument (current, instrumentId);
+    if (i == nullptr || index < -1 || index >= (int) i->effects.size())
         return false;
-    t->instrument.stateBase64 = stateBase64;
+    auto& plugin = index < 0 ? i->plugin : i->effects[(size_t) index];
+    if (plugin.stateBase64 == stateBase64)
+        return false;
+    plugin.stateBase64 = stateBase64;
     return true;
 }
 
-bool ProjectEditor::setInstrumentProfile (const juce::String& trackId, const juce::String& profile)
+bool ProjectEditor::setInstrumentProfile (const juce::String& instrumentId, const juce::String& profile)
 {
-    auto* t = findTrack (current, trackId);
-    if (t == nullptr || t->instrument.profile == profile)
+    auto* i = findInstrument (current, instrumentId);
+    if (i == nullptr || i->profile == profile)
         return false;
-    t->instrument.profile = profile;
+    i->profile = profile;
     sendChangeMessage();
     return true;
 }
@@ -92,10 +98,10 @@ bool ProjectEditor::renameInstrumentProfile (const juce::String& oldName, const 
     if (oldName.isEmpty() || oldName == newName)
         return false;
     bool changed = false;
-    for (auto& t : current.tracks)
-        if (t.source.kind == SourceKind::instrument && t.instrument.profile == oldName)
+    for (auto& i : current.instruments)
+        if (i.input.kind == InputKind::midi && i.profile == oldName)
         {
-            t.instrument.profile = newName;
+            i.profile = newName;
             changed = true;
         }
     if (changed)
@@ -103,13 +109,19 @@ bool ProjectEditor::renameInstrumentProfile (const juce::String& oldName, const 
     return changed;
 }
 
-bool ProjectEditor::setMidiInputId (const juce::String& trackId, const juce::String& identifier)
+bool ProjectEditor::setMidiInputId (const juce::String& instrumentId, const juce::String& identifier)
 {
-    auto* t = findTrack (current, trackId);
-    if (t == nullptr || t->source.kind != SourceKind::instrument || t->source.midiInput == identifier)
+    auto* i = findInstrument (current, instrumentId);
+    if (i == nullptr || i->input.kind != InputKind::midi || i->input.midiInput == identifier)
         return false;
-    t->source.midiInput = identifier;
+    i->input.midiInput = identifier;
     return true;
+}
+
+bool ProjectEditor::setTrackInstrumentState (const juce::String& trackId, const juce::String& stateBase64)
+{
+    const auto* t = findTrack (current, trackId);
+    return t != nullptr && setPluginState (t->instrumentId, -1, stateBase64);
 }
 
 bool ProjectEditor::undo()

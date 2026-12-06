@@ -460,7 +460,7 @@ void LooperPage::addLoop()
     }
     // Origem inicial: a primeira faixa com origem ao vivo.
     for (const auto& t : ctx.editor.project().tracks)
-        if (t.source.canRecord())
+        if (tl::trackSource (ctx.editor.project(), t).canRecord())
         {
             s.setSource (i, t.id);
             break;
@@ -478,7 +478,7 @@ void LooperPage::pressLoop (int i)
     {
         bool ok = false;
         for (const auto& t : ctx.editor.project().tracks)
-            ok = ok || (t.id == info.sourceTrackId && t.source.canRecord());
+            ok = ok || (t.id == info.sourceTrackId && tl::trackSource (ctx.editor.project(), t).canRecord());
         if (! ok)
         {
             ctx.setStatus (L"Escolha a faixa de origem do loop (uma faixa com entrada, programa ou instrumento).", true);
@@ -558,7 +558,7 @@ void LooperPage::refresh()
         int n = 0;
         bool same = true;
         for (const auto& t : project.tracks)
-            if (t.source.canRecord())
+            if (tl::trackSource (project, t).canRecord())
             {
                 same = same && n < sourceIds.size() && sourceIds[n] == t.id && sourceNames[n] == t.name;
                 ++n;
@@ -568,7 +568,7 @@ void LooperPage::refresh()
             sourceIds.clear();
             sourceNames.clear();
             for (const auto& t : project.tracks)
-                if (t.source.canRecord())
+                if (tl::trackSource (project, t).canRecord())
                 {
                     sourceIds.add (t.id);
                     sourceNames.add (t.name);

@@ -103,6 +103,7 @@ private:
     int editedSlot() const;
     const tl::Track* editedTrack() const;
     juce::String editedPluginName() const;  // nome do plugin dela ("sem plugin")
+    float instrumentGainDbAt (int slot) const;   // provisório: volume do instrumento da faixa no slot (soma no ganho do slot)
     int pcListenerSlot() const;             // primeira faixa de instrumento que ouve o teclado do PC com "ouvir" (-1)
     void syncEditedTrack();                 // seletor, perfil, botões, volume e catálogo da página Bateria seguem a faixa
     void refreshTrackSelector();            // itens do seletor "Faixa" (ou o aviso sem faixa de instrumento)

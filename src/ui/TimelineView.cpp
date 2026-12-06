@@ -99,21 +99,21 @@ public:
             addAndMakeVisible (c);
     }
 
-    void update (const tl::Track& t, bool isSelected, const SourceInfo& info, bool locked)
+    void update (const tl::Project& project, const tl::Track& t, bool isSelected, const SourceInfo& info, bool locked)
     {
         trackId = t.id;
-        trackSource = t.source;
+        trackSource = tl::trackSource (project, t);
         selected = isSelected;
         if (! name.isBeingEdited())
             name.setText (t.name, juce::dontSendNotification);
         arm.setToggleState (t.armed, juce::dontSendNotification);
-        arm.setEnabled (t.source.canRecord());
-        arm.setTooltip (! t.source.canRecord() ? juce::String (L"Sem origem: escolha uma para gravar")
+        arm.setEnabled (trackSource.canRecord());
+        arm.setTooltip (! trackSource.canRecord() ? juce::String (L"Sem origem: escolha uma para gravar")
                                                : juce::String (L"Armar: grava esta faixa no próximo ●"));
         mute.setToggleState (t.mute, juce::dontSendNotification);
         solo.setToggleState (t.solo, juce::dontSendNotification);
-        monitor.setToggleState (t.monitor, juce::dontSendNotification);
-        monitor.setVisible (t.source.canMonitor());
+        monitor.setToggleState (tl::trackMonitor (project, t), juce::dontSendNotification);
+        monitor.setVisible (trackSource.canMonitor());
 
         source.setButtonText (info.caption);
         if (info.available)
@@ -123,14 +123,14 @@ public:
         source.setEnabled (! locked);
         source.setTooltip (locked ? juce::String (L"Pare a reprodução ou a gravação para trocar a origem")
                                   : (info.tooltip.isNotEmpty() ? info.tooltip + "\n" : juce::String())
-                                        + (t.source.kind == tl::SourceKind::instrument
+                                        + (trackSource.kind == tl::SourceKind::instrument
                                                ? juce::String (L"Clique para escolher a entrada MIDI e o instrumento")
                                                : juce::String (L"Clique para trocar a origem")));
         editLocked = locked;
 
         if (! volume.isMouseButtonDown())
             volume.setValue (t.gainDb, juce::dontSendNotification);
-        meter.setBarColour (colourOf (t.source));
+        meter.setBarColour (colourOf (trackSource));
         resized();
         repaint();
     }
@@ -318,8 +318,9 @@ void TimelineView::syncHeaders()
     for (size_t i = 0; i < n; ++i)
     {
         const auto& t = p.tracks[i];
-        const auto info = describeSource ? describeSource ((int) i, t.source) : SourceInfo { tl::sourceDefaultName (t.source) };
-        headers[i]->update (t, t.id == selectedTrackId, info, editLocked);
+        const auto source = tl::trackSource (p, t);
+        const auto info = describeSource ? describeSource ((int) i, source) : SourceInfo { tl::sourceDefaultName (source) };
+        headers[i]->update (p, t, t.id == selectedTrackId, info, editLocked);
     }
     layoutHeaders();
 }
@@ -411,7 +412,7 @@ void TimelineView::toggleArm (const juce::String& trackId)
     editor.apply (L"Armar faixa", [&] (tl::Project& p)
     {
         auto* t = tl::findTrack (p, trackId);
-        if (t == nullptr || ! t->source.canRecord())
+        if (t == nullptr || ! tl::trackSource (p, *t).canRecord())
             return false;
         t->armed = ! t->armed;
         index = (int) (t - p.tracks.data());
@@ -466,7 +467,7 @@ void TimelineView::toggleMonitor (const juce::String& trackId)
     editor.apply (L"Ouvir", [&] (tl::Project& p)
     {
         auto* t = tl::findTrack (p, trackId);
-        return t != nullptr && tl::setTrackMonitor (p, trackId, ! t->monitor);
+        return t != nullptr && tl::setTrackMonitor (p, trackId, ! tl::trackMonitor (p, *t));
     });
 }
 
@@ -490,7 +491,7 @@ void TimelineView::changeTrackSource (const juce::String& trackId, const tl::Sou
     editor.apply (L"Trocar origem", [&] (tl::Project& p)
     {
         const auto* t = tl::findTrack (p, trackId);
-        return t != nullptr && ! (t->source == source) && tl::setTrackSource (p, trackId, source);
+        return t != nullptr && ! (tl::trackSource (p, *t) == source) && tl::setTrackSource (p, trackId, source);
     });
 }
 
@@ -778,7 +779,7 @@ void TimelineView::paintLanes (juce::Graphics& g)
             const auto r = clipBounds (c, i);
             if (r.getRight() < (float) lane.getX() || r.getX() > (float) lane.getRight())
                 continue;
-            paintClip (g, c, t.source, r, c.id == selectedClipId);
+            paintClip (g, c, tl::trackSource (p, t), r, c.id == selectedClipId);
         }
     }
 
@@ -800,7 +801,7 @@ void TimelineView::paintLanes (juce::Graphics& g)
         {
             c.length = previewEnd - dragOriginal.start;
         }
-        paintClip (g, c, p.tracks[(size_t) dragToTrack].source, clipBounds (c, dragToTrack), true);
+        paintClip (g, c, tl::trackSource (p, p.tracks[(size_t) dragToTrack]), clipBounds (c, dragToTrack), true);
     }
 }
 

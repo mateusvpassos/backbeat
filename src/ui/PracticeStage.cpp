@@ -389,12 +389,13 @@ juce::String PracticeGameStage::trackProblem() const
     const int slot = playerSlot();
     if (slot < 0)
         return L"A faixa do jogador foi apagada. Volte à biblioteca e escolha outra.";
-    const auto& t = ctx.editor.project().tracks[(size_t) slot];
-    if (t.source.kind != tl::SourceKind::instrument)
+    const auto& project = ctx.editor.project();
+    const auto& t = project.tracks[(size_t) slot];
+    if (tl::trackSource (project, t).kind != tl::SourceKind::instrument)
         return L"A faixa do jogador não é mais de instrumento.";
-    if (! t.monitor && ! t.armed)
+    if (! tl::trackMonitor (project, t) && ! t.armed)
         return L"\"Ouvir\" da faixa do jogador está desligado: ligue para o jogo captar as notas.";
-    if (t.instrument.pluginPath.isEmpty())
+    if (tl::trackPluginPath (project, t).isEmpty())
         return L"A faixa do jogador está sem instrumento: escolha um para o jogo captar as notas.";
     if (! ctx.rack.isLoaded (slot))
         return L"O instrumento da faixa do jogador não está carregado.";

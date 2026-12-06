@@ -177,7 +177,7 @@ bool ProjectSession::placeTakeFiles (const juce::String& actionName, const TakeF
             const auto& source = nc.key;
             juce::String trackId;
             for (const auto& t : p.tracks)
-                if (t.armed && sameOrigin (t.source, source))
+                if (t.armed && sameOrigin (trackSource (p, t), source))
                 {
                     trackId = t.id;
                     break;

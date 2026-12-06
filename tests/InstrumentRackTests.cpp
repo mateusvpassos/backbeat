@@ -18,6 +18,10 @@ namespace
 {
     using namespace tl;
 
+    // Instrumento da faixa (cada faixa de teste tem o seu).
+    Instrument& instOf (Project& p, const juce::String& trackId) { return *trackInstrument (p, *findTrack (p, trackId)); }
+    const Instrument& instOf (const Project& p, const juce::String& trackId) { return *trackInstrument (p, *findTrack (p, trackId)); }
+
     struct Counters
     {
         int created = 0, destroyed = 0;
@@ -94,7 +98,7 @@ namespace
     {
         Project p;
         const auto t = addTrack (p, instrumentSource ("pc"), "Bateria");
-        findTrack (p, t)->instrument.pluginPath = path;
+        instOf (p, t).plugin.path = path;
         if (id != nullptr)
             *id = t;
         return p;
@@ -132,7 +136,7 @@ public:
             Counters c;
             InstrumentRack rack (engine, profiles, fakeFactory (c));
             auto p = withInstrument (pluginPath ("Kit.vst3"));
-            p.tracks[0].instrument.stateBase64 = base64Of ("kit 1");
+            instOf (p, p.tracks[0].id).plugin.stateBase64 = base64Of ("kit 1");
 
             rack.sync (p);
             expect (rack.isLoading());
@@ -159,7 +163,7 @@ public:
             rack.sync (p);
             rack.loadAllPending();
 
-            p.tracks[0].instrument.pluginPath = pluginPath ("B.vst3");
+            instOf (p, p.tracks[0].id).plugin.path = pluginPath ("B.vst3");
             rack.sync (p);
             expectEquals (c.destroyed, 1, "antigo destruido no sync");
             expect (engine.getTrackInstrument (0) == nullptr);
@@ -178,8 +182,8 @@ public:
             Project p;
             const auto a = addTrack (p, instrumentSource ("pc"), "A");
             const auto b = addTrack (p, instrumentSource ("pc"), "B");
-            findTrack (p, a)->instrument.pluginPath = pluginPath ("A.vst3");
-            findTrack (p, b)->instrument.pluginPath = pluginPath ("B.vst3");
+            instOf (p, a).plugin.path = pluginPath ("A.vst3");
+            instOf (p, b).plugin.path = pluginPath ("B.vst3");
             rack.sync (p);
             rack.loadAllPending();
             auto* pluginB = engine.getTrackInstrument (1);
@@ -232,7 +236,7 @@ public:
                 fake->state = "kit novo";
 
             rack.captureStates (ed);
-            expectEquals (ed.project().tracks[0].instrument.stateBase64, base64Of ("kit novo"));
+            expectEquals (instOf (ed.project(), ed.project().tracks[0].id).plugin.stateBase64, base64Of ("kit novo"));
             expect (! ed.canUndo());
         }
 
@@ -263,8 +267,8 @@ public:
 
             expect (ed.apply ("Trocar instrumento", [&] (Project& pr)
             {
-                findTrack (pr, id)->instrument.pluginPath = pluginPath ("B.vst3");
-                findTrack (pr, id)->instrument.stateBase64 = {};
+                instOf (pr, id).plugin.path = pluginPath ("B.vst3");
+                instOf (pr, id).plugin.stateBase64 = {};
                 return true;
             }));
             rack.sync (ed.project());
@@ -291,7 +295,7 @@ public:
             juce::String id;
             ProjectEditor ed;
             auto p = withInstrument (pluginPath ("A.vst3"), &id);
-            findTrack (p, id)->instrument.stateBase64 = base64Of ("do projeto");
+            instOf (p, id).plugin.stateBase64 = base64Of ("do projeto");
             ed.reset (p);
             rack.sync (ed.project());
             rack.loadAllPending();
@@ -362,7 +366,7 @@ public:
             juce::String error;
             Project reread;
             expect (fromVar (toVar (editor.project()), reread, error), error);
-            expectEquals (reread.tracks[0].instrument.pluginPath, juce::String ("builtin:sons"));
+            expectEquals (instOf (reread, reread.tracks[0].id).plugin.path, juce::String ("builtin:sons"));
 
             AudioEngine engine2;
             InstrumentRack rack2 (engine2, profiles, fakeFactory (c));
@@ -396,8 +400,8 @@ public:
             // troca para um VST3: o Sons ao vivo ("strings") fica guardado no cache
             expect (ed.apply ("Trocar instrumento", [&] (Project& pr)
             {
-                findTrack (pr, id)->instrument.pluginPath = pluginPath ("A.vst3");
-                findTrack (pr, id)->instrument.stateBase64 = {};
+                instOf (pr, id).plugin.path = pluginPath ("A.vst3");
+                instOf (pr, id).plugin.stateBase64 = {};
                 return true;
             }));
             rack.sync (ed.project());
@@ -407,8 +411,8 @@ public:
             {
                 return ed.apply ("Trocar instrumento", [&] (Project& pr)
                 {
-                    findTrack (pr, id)->instrument.pluginPath = "builtin:sons";
-                    findTrack (pr, id)->instrument.stateBase64 = inst::SonsInstrument::presetStateBase64 ("flute");
+                    instOf (pr, id).plugin.path = "builtin:sons";
+                    instOf (pr, id).plugin.stateBase64 = inst::SonsInstrument::presetStateBase64 ("flute");
                     return true;
                 });
             };
@@ -427,8 +431,8 @@ public:
             rack.loadAllPending();
             expect (ed.apply ("Trocar instrumento", [&] (Project& pr)
             {
-                findTrack (pr, id)->instrument.pluginPath = "builtin:sons";
-                findTrack (pr, id)->instrument.stateBase64 = inst::SonsInstrument::presetStateBase64 ("organ");
+                instOf (pr, id).plugin.path = "builtin:sons";
+                instOf (pr, id).plugin.stateBase64 = inst::SonsInstrument::presetStateBase64 ("organ");
                 return true;
             }));
             rack.sync (ed.project());
@@ -482,8 +486,8 @@ public:
                           juce::String (L"EDRUM · Bateria Backbeat"));
             expectEquals (rack.catalogFor ("builtin:bateria").sourceDescription, juce::String ("Bateria Backbeat"));
             expect (! rack.catalogFor ("builtin:bateria").isSsd5);
-            expectEquals (instrumentDefaultName ("builtin:sons"), juce::String ("Sons"));
-            expectEquals (instrumentDefaultName ("builtin:bateria"), juce::String ("Bateria"));
+            expectEquals (instrumentDefaultName (inputOf (instrumentSource()), { "builtin:sons" }), juce::String ("Sons"));
+            expectEquals (instrumentDefaultName (inputOf (instrumentSource()), { "builtin:bateria" }), juce::String ("Bateria"));
         }
 
         beginTest ("trocar VST3 por embutido descarrega o antigo");
@@ -497,7 +501,7 @@ public:
             rack.sync (p);
             rack.loadAllPending();
             expectEquals (c.created - c.destroyed, 1);
-            findTrack (p, id)->instrument.pluginPath = "builtin:bateria";
+            instOf (p, id).plugin.path = "builtin:bateria";
             rack.sync (p);
             expectEquals (c.destroyed, 1);
             rack.loadAllPending();
@@ -607,34 +611,36 @@ public:
         {
             Project p;
             const auto t = addTrack (p, instrumentSource ("pc"), "Bateria");
-            findTrack (p, t)->instrument = { "A.vst3", "estadoA", "perfil1" };
+            instOf (p, t).plugin = { "A.vst3", "estadoA" };
+            instOf (p, t).profile = "perfil1";
+            const auto iid = findTrack (p, t)->instrumentId;
             ProjectEditor ed;
             ed.reset (p);
 
-            expect (ed.setInstrumentProfile (t, "perfil2"));
-            expect (! ed.setInstrumentProfile (t, "perfil2"));
-            expect (ed.setInstrumentState (t, "estadoA2"));
+            expect (ed.setInstrumentProfile (iid, "perfil2"));
+            expect (! ed.setInstrumentProfile (iid, "perfil2"));
+            expect (ed.setTrackInstrumentState (t, "estadoA2"));
             expect (! ed.canUndo());
 
             expect (ed.apply ("renomear", [&] (Project& pr) { findTrack (pr, t)->name = "X"; return true; }));
-            expect (ed.setInstrumentState (t, "estadoA3"));
-            expect (ed.setInstrumentProfile (t, "perfil3"));
+            expect (ed.setTrackInstrumentState (t, "estadoA3"));
+            expect (ed.setInstrumentProfile (iid, "perfil3"));
             expect (ed.undo());
             expectEquals (ed.project().tracks[0].name, juce::String ("Bateria"));
-            expectEquals (ed.project().tracks[0].instrument.stateBase64, juce::String ("estadoA3"));
-            expectEquals (ed.project().tracks[0].instrument.profile, juce::String ("perfil3"));
+            expectEquals (instOf (ed.project(), ed.project().tracks[0].id).plugin.stateBase64, juce::String ("estadoA3"));
+            expectEquals (instOf (ed.project(), ed.project().tracks[0].id).profile, juce::String ("perfil3"));
 
             expect (ed.apply ("Trocar instrumento", [&] (Project& pr)
             {
-                findTrack (pr, t)->instrument.pluginPath = "B.vst3";
-                findTrack (pr, t)->instrument.stateBase64 = {};
+                instOf (pr, t).plugin.path = "B.vst3";
+                instOf (pr, t).plugin.stateBase64 = {};
                 return true;
             }));
-            expect (ed.setInstrumentState (t, "estadoB"));
+            expect (ed.setTrackInstrumentState (t, "estadoB"));
             expect (ed.undo());
-            expectEquals (ed.project().tracks[0].instrument.pluginPath, juce::String ("A.vst3"));
-            expectEquals (ed.project().tracks[0].instrument.stateBase64, juce::String ("estadoA3"));
-            expectEquals (ed.project().tracks[0].instrument.profile, juce::String ("perfil3"));
+            expectEquals (instOf (ed.project(), ed.project().tracks[0].id).plugin.path, juce::String ("A.vst3"));
+            expectEquals (instOf (ed.project(), ed.project().tracks[0].id).plugin.stateBase64, juce::String ("estadoA3"));
+            expectEquals (instOf (ed.project(), ed.project().tracks[0].id).profile, juce::String ("perfil3"));
         }
 
         beginTest ("renomear perfil troca em todas as faixas que o usavam, sem desfazer; id MIDI sem desfazer");
@@ -643,20 +649,21 @@ public:
             const auto a = addTrack (p, instrumentSource ("pc"), "A");
             const auto b = addTrack (p, instrumentSource ("x"), "B");
             const auto c = addTrack (p, instrumentSource ("y"), "C");
-            findTrack (p, a)->instrument.profile = "velho";
-            findTrack (p, b)->instrument.profile = "velho";
-            findTrack (p, c)->instrument.profile = "outro";
+            instOf (p, a).profile = "velho";
+            instOf (p, b).profile = "velho";
+            instOf (p, c).profile = "outro";
             ProjectEditor ed;
             ed.reset (p);
             expect (ed.renameInstrumentProfile ("velho", "novo"));
             expect (! ed.renameInstrumentProfile ("velho", "novo"), "nenhuma usa mais");
             expect (! ed.renameInstrumentProfile ({}, "novo"), "vazio fica vazio");
-            expectEquals (findTrack (ed.project(), a)->instrument.profile, juce::String ("novo"));
-            expectEquals (findTrack (ed.project(), b)->instrument.profile, juce::String ("novo"));
-            expectEquals (findTrack (ed.project(), c)->instrument.profile, juce::String ("outro"));
-            expect (ed.setMidiInputId (b, "x2"));
-            expect (! ed.setMidiInputId (b, "x2"));
-            expectEquals (findTrack (ed.project(), b)->source.midiInput, juce::String ("x2"));
+            expectEquals (instOf (ed.project(), a).profile, juce::String ("novo"));
+            expectEquals (instOf (ed.project(), b).profile, juce::String ("novo"));
+            expectEquals (instOf (ed.project(), c).profile, juce::String ("outro"));
+            const auto bInst = findTrack (ed.project(), b)->instrumentId;
+            expect (ed.setMidiInputId (bInst, "x2"));
+            expect (! ed.setMidiInputId (bInst, "x2"));
+            expectEquals (instOf (ed.project(), b).input.midiInput, juce::String ("x2"));
             expect (! ed.canUndo());
         }
 
@@ -691,19 +698,19 @@ public:
                 juce::String id;
                 ed.apply ("faixa", [&id] (Project& pr) { id = addTrack (pr, instrumentSource(), "Bateria"); return true; });
                 int calls = 0;
-                session.beforeSave = [&] { ++calls; ed.setInstrumentState (id, "salvo"); };
+                session.beforeSave = [&] { ++calls; ed.setTrackInstrumentState (id, "salvo"); };
                 expect (session.saveNow (error), error);
                 expectEquals (calls, 1);
 
                 // Trocar de projeto salva o anterior mesmo sem mudança pendente (o estado do plugin pode ter mudado).
-                session.beforeSave = [&] { ++calls; ed.setInstrumentState (id, "ao trocar"); };
+                session.beforeSave = [&] { ++calls; ed.setTrackInstrumentState (id, "ao trocar"); };
                 expect (session.create (dir2, 48000, error), error);
                 expectEquals (calls, 2);
                 session.beforeSave = nullptr;
             }
             Project loaded;
             expect (loadProject (dir.getChildFile ("projeto.json"), loaded, error), error);
-            expectEquals (loaded.tracks[0].instrument.stateBase64, juce::String ("ao trocar"));
+            expectEquals (instOf (loaded, loaded.tracks[0].id).plugin.stateBase64, juce::String ("ao trocar"));
             dir.deleteRecursively();
             dir2.deleteRecursively();
         }
