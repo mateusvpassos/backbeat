@@ -16,7 +16,7 @@ namespace bb
 {
 namespace
 {
-    constexpr int toolbarH = 52, cardGap = 12, drumH = 138;
+    constexpr int toolbarH = 52, cardGap = 12, drumH = 118;
 
     // Ids dos menus. Entrada: MIDI / interface / programa. Instrumento e efeito: acima, em faixas separadas.
     enum { midiPc = 1, midiBase = 100, monoBase = 200, pairBase = 300, appBase = 400, otherApp = 499 };
@@ -201,10 +201,9 @@ void InstrumentsPage::select (const juce::String& id)
     refresh();
 }
 
-InstrumentCardView InstrumentsPage::makeView (const tl::Instrument& inst, int index) const
+InstrumentCardView InstrumentsPage::makeView (const tl::Instrument& inst, int index, const juce::StringArray& names) const
 {
     InstrumentCardView v;
-    const auto names = ctx.inputNames ? ctx.inputNames() : juce::StringArray();
     const auto source = tl::sourceOf (inst.input);
     v.id = inst.id;
     v.name = inst.name;
@@ -318,7 +317,7 @@ void InstrumentsPage::rebuildCards()
         c->onEffectRemove = [this, idOf] (int k) { removeEffect (idOf(), k); };
         c->onEffectMove   = [this, idOf] (int k, int d) { moveEffect (idOf(), k, d); };
         c->onMonitor      = [this, idOf] { toggleMonitor (idOf()); };
-        c->onGainPreview  = [this, i] (double db) { ctx.engine.setInstrumentGain (i, dbToGain (db)); };
+        c->onGainPreview  = [this, idOf] (double db) { ctx.engine.setInstrumentGain (indexOf (idOf()), dbToGain (db)); };
         c->onGainCommit   = [this, idOf, c] { commitGain (idOf(), c->getGainDb()); };
         list->addAndMakeVisible (*card);
         cards.push_back (std::move (card));
@@ -333,12 +332,13 @@ void InstrumentsPage::refresh()
 
     const auto& p = ctx.editor.project();
     const int count = juce::jmin ((int) p.instruments.size(), tl::maxInstruments);
+    const auto names = ctx.inputNames ? ctx.inputNames() : juce::StringArray();   // uma vez por refresh
     if ((int) cards.size() != count)
         rebuildCards();
     for (int i = 0; i < count; ++i)
     {
         cardIds[(size_t) i] = p.instruments[(size_t) i].id;
-        cards[(size_t) i]->update (makeView (p.instruments[(size_t) i], i));
+        cards[(size_t) i]->update (makeView (p.instruments[(size_t) i], i, names));
     }
     infoLabel.setText (instrumentCountText (count), juce::dontSendNotification);
     const bool idle = ! ctx.transportIdle || ctx.transportIdle();
@@ -493,10 +493,10 @@ void InstrumentsPage::resized()
         drumArea = area.removeFromBottom (drumH);
         area.removeFromBottom (12);
 
-        auto inner = drumArea.reduced (16, 12);
+        auto inner = drumArea.reduced (16, 10);
         auto head = inner.removeFromTop (18);
         drumHeader.setBounds (head.withTrimmedLeft (24));
-        inner.removeFromTop (14);
+        inner.removeFromTop (8);
         auto left = inner.removeFromLeft (inner.getWidth() * 11 / 20);
         inner.removeFromLeft (24);
         noteLabel.setBounds (left.removeFromTop (36));
@@ -506,7 +506,7 @@ void InstrumentsPage::resized()
         auto row = inner.removeFromTop (28);
         timingLabel.setBounds (row.removeFromLeft (120));
         timingCombo.setBounds (row.removeFromLeft (juce::jmin (230, row.getWidth())));
-        inner.removeFromTop (10);
+        inner.removeFromTop (6);
         padsLabel.setBounds (inner.removeFromTop (16));
         inner.removeFromTop (4);
         auto pads = inner.removeFromTop (28);
@@ -734,6 +734,7 @@ void InstrumentsPage::setInput (const juce::String& id, const tl::InstrumentInpu
         refresh();
         return;
     }
+    ctx.rack.captureStates (ctx.editor);   // desfazer volta a entrada com o estado dos plugins
     const bool changedNow = ctx.editor.apply (L"Trocar entrada", [&] (tl::Project& p)
     {
         auto* i = tl::findInstrument (p, id);
@@ -1229,8 +1230,12 @@ void InstrumentsPage::moveEffect (const juce::String& id, int index, int delta)
 
 void InstrumentsPage::toggleEffect (const juce::String& id, int index)
 {
-    if (! requireIdle (L"ligar ou desligar efeitos"))
+    if (ctx.recordingLocked && ctx.recordingLocked())   // o rack congela a cadeia só ao gravar
+    {
+        if (ctx.setStatus)
+            ctx.setStatus (L"Pare a gravação para ligar ou desligar efeitos.", true);
         return;
+    }
     const auto* inst = find (id);
     if (inst == nullptr || ! juce::isPositiveAndBelow (index, (int) inst->effects.size()))
         return;

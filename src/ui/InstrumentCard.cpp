@@ -218,8 +218,8 @@ void InstrumentCard::update (const InstrumentCardView& v)
         auto& row = *rows[(size_t) i];
         const auto& fx = v.effects[(size_t) i];
         row.power.setToggleState (! fx.bypass, juce::dontSendNotification);
-        row.power.setEnabled (! locked);
-        row.power.setTooltip (locked ? lockTip : fx.bypass ? juce::String (L"Efeito desligado: clique para ligar")
+        row.power.setEnabled (! v.profileLocked);   // só gravando: tocando o bypass vale na hora
+        row.power.setTooltip (v.profileLocked ? juce::String (L"Pare a gravação para ligar ou desligar") : fx.bypass ? juce::String (L"Efeito desligado: clique para ligar")
                                                            : juce::String (L"Efeito ligado: clique para desligar"));
         setText (row.name, fx.name);
         setTextColour (row.name, fx.error, fx.bypass);

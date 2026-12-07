@@ -87,8 +87,7 @@ private:
 
     int indexOf (const juce::String& id) const;
     const tl::Instrument* find (const juce::String& id) const;
-    int channelOf (const juce::String& id) const { return indexOf (id); }
-    InstrumentCardView makeView (const tl::Instrument&, int index) const;
+    InstrumentCardView makeView (const tl::Instrument&, int index, const juce::StringArray& inputNames) const;
     void rebuildCards();
     void updateDrumArea();
     void layoutAll();
@@ -142,7 +141,6 @@ private:
     juce::String selection;
     std::unique_ptr<juce::FileChooser> fileChooser;
 
-    JUCE_DECLARE_WEAK_REFERENCEABLE (InstrumentsPage)
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (InstrumentsPage)
 };
 

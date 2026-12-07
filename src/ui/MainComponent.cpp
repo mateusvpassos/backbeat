@@ -52,6 +52,14 @@ namespace
     }
 
     void styleCaption (juce::Label& l, const juce::String& text) { theme::caption (l, text); }
+
+    // Por que a faixa nova não coube: limite de faixas ou de instrumentos (uma faixa com origem cria um instrumento).
+    juce::String newTrackLimitMessage (const tl::Project& p)
+    {
+        if ((int) p.tracks.size() >= tl::maxTracks)
+            return L"Limite de " + juce::String (tl::maxTracks) + L" faixas: apague uma faixa para criar outra.";
+        return L"Limite de " + juce::String (tl::maxInstruments) + L" instrumentos: remova um na tela Instrumentos.";
+    }
 }
 
 // Trabalho de disco da interface (importar áudio, abrir take antigo, exportar a mixagem) numa thread própria.
@@ -713,7 +721,7 @@ void MainComponent::updateDeviceStatus()
         deviceLabel.setText (L"Nenhum dispositivo de áudio aberto", juce::dontSendNotification);
         deviceLabel.setColour (juce::Label::textColourId, errorColour);
         latencyLabel.setText ({}, juce::dontSendNotification);
-        perfLabel.setText (L"Escolha a interface na engrenagem (Configurações de áudio), no canto inferior esquerdo.",
+        perfLabel.setText (L"Escolha o driver, a saída e a entrada acima.",
                            juce::dontSendNotification);
         return;
     }
@@ -2301,7 +2309,7 @@ void MainComponent::createInstrumentTrack()
     if (! projectEditor.apply (L"Nova faixa", [&] (tl::Project& p)
                                { id = tl::addTrack (p, source, tl::sourceDefaultName (source)); return id.isNotEmpty(); }))
     {
-        setStatus (L"Limite de " + juce::String (tl::maxTracks) + L" faixas: apague uma faixa para criar outra.", true);
+        setStatus (newTrackLimitMessage (projectEditor.project()), true);
         return;
     }
     projectEditor.dispatchPendingMessages();
@@ -2334,7 +2342,7 @@ void MainComponent::createPlayTrack()
         return true;
     }))
     {
-        setStatus (L"Limite de " + juce::String (tl::maxTracks) + L" faixas: apague uma faixa para criar outra.", true);
+        setStatus (newTrackLimitMessage (projectEditor.project()), true);
         return;
     }
     projectEditor.dispatchPendingMessages();
@@ -2761,7 +2769,7 @@ void MainComponent::showAddTrackMenu()
         const auto name = tl::sourceDefaultName (source);
         if (! safe->projectEditor.apply (L"Nova faixa", [&source, &name] (tl::Project& p)
                                          { return tl::addTrack (p, source, name).isNotEmpty(); }))
-            safe->setStatus (L"Limite de " + juce::String (tl::maxTracks) + L" faixas: apague uma faixa para criar outra.", true);
+            safe->setStatus (newTrackLimitMessage (safe->projectEditor.project()), true);
     });
 }
 
