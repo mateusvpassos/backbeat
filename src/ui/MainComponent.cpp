@@ -226,7 +226,7 @@ MainComponent::MainComponent (bool previewOnly)
 
     exportButton.onClick       = [this] { exportTimeline(); };
     aboutButton.onClick        = [this] { showAbout(); };
-    openPluginButton.onClick   = [this] { rack.openWindow (editedChannel()); };
+    openPluginButton.onClick   = [this] { rack.openWindow (editedInstrumentId()); };
     choosePluginButton.onClick = [this] { showPluginMenu(); };
     saveStateButton.onClick    = [this]
     {
@@ -335,10 +335,10 @@ MainComponent::MainComponent (bool previewOnly)
                               [this] (int mainSlot, int padSlot)
                               {
                                   // som, kit e knobs do instrumento vão para o projeto (só os slots da tela Tocar)
-                                  const int mainChannel = channelOf (mainSlot), padChannel = channelOf (padSlot);
-                                  rack.captureStateOf (projectEditor, mainChannel);
-                                  if (padChannel != mainChannel)
-                                      rack.captureStateOf (projectEditor, padChannel);
+                                  const auto mainId = instrumentIdOf (mainSlot), padId = instrumentIdOf (padSlot);
+                                  rack.captureStateOf (projectEditor, mainId);
+                                  if (padId != mainId)
+                                      rack.captureStateOf (projectEditor, padId);
                                   project.scheduleSave();
                                   timeline->markDirty();   // legenda da faixa mostra o som
                               },
@@ -406,12 +406,17 @@ MainComponent::MainComponent (bool previewOnly)
         juce::Logger::writeToLog ((isError ? "ERRO gravacao: " : "gravacao: ") + text);
         setStatus (text, isError);
     };
-    recorder.onStateChanged = [this] { adoptFinishedTake(); updateTransportUi(); };
+    recorder.onStateChanged = [this]
+    {
+        rack.setChainLocked (tempoLocked());   // efeitos e carregamentos esperam: a latência gravada não muda no take
+        adoptFinishedTake();
+        updateTransportUi();
+    };
 
     // Instrumentos das faixas: carregados um por vez conforme o projeto (nunca na prévia); o estado de cada plugin
     // vai para o projeto antes de salvar e ao fechar a janela dele.
     rack.onChanged = [this] { onRackChanged(); };
-    rack.onWindowClosed = [this] (int)
+    rack.onWindowClosed = [this] (const juce::String&, int)
     {
         captureInstrumentStates();
         project.scheduleSave();
@@ -1021,7 +1026,7 @@ void MainComponent::chooseSonsPreset (const juce::String& id, const juce::String
         {
             // Como os knobs: estado do instrumento, sem desfazer.
             sons->setPreset (presetId);
-            rack.captureStateOf (projectEditor, channel);
+            rack.captureStateOf (projectEditor, instrumentId);
         }
         else
         {
@@ -1029,7 +1034,7 @@ void MainComponent::chooseSonsPreset (const juce::String& id, const juce::String
             const auto state = inst::SonsInstrument::presetStateBase64 (presetId);
             rack.forgetLiveState (instrumentId, builtin::sons);
             rack.setPendingState (instrumentId, state);
-            projectEditor.setTrackInstrumentState (id, state);
+            projectEditor.setPluginState (instrumentId, -1, state);
         }
         project.scheduleSave();
         setStatus (track->name + L": " + name);
@@ -1099,12 +1104,15 @@ void MainComponent::onRackChanged()
         const auto& p = projectEditor.project();
         for (int i = 0; i < juce::jmin ((int) p.instruments.size(), tl::maxInstruments); ++i)
         {
-            if (p.instruments[(size_t) i].input.kind != tl::InputKind::midi)
-                continue;
-            if (rack.loadError (i).isNotEmpty())
-                errors.addIfNotAlreadyThere (rack.loadError (i));
-            else if (rack.isLoaded (i))
-                loaded.addIfNotAlreadyThere (rack.pluginName (i));
+            const auto& inst = p.instruments[(size_t) i];
+            const int numEffects = juce::jmin ((int) inst.effects.size(), tl::maxEffects);
+            for (int index = inst.input.kind == tl::InputKind::midi ? -1 : 0; index < numEffects; ++index)
+            {
+                if (rack.loadError (inst.id, index).isNotEmpty())
+                    errors.addIfNotAlreadyThere (rack.loadError (inst.id, index));
+                else if (rack.isLoaded (inst.id, index))
+                    loaded.addIfNotAlreadyThere (rack.pluginName (inst.id, index));
+            }
         }
         if (! errors.isEmpty())
             setStatus (errors.joinIntoString (" | "), true);
@@ -1120,8 +1128,8 @@ void MainComponent::onRackChanged()
 void MainComponent::updatePluginControls()
 {
     const int slot = editedSlot();
-    const bool loaded = rack.isLoaded (channelOf (slot));
-    openPluginButton.setButtonText (loaded ? "Abrir " + rack.pluginName (channelOf (slot)) : juce::String ("Abrir plugin"));
+    const bool loaded = rack.isLoaded (instrumentIdOf (slot));
+    openPluginButton.setButtonText (loaded ? "Abrir " + rack.pluginName (instrumentIdOf (slot)) : juce::String ("Abrir plugin"));
     openPluginButton.setEnabled (loaded);
     saveStateButton.setEnabled (loaded);
     drumVolumeSlider.setEnabled (slot >= 0);
@@ -2025,7 +2033,7 @@ bool MainComponent::keyPressed (const juce::KeyPress& key)
             juce::String target = L"Nenhuma faixa ouve o teclado do PC";
             if (const int slot = pcListenerSlot(); slot >= 0)
             {
-                const auto name = rack.pluginName (channelOf (slot));
+                const auto name = rack.pluginName (instrumentIdOf (slot));
                 const auto pieces = slot == editedSlot() ? catalog
                                                          : rack.catalogFor (tl::trackPluginPath (projectEditor.project(), projectEditor.project().tracks[(size_t) slot]));
                 target = L"→ " + (name.isNotEmpty() ? name : juce::String ("sem plugin")) + ": "
@@ -2120,7 +2128,7 @@ void MainComponent::toggleRecord()
         TrackRecordSpec spec { t.id, stems[stems.size() - 1], i, source };
         if (source.kind == tl::SourceKind::instrument)
         {
-            spec.plugin = rack.pluginName (channelOf (i));
+            spec.plugin = rack.pluginName (instrumentIdOf (i));
             spec.profile = tl::trackProfile (projectEditor.project(), t);
             spec.kit = rack.catalogFor (tl::trackPluginPath (projectEditor.project(), t)).sourceDescription;
         }
@@ -2363,18 +2371,19 @@ TimelineView::SourceInfo MainComponent::describeSource (int trackIndex, const tl
     TimelineView::SourceInfo info;
     // A prévia nunca carrega plugins: mostra o nome do arquivo e não marca como indisponível.
     auto plugin = preview ? (path.isNotEmpty() ? pluginDisplayName (path) : juce::String())
-                          : rack.pluginName (channelOf (trackIndex));
+                          : rack.pluginName (instrumentIdOf (trackIndex));
     if (path == builtin::sons && ! preview)
         if (const auto* preset = inst::findPreset (currentSonsPreset (trackIndex)))
             plugin << L" · " << preset->name;
     const bool midiOpen = preview || midiRouter.isOpen (s.midiInput);
-    const bool pluginOk = preview ? path.isNotEmpty() : rack.isLoaded (channelOf (trackIndex));
+    const auto instrumentId = instrumentIdOf (trackIndex);
+    const bool pluginOk = preview ? path.isNotEmpty() : rack.isLoaded (instrumentId);
     info.caption = bb::sourceCaption (s, names, plugin);
     info.available = sourceAvailable (s, names, capturing, pluginOk, midiOpen);
     if (s.kind == tl::SourceKind::app)
         info.tooltip = preview ? juce::String (L"Prévia: sem captura") : appCaptures.statusFor (s.appExe);
     else if (s.kind == tl::SourceKind::instrument && ! info.available)
-        info.tooltip = ! pluginOk ? (rack.loadError (channelOf (trackIndex)).isNotEmpty() ? rack.loadError (channelOf (trackIndex))
+        info.tooltip = ! pluginOk ? (rack.loadError (instrumentId).isNotEmpty() ? rack.loadError (instrumentId)
                                      : path.isEmpty() ? juce::String (L"Nenhum instrumento nesta faixa")
                                                       : L"Carregando " + pluginDisplayName (path) + "...")
                                   : L"Entrada MIDI desconectada: " + midiInputCaption (s) + L" (ligue e clique em Atualizar, na página Bateria)";
@@ -2531,8 +2540,8 @@ void MainComponent::showInstrumentMenu (juce::Component& target, const juce::Str
     menu.addSubMenu (L"Entrada MIDI", inputs);
     menu.addSubMenu (L"Instrumento", plugins);
     menu.addSeparator();
-    menu.addItem (idOpen, rack.isLoaded (channelOf (slot)) ? L"Abrir " + rack.pluginName (channelOf (slot)) : juce::String (L"Abrir instrumento"),
-                  rack.isLoaded (channelOf (slot)));
+    menu.addItem (idOpen, rack.isLoaded (instrumentIdOf (slot)) ? L"Abrir " + rack.pluginName (instrumentIdOf (slot)) : juce::String (L"Abrir instrumento"),
+                  rack.isLoaded (instrumentIdOf (slot)));
     // Voltar a ser faixa de áudio (a escolha passa pelo "Trocar origem" da timeline, com desfazer).
     juce::PopupMenu audio;
     juce::StringArray apps;
@@ -2558,7 +2567,7 @@ void MainComponent::showInstrumentMenu (juce::Component& target, const juce::Str
             return;
         if (id == idPc)               safe->setTrackMidiInput (trackId, "pc", {});
         else if (id == idNoMidi)      safe->setTrackMidiInput (trackId, {}, {});
-        else if (id == idOpen)        safe->rack.openWindow (safe->channelOf ((int) (t - proj.tracks.data())));
+        else if (id == idOpen)        safe->rack.openWindow (t->instrumentId);
         else if (id == idOtherFile)   safe->choosePluginFile (trackId);
         else if (juce::isPositiveAndBelow (id - sonsPresetBaseId, (int) inst::presets().size()))
             safe->chooseSonsPreset (trackId, inst::presets()[(size_t) (id - sonsPresetBaseId)].id);
@@ -2743,6 +2752,15 @@ int MainComponent::channelOf (int trackSlot) const
     return tl::trackInstrumentIndex (projectEditor.project(), trackSlot);
 }
 
+juce::String MainComponent::instrumentIdOf (int trackSlot) const
+{
+    const auto& p = projectEditor.project();
+    if (! juce::isPositiveAndBelow (trackSlot, (int) p.tracks.size()))
+        return {};
+    const auto* inst = tl::trackInstrument (p, p.tracks[(size_t) trackSlot]);
+    return inst != nullptr ? inst->id : juce::String();
+}
+
 const tl::Instrument* MainComponent::editedInstrument() const
 {
     const auto* track = editedTrack();
@@ -2771,7 +2789,7 @@ int MainComponent::pcListenerSlot() const
 
 juce::String MainComponent::editedPluginName() const
 {
-    const auto name = rack.pluginName (editedChannel());
+    const auto name = rack.pluginName (editedInstrumentId());
     return name.isNotEmpty() ? name : juce::String ("sem plugin");
 }
 
@@ -2922,14 +2940,14 @@ void MainComponent::applyInstrumentRouting (bool retryMidi)
         {
             const auto& inst = p.instruments[(size_t) c];
             device = midiRouter.indexFor (inst.input.midiInput);
-            engine.setInstrumentMapping (c, rack.mappingFor (c, inst.profile));   // perfil do instrumento
+            engine.setInstrumentMapping (c, rack.mappingFor (inst.id));   // perfil do instrumento
         }
         engine.setInstrumentMidiInput (c, device);
     }
 
     // O monitor da página Bateria mostra o mapeamento do instrumento da faixa editada.
     const auto* edited = editedInstrument();
-    midiRouter.setMapping (edited != nullptr ? rack.mappingFor (editedChannel(), edited->profile) : MappingTable::identity());
+    midiRouter.setMapping (edited != nullptr ? rack.mappingFor (edited->id) : MappingTable::identity());
     engine.setAuditionChannel (editedChannel());   // "testar" do mapeamento toca no instrumento editado, qualquer que seja a entrada
     updateMidiCombo();
     if (! preview && timeline != nullptr)

@@ -251,7 +251,7 @@ PlayPage::PlayPage (PlayContext context) : ctx (std::move (context))
     pluginCaption.setJustificationType (juce::Justification::topLeft);
     addAndMakeVisible (pluginCaption);
     openPluginButton.getProperties().set ("variant", "primary");
-    openPluginButton.onClick = [this] { ctx.rack.openWindow (channelOf (mainSlot())); };
+    openPluginButton.onClick = [this] { ctx.rack.openWindow (instrumentIdOf (mainSlot())); };
     styleButton (openPluginButton);
     addAndMakeVisible (openPluginButton);
 
@@ -529,6 +529,12 @@ int PlayPage::channelOf (int slot) const
     return tl::trackInstrumentIndex (ctx.editor.project(), slot);
 }
 
+juce::String PlayPage::instrumentIdOf (int slot) const
+{
+    const auto& p = ctx.editor.project();
+    return juce::isPositiveAndBelow (slot, (int) p.tracks.size()) ? p.tracks[(size_t) slot].instrumentId : juce::String();
+}
+
 template <class T>
 T* PlayPage::instrumentAt (int slot) const
 {
@@ -705,8 +711,8 @@ void PlayPage::rebuildSounds()
     pluginCaption.setVisible (! list);
     if (! list)
     {
-        const bool loaded = slot >= 0 && ctx.rack.isLoaded (channelOf (slot));
-        const auto error = slot >= 0 ? ctx.rack.loadError (channelOf (slot)) : juce::String();
+        const bool loaded = slot >= 0 && ctx.rack.isLoaded (instrumentIdOf (slot));
+        const auto error = slot >= 0 ? ctx.rack.loadError (instrumentIdOf (slot)) : juce::String();
         pluginCaption.setText (slot < 0 ? juce::String()
                              : path.isEmpty() ? juce::String (L"A faixa não tem instrumento. Escolha um no cabeçalho da faixa (timeline) ou na página Bateria.")
                                               : pluginDisplayName (path) + (error.isNotEmpty() ? L" — " + error

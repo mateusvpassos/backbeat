@@ -8,7 +8,7 @@ PluginHost::PluginHost()
     juce::addDefaultFormatsToManager (formatManager);
 }
 
-PluginHost::LoadResult PluginHost::loadVst3 (const juce::File& file, double sampleRate, int blockSize)
+PluginHost::LoadResult PluginHost::loadVst3 (const juce::File& file, double sampleRate, int blockSize, bool instrument)
 {
     LoadResult result;
 
@@ -40,7 +40,7 @@ PluginHost::LoadResult PluginHost::loadVst3 (const juce::File& file, double samp
 
     const juce::PluginDescription* chosen = types.getFirst();
     for (auto* t : types)
-        if (t->isInstrument)
+        if (t->isInstrument == instrument)
         {
             chosen = t;
             break;
@@ -49,20 +49,22 @@ PluginHost::LoadResult PluginHost::loadVst3 (const juce::File& file, double samp
     result.instance = formatManager.createPluginInstance (*chosen, sampleRate, blockSize, result.error);
 
     if (result.instance != nullptr)
-        useStereoMainOutput (*result.instance);
+        useStereoMainBuses (*result.instance, ! instrument);
     else if (result.error.isEmpty())
         result.error = "Falha ao abrir " + chosen->name;
 
     return result;
 }
 
-void PluginHost::useStereoMainOutput (juce::AudioPluginInstance& plugin)
+void PluginHost::useStereoMainBuses (juce::AudioPluginInstance& plugin, bool withInput)
 {
-    // O SSD5 oferece saídas extras (multi-out por peça). Por enquanto só a principal, em estéreo.
+    // O SSD5 oferece saídas extras (multi-out por peça). Por enquanto só a principal, em estéreo; efeito também
+    // com a entrada principal em estéreo (sidechain e extras desligados).
     auto layout = plugin.getBusesLayout();
 
-    for (auto& bus : layout.inputBuses)
-        bus = juce::AudioChannelSet::disabled();
+    for (int i = 0; i < layout.inputBuses.size(); ++i)
+        layout.inputBuses.getReference (i) = (withInput && i == 0) ? juce::AudioChannelSet::stereo()
+                                                                   : juce::AudioChannelSet::disabled();
 
     for (int i = 0; i < layout.outputBuses.size(); ++i)
         layout.outputBuses.getReference (i) = (i == 0) ? juce::AudioChannelSet::stereo()
@@ -74,6 +76,8 @@ void PluginHost::useStereoMainOutput (juce::AudioPluginInstance& plugin)
         auto fallback = plugin.getBusesLayout();
         for (int i = 1; i < fallback.outputBuses.size(); ++i)
             fallback.outputBuses.getReference (i) = juce::AudioChannelSet::disabled();
+        for (int i = 1; withInput && i < fallback.inputBuses.size(); ++i)   // efeito: sem sidechain
+            fallback.inputBuses.getReference (i) = juce::AudioChannelSet::disabled();
         plugin.setBusesLayout (fallback);
     }
 }

@@ -402,7 +402,7 @@ juce::String PracticeGameStage::trackProblem() const
         return L"\"Ouvir\" da faixa do jogador está desligado: ligue para o jogo captar as notas.";
     if (tl::trackPluginPath (project, t).isEmpty())
         return L"A faixa do jogador está sem instrumento: escolha um para o jogo captar as notas.";
-    if (! ctx.rack.isLoaded (playerChannel()))
+    if (! ctx.rack.isLoaded (t.instrumentId))
         return L"O instrumento da faixa do jogador não está carregado.";
     return {};
 }

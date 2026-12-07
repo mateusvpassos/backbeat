@@ -4,6 +4,7 @@
 #include "engine/TimelinePlayer.h"
 #include "rec/DiskWriter.h"
 
+#include <algorithm>
 #include <cmath>
 #include <cstring>
 #include <limits>
@@ -24,6 +25,7 @@ AudioEngine::AudioEngine()
 {
     midiBuffer.ensureSize (midiBufferBytes);
     chunkMidi.ensureSize (midiBufferBytes);
+    std::fill (std::begin (recordChannels), std::end (recordChannels), -1);   // nenhuma faixa grava antes do 1º take
 }
 
 AudioEngine::~AudioEngine()

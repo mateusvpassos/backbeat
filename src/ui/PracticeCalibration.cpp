@@ -82,7 +82,7 @@ void PracticeCalibration::start()
     }
     const auto& project = ctx.editor.project();
     const auto& t = project.tracks[(size_t) slot];
-    if ((! tl::trackMonitor (project, t) && ! t.armed) || tl::trackPluginPath (project, t).isEmpty() || ! ctx.rack.isLoaded (playerChannel()))
+    if ((! tl::trackMonitor (project, t) && ! t.armed) || tl::trackPluginPath (project, t).isEmpty() || ! ctx.rack.isLoaded (t.instrumentId))
     {
         status = L"A faixa do jogador precisa estar ouvindo e com instrumento.";
         repaint();

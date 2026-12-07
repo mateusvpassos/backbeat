@@ -107,6 +107,8 @@ private:
     // faixa no slot (= índice do instrumento dela; -1 sem instrumento) e o da faixa editada.
     int channelOf (int trackSlot) const;
     int editedChannel() const { return channelOf (editedSlot()); }
+    juce::String instrumentIdOf (int trackSlot) const;   // id do instrumento da faixa no slot ("" sem instrumento)
+    juce::String editedInstrumentId() const { return instrumentIdOf (editedSlot()); }
     const tl::Instrument* editedInstrument() const;
     int pcListenerSlot() const;             // primeira faixa de instrumento que ouve o teclado do PC com "ouvir" (-1)
     void syncEditedTrack();                 // seletor, perfil, botões, volume e catálogo da página Bateria seguem a faixa

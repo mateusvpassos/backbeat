@@ -26,25 +26,28 @@ namespace
     {
         int created = 0, destroyed = 0;
         juce::StringArray opened;      // caminhos pedidos à fábrica
+        juce::StringArray roles;       // papel pedido à fábrica: "i" instrumento, "e" efeito
         juce::String lastStateSet;     // estado aplicado ao abrir
     };
 
     class FakeInstrument final : public juce::AudioPluginInstance
     {
     public:
-        FakeInstrument (Counters& c, const juce::String& n)
-            : juce::AudioPluginInstance (BusesProperties().withOutput ("Saida", juce::AudioChannelSet::stereo(), true)),
-              counters (c), name (n)
+        FakeInstrument (Counters& c, const juce::String& n, bool instrument = true)
+            : juce::AudioPluginInstance (instrument ? BusesProperties().withOutput ("Saida", juce::AudioChannelSet::stereo(), true)
+                                                    : BusesProperties().withInput ("Entrada", juce::AudioChannelSet::stereo(), true)
+                                                                       .withOutput ("Saida", juce::AudioChannelSet::stereo(), true)),
+              counters (c), name (n), isInstrument (instrument)
         {
             ++counters.created;
         }
         ~FakeInstrument() override { ++counters.destroyed; }
 
-        void fillInPluginDescription (juce::PluginDescription& d) const override { d.name = name; d.isInstrument = true; }
+        void fillInPluginDescription (juce::PluginDescription& d) const override { d.name = name; d.isInstrument = isInstrument; }
         const juce::String getName() const override { return name; }
         void prepareToPlay (double, int) override {}
         void releaseResources() override {}
-        void processBlock (juce::AudioBuffer<float>& b, juce::MidiBuffer&) override { b.clear(); }
+        void processBlock (juce::AudioBuffer<float>& b, juce::MidiBuffer&) override { if (isInstrument) b.clear(); }
         double getTailLengthSeconds() const override { return 0.0; }
         bool acceptsMidi() const override { return true; }
         bool producesMidi() const override { return false; }
@@ -67,21 +70,25 @@ namespace
     private:
         Counters& counters;
         juce::String name;
+        bool isInstrument;
     };
 
     InstrumentRack::Factory fakeFactory (Counters& c)
     {
-        return [&c] (const juce::File& f, juce::String& error) -> std::unique_ptr<juce::AudioPluginInstance>
+        return [&c] (const juce::File& f, bool instrument, juce::String& error) -> std::unique_ptr<juce::AudioPluginInstance>
         {
             c.opened.add (f.getFullPathName());
+            c.roles.add (instrument ? "i" : "e");
             if (f.getFileName().startsWith ("quebrado"))
             {
                 error = "falhou";
                 return nullptr;
             }
-            return std::make_unique<FakeInstrument> (c, f.getFileNameWithoutExtension());
+            return std::make_unique<FakeInstrument> (c, f.getFileNameWithoutExtension(), instrument);
         };
     }
+
+    const juce::String& id0 (const Project& p) { return p.instruments[0].id; }
 
     juce::String base64Of (const juce::String& text)
     {
@@ -121,11 +128,12 @@ public:
             ProfileManager profiles (data);
             Counters c;
             InstrumentRack rack (engine, profiles, fakeFactory (c));
-            rack.sync (withInstrument ({}));
+            const auto p = withInstrument ({});
+            rack.sync (p);
             rack.loadAllPending();
             expectEquals (c.opened.size(), 0);
-            expect (! rack.isLoaded (0));
-            expect (rack.loadError (0).isEmpty());
+            expect (! rack.isLoaded (id0 (p)));
+            expect (rack.loadError (id0 (p)).isEmpty());
             expect (! rack.isLoading());
         }
 
@@ -141,16 +149,16 @@ public:
             rack.sync (p);
             expect (rack.isLoading());
             expectEquals (rack.loadingName(), juce::String ("Kit"));
-            expect (! rack.isLoaded (0), "carrega so no loadNext");
+            expect (! rack.isLoaded (id0 (p)), "carrega so no loadNext");
             rack.loadAllPending();
             rack.sync (p);
             rack.loadAllPending();
 
             expectEquals (c.opened.size(), 1);
-            expect (rack.isLoaded (0));
-            expectEquals (rack.pluginName (0), juce::String ("Kit"));
+            expect (rack.isLoaded (id0 (p)));
+            expectEquals (rack.pluginName (id0 (p)), juce::String ("Kit"));
             expectEquals (c.lastStateSet, juce::String ("kit 1"));
-            expectEquals (rack.captureState (0), base64Of ("kit 1"));
+            expectEquals (rack.captureState (id0 (p)), base64Of ("kit 1"));
         }
 
         beginTest ("trocar o caminho descarrega o antigo fora do audio e carrega o novo");
@@ -169,7 +177,7 @@ public:
             expect (engine.getInstrumentPlugin (0) == nullptr);
             rack.loadAllPending();
             expect (engine.getInstrumentPlugin (0) != nullptr);   // o novo (o endereco pode repetir o do antigo)
-            expectEquals (rack.pluginName (0), juce::String ("B"));
+            expectEquals (rack.pluginName (id0 (p)), juce::String ("B"));
             expectEquals (c.opened.size(), 2);
         }
 
@@ -200,10 +208,12 @@ public:
             expect (engine.getInstrumentPlugin (0) == pluginB);
             expect (engine.getInstrumentPlugin (1) == nullptr);
 
-            removeInstrument (p, p.instruments[0].id);
+            const auto idB = p.instruments[0].id;
+            removeInstrument (p, idB);
             rack.sync (p);
             expectEquals (c.destroyed, 2);
-            expect (! rack.isLoaded (0));
+            expect (! rack.isLoaded (idB));
+            expect (engine.getInstrumentPlugin (0) == nullptr);
         }
 
         beginTest ("falha ao abrir: erro por slot e sem nova tentativa para o mesmo caminho");
@@ -218,8 +228,8 @@ public:
             rack.sync (p);
             rack.loadAllPending();
             expectEquals (c.opened.size(), 1);
-            expect (! rack.isLoaded (0));
-            expectEquals (rack.loadError (0), juce::String ("falhou"));
+            expect (! rack.isLoaded (id0 (p)));
+            expectEquals (rack.loadError (id0 (p)), juce::String ("falhou"));
         }
 
         beginTest ("captureStates poe o estado no projeto sem desfazer");
@@ -281,12 +291,12 @@ public:
             expect (ed.undo());
             rack.sync (ed.project());
             rack.loadAllPending();
-            expectEquals (rack.pluginName (0), juce::String ("A"));
+            expectEquals (rack.pluginName (id0 (ed.project())), juce::String ("A"));
             expectEquals (c.lastStateSet, juce::String ("A mexido"));
             expect (ed.redo());
             rack.sync (ed.project());
             rack.loadAllPending();
-            expectEquals (rack.pluginName (0), juce::String ("B"));
+            expectEquals (rack.pluginName (id0 (ed.project())), juce::String ("B"));
             expectEquals (c.lastStateSet, juce::String ("B mexido"));
         }
 
@@ -324,10 +334,16 @@ public:
             InstrumentRack rack (engine, profiles, fakeFactory (c));
             const auto identity = MappingTable::identity();
             const auto same = [] (const MappingTable& x, const MappingTable& y) { return std::memcmp (&x, &y, sizeof (x)) == 0; };
-            expect (same (rack.mappingFor (0, {}), identity));
-            expect (same (rack.mappingFor (0, "nao existe"), identity));
-            const auto profileName = MappingProfile::defaultNexusGm().name;
-            expect (same (rack.mappingFor (0, profileName), MappingProfile::defaultNexusGm().compile()));
+            auto p = withInstrument ({});
+            rack.sync (p);
+            expect (same (rack.mappingFor (id0 (p)), identity), "sem perfil");
+            expect (same (rack.mappingFor ("outro"), identity), "instrumento desconhecido");
+            p.instruments[0].profile = "nao existe";
+            rack.sync (p);
+            expect (same (rack.mappingFor (id0 (p)), identity));
+            p.instruments[0].profile = MappingProfile::defaultNexusGm().name;
+            rack.sync (p);
+            expect (same (rack.mappingFor (id0 (p)), MappingProfile::defaultNexusGm().compile()), "perfil do instrumento");
         }
 
         beginTest ("catalogFor: SSD5 usa o kit; outros plugins, General MIDI");
@@ -354,7 +370,7 @@ public:
             expectEquals (rack.loadingName(), juce::String ("Sons Backbeat"));
             rack.loadAllPending();
             expectEquals (c.opened.size(), 0);
-            expect (rack.isLoaded (0) && rack.loadError (0).isEmpty());
+            expect (rack.isLoaded (id0 (p)) && rack.loadError (id0 (p)).isEmpty());
             auto* sons = dynamic_cast<inst::SonsInstrument*> (engine.getInstrumentPlugin (0));
             expect (sons != nullptr);
             if (sons == nullptr)
@@ -489,7 +505,7 @@ public:
             expect (again != nullptr && again->getKit() == inst::Kit::b808);
             expectEquals (c.opened.size(), 0);
 
-            expectEquals (sourceCaption (instrumentSource ("usb-1", "EDRUM"), {}, rack.pluginName (0)),
+            expectEquals (sourceCaption (instrumentSource ("usb-1", "EDRUM"), {}, rack.pluginName (id0 (p))),
                           juce::String (L"EDRUM · Bateria Backbeat"));
             expectEquals (rack.catalogFor ("builtin:bateria").sourceDescription, juce::String ("Bateria Backbeat"));
             expect (! rack.catalogFor ("builtin:bateria").isSsd5);
@@ -513,7 +529,7 @@ public:
             expectEquals (c.destroyed, 1);
             rack.loadAllPending();
             expect (dynamic_cast<inst::DrumKitInstrument*> (engine.getInstrumentPlugin (0)) != nullptr);
-            expectEquals (rack.pluginName (0), juce::String ("Bateria Backbeat"));
+            expectEquals (rack.pluginName (id0 (p)), juce::String ("Bateria Backbeat"));
         }
 
         beginTest ("motor entrega BPM, compasso e transporte ao instrumento (eco do Sons: 0,75 s a 60 BPM, 0,375 s a 120)");
@@ -606,6 +622,368 @@ public:
 };
 
 static InstrumentRackTests instrumentRackTests;
+
+namespace
+{
+    // Instrumento MIDI "Teclado" (Synth) com dois efeitos (Eco, Reverb), cada um com um estado salvo.
+    Project withChain (juce::String& iid)
+    {
+        Project p;
+        InstrumentInput midi;
+        midi.kind = InputKind::midi;
+        midi.midiInput = "pc";
+        iid = addInstrument (p, midi, "Teclado");
+        auto& inst = *findInstrument (p, iid);
+        inst.plugin = { pluginPath ("Synth.vst3"), base64Of ("synth") };
+        inst.effects = { { pluginPath ("Eco.vst3"), base64Of ("eco") }, { pluginPath ("Reverb.vst3"), base64Of ("rev") } };
+        return p;
+    }
+
+    FakeInstrument* fakeAt (AudioEngine& e, int c, int index)
+    {
+        return dynamic_cast<FakeInstrument*> (index < 0 ? e.getInstrumentPlugin (c) : e.getInstrumentEffect (c, index));
+    }
+}
+
+class InstrumentChainTests final : public juce::UnitTest
+{
+public:
+    InstrumentChainTests() : juce::UnitTest ("Instrumentos (cadeia de efeitos)", "engine") {}
+
+    void runTest() override
+    {
+        const auto data = juce::File::createTempFile ("bb-rack-cadeia");
+        data.createDirectory();
+
+        beginTest ("instrumento com plugin e 2 efeitos carrega 3, na ordem, com o estado salvo; tipo aprendido ao carregar");
+        {
+            AudioEngine engine;
+            ProfileManager profiles (data);
+            Counters c;
+            InstrumentRack rack (engine, profiles, fakeFactory (c));
+            juce::String iid;
+            const auto p = withChain (iid);
+            rack.sync (p);
+            expect (rack.kindOf (pluginPath ("Eco.vst3")) == InstrumentRack::PluginKind::unknown, "sem abrir: desconhecido");
+            expect (rack.kindOf ("builtin:sons") == InstrumentRack::PluginKind::instrument);
+            rack.loadAllPending();
+
+            expectEquals (c.created, 3);
+            expectEquals (c.roles.joinIntoString (","), juce::String ("i,e,e"));
+            expectEquals (rack.pluginName (iid), juce::String ("Synth"));
+            expectEquals (rack.pluginName (iid, 0), juce::String ("Eco"));
+            expectEquals (rack.pluginName (iid, 1), juce::String ("Reverb"));
+            expect (rack.isLoaded (iid, 0) && rack.isLoaded (iid, 1) && ! rack.isLoaded (iid, 2));
+            expect (fakeAt (engine, 0, 0) != nullptr && fakeAt (engine, 0, 0)->state == "eco");
+            expect (fakeAt (engine, 0, 1) != nullptr && fakeAt (engine, 0, 1)->state == "rev");
+            expect (rack.kindOf (pluginPath ("Eco.vst3")) == InstrumentRack::PluginKind::effect);
+            expect (rack.kindOf (pluginPath ("Synth.vst3")) == InstrumentRack::PluginKind::instrument);
+            expectEquals (rack.captureState (iid, 1), base64Of ("rev"));
+
+            rack.sync (p);
+            rack.loadAllPending();
+            expectEquals (c.created, 3, "nada muda: nada recarrega");
+        }
+
+        beginTest ("mover efeito: nao recarrega, so troca de posicao (entre dois iguais, segue o estado)");
+        {
+            AudioEngine engine;
+            ProfileManager profiles (data);
+            Counters c;
+            InstrumentRack rack (engine, profiles, fakeFactory (c));
+            juce::String iid;
+            auto p = withChain (iid);
+            rack.sync (p);
+            rack.loadAllPending();
+            auto* eco = fakeAt (engine, 0, 0);
+            auto* reverb = fakeAt (engine, 0, 1);
+
+            auto& fx = findInstrument (p, iid)->effects;
+            std::swap (fx[0], fx[1]);
+            rack.sync (p);
+            expect (! rack.isLoading());
+            expectEquals (c.created, 3);
+            expectEquals (c.destroyed, 0);
+            expect (fakeAt (engine, 0, 0) == reverb && fakeAt (engine, 0, 1) == eco);
+
+            // Dois Eco com estados diferentes: o de estado "2" sobe.
+            AudioEngine engine2;
+            InstrumentRack rack2 (engine2, profiles, fakeFactory (c));
+            fx = { { pluginPath ("Eco.vst3"), base64Of ("1") }, { pluginPath ("Eco.vst3"), base64Of ("2") } };
+            rack2.sync (p);
+            rack2.loadAllPending();
+            auto* one = fakeAt (engine2, 0, 0);
+            auto* two = fakeAt (engine2, 0, 1);
+            expect (one != nullptr && one->state == "1" && two != nullptr && two->state == "2");
+            const int created = c.created;
+            std::swap (fx[0], fx[1]);
+            rack2.sync (p);
+            expectEquals (c.created, created);
+            expect (fakeAt (engine2, 0, 0) == two && fakeAt (engine2, 0, 1) == one);
+        }
+
+        beginTest ("remover efeito descarrega so ele; o seguinte sobe sem recarregar");
+        {
+            AudioEngine engine;
+            ProfileManager profiles (data);
+            Counters c;
+            InstrumentRack rack (engine, profiles, fakeFactory (c));
+            juce::String iid;
+            auto p = withChain (iid);
+            rack.sync (p);
+            rack.loadAllPending();
+            auto* synth = fakeAt (engine, 0, -1);
+            auto* reverb = fakeAt (engine, 0, 1);
+
+            auto& fx = findInstrument (p, iid)->effects;
+            fx.erase (fx.begin());
+            rack.sync (p);
+            rack.loadAllPending();
+            expectEquals (c.destroyed, 1);
+            expectEquals (c.created, 3);
+            expect (fakeAt (engine, 0, -1) == synth);
+            expect (fakeAt (engine, 0, 0) == reverb);
+            expect (engine.getInstrumentEffect (0, 1) == nullptr);
+            expect (! rack.isLoaded (iid, 1));
+        }
+
+        beginTest ("estado ao vivo do efeito sobrevive a desfazer a remocao");
+        {
+            AudioEngine engine;
+            ProfileManager profiles (data);
+            Counters c;
+            InstrumentRack rack (engine, profiles, fakeFactory (c));
+            juce::String iid;
+            ProjectEditor ed;
+            ed.reset (withChain (iid));
+            rack.sync (ed.project());
+            rack.loadAllPending();
+            auto* eco = fakeAt (engine, 0, 0);
+            if (auto* f = fakeAt (engine, 0, 1))
+                f->state = "rev mexido";
+
+            expect (ed.apply ("Remover efeito", [&] (Project& pr)
+            {
+                auto& fx = findInstrument (pr, iid)->effects;
+                fx.erase (fx.begin() + 1);
+                return true;
+            }));
+            rack.sync (ed.project());
+            expectEquals (c.destroyed, 1);
+            expect (ed.undo());
+            rack.sync (ed.project());
+            rack.loadAllPending();
+            expectEquals (c.created, 4, "so o Reverb reabre");
+            expect (fakeAt (engine, 0, 0) == eco);
+            expect (fakeAt (engine, 0, 1) != nullptr && fakeAt (engine, 0, 1)->state == "rev mexido");
+
+            // Efeito novo no lugar com o mesmo caminho: forgetLiveState faz valer o estado do projeto.
+            expect (ed.apply ("Remover efeito", [&] (Project& pr)
+            {
+                auto& fx = findInstrument (pr, iid)->effects;
+                fx.erase (fx.begin() + 1);
+                return true;
+            }));
+            rack.sync (ed.project());
+            rack.forgetLiveState (iid, 1, pluginPath ("Reverb.vst3"));
+            expect (ed.apply ("Adicionar efeito", [&] (Project& pr)
+            {
+                findInstrument (pr, iid)->effects.push_back ({ pluginPath ("Reverb.vst3"), {} });
+                return true;
+            }));
+            rack.sync (ed.project());
+            rack.loadAllPending();
+            expect (fakeAt (engine, 0, 1) != nullptr && fakeAt (engine, 0, 1)->state.isEmpty());
+        }
+
+        beginTest ("instrumento apagado descarrega plugin e efeitos; o seguinte sobe de canal com a cadeia");
+        {
+            AudioEngine engine;
+            ProfileManager profiles (data);
+            Counters c;
+            InstrumentRack rack (engine, profiles, fakeFactory (c));
+            juce::String a;
+            auto p = withChain (a);
+            InstrumentInput guitar;
+            guitar.kind = InputKind::audio;
+            guitar.left = 0;
+            const auto b = addInstrument (p, guitar, "Guitarra");
+            findInstrument (p, b)->effects = { { pluginPath ("Drive.vst3"), {} } };
+            rack.sync (p);
+            rack.loadAllPending();
+            expectEquals (c.created, 4);
+            auto* drive = fakeAt (engine, 1, 0);
+            expect (drive != nullptr && engine.getInstrumentPlugin (1) == nullptr, "entrada de audio: so efeitos");
+
+            removeInstrument (p, a);
+            rack.sync (p);
+            rack.loadAllPending();
+            expectEquals (c.destroyed, 3);
+            expectEquals (c.created, 4);
+            expect (engine.getInstrumentPlugin (0) == nullptr);
+            expect (fakeAt (engine, 0, 0) == drive);
+            expect (engine.getInstrumentEffect (0, 1) == nullptr && engine.getInstrumentEffect (1, 0) == nullptr);
+            expect (! rack.isLoaded (a) && ! rack.isLoaded (a, 0));
+            expect (rack.isLoaded (b, 0));
+        }
+
+        beginTest ("trocar a entrada para audio descarrega o plugin de instrumento e mantem os efeitos");
+        {
+            AudioEngine engine;
+            ProfileManager profiles (data);
+            Counters c;
+            InstrumentRack rack (engine, profiles, fakeFactory (c));
+            juce::String iid;
+            auto p = withChain (iid);
+            rack.sync (p);
+            rack.loadAllPending();
+            auto* eco = fakeAt (engine, 0, 0);
+            findInstrument (p, iid)->input = {};
+            findInstrument (p, iid)->input.kind = InputKind::audio;
+            rack.sync (p);
+            expectEquals (c.destroyed, 1);
+            expect (engine.getInstrumentPlugin (0) == nullptr && fakeAt (engine, 0, 0) == eco);
+        }
+
+        beginTest ("efeito desligado: o motor pula (latencia); o desligado segue o efeito ao mover");
+        {
+            AudioEngine engine;
+            ProfileManager profiles (data);
+            Counters c;
+            InstrumentRack rack (engine, profiles, fakeFactory (c));
+            juce::String iid;
+            auto p = withChain (iid);
+            rack.sync (p);
+            rack.loadAllPending();
+            fakeAt (engine, 0, 0)->setLatencySamples (32);
+            fakeAt (engine, 0, 1)->setLatencySamples (10);
+            expectEquals (engine.getInstrumentLatency (0), 42);
+
+            auto& fx = findInstrument (p, iid)->effects;
+            fx[0].bypass = true;
+            rack.sync (p);
+            expectEquals (engine.getInstrumentLatency (0), 10);
+            std::swap (fx[0], fx[1]);
+            rack.sync (p);
+            expectEquals (engine.getInstrumentLatency (0), 10);
+            fx[1].bypass = false;
+            rack.sync (p);
+            expectEquals (engine.getInstrumentLatency (0), 42);
+        }
+
+        beginTest ("cadeia travada (gravando): efeitos e carregamentos esperam; destravar aplica");
+        {
+            AudioEngine engine;
+            ProfileManager profiles (data);
+            Counters c;
+            InstrumentRack rack (engine, profiles, fakeFactory (c));
+            juce::String iid;
+            ProjectEditor ed;
+            ed.reset (withChain (iid));
+
+            rack.setChainLocked (true);
+            rack.sync (ed.project());
+            expect (rack.isLoading());
+            expect (! rack.loadNext(), "travada: nada carrega");
+            rack.setChainLocked (false);
+            rack.loadAllPending();
+            expectEquals (c.created, 3);
+            auto* eco = fakeAt (engine, 0, 0);
+            auto* reverb = fakeAt (engine, 0, 1);
+            eco->setLatencySamples (32);
+            expectEquals (engine.getInstrumentLatency (0), 32);
+
+            rack.setChainLocked (true);
+            ed.apply ("efeitos", [&] (Project& pr)
+            {
+                auto& fx = findInstrument (pr, iid)->effects;
+                fx.erase (fx.begin());   // tira o Eco (latencia 32)
+                fx[0].bypass = true;
+                fx.push_back ({ pluginPath ("Chorus.vst3"), {} });
+                return true;
+            });
+            rack.sync (ed.project());
+            rack.loadAllPending();
+            expectEquals (c.destroyed, 0);
+            expectEquals (c.created, 3);
+            expect (fakeAt (engine, 0, 0) == eco && fakeAt (engine, 0, 1) == reverb);
+            expectEquals (engine.getInstrumentLatency (0), 32, "latencia do take nao muda");
+
+            // O projeto já está à frente: capturar não grava o estado do Eco no lugar do Reverb.
+            eco->state = "eco mexido";
+            rack.captureStates (ed);
+            expectEquals (findInstrument (ed.project(), iid)->effects[0].stateBase64, base64Of ("rev"));
+
+            rack.setChainLocked (false);
+            expectEquals (c.destroyed, 1);
+            expect (fakeAt (engine, 0, 0) == reverb);
+            expectEquals (engine.getInstrumentLatency (0), 0, "Reverb desligado");
+            rack.loadAllPending();
+            expectEquals (rack.pluginName (iid, 1), juce::String ("Chorus"));
+        }
+
+        beginTest ("captureStateOf grava instrumento e efeitos no projeto, sem desfazer");
+        {
+            AudioEngine engine;
+            ProfileManager profiles (data);
+            Counters c;
+            InstrumentRack rack (engine, profiles, fakeFactory (c));
+            juce::String iid;
+            ProjectEditor ed;
+            ed.reset (withChain (iid));
+            rack.sync (ed.project());
+            rack.loadAllPending();
+            fakeAt (engine, 0, -1)->state = "s2";
+            fakeAt (engine, 0, 1)->state = "r2";
+            rack.captureStateOf (ed, "outro");
+            rack.captureStateOf (ed, iid);
+            const auto& inst = *findInstrument (ed.project(), iid);
+            expectEquals (inst.plugin.stateBase64, base64Of ("s2"));
+            expectEquals (inst.effects[0].stateBase64, base64Of ("eco"));
+            expectEquals (inst.effects[1].stateBase64, base64Of ("r2"));
+            expect (! ed.canUndo());
+        }
+
+        beginTest ("erro ao abrir um efeito: erro na posicao dele, os outros carregam, sem nova tentativa");
+        {
+            AudioEngine engine;
+            ProfileManager profiles (data);
+            Counters c;
+            InstrumentRack rack (engine, profiles, fakeFactory (c));
+            juce::String iid;
+            auto p = withChain (iid);
+            findInstrument (p, iid)->effects[0].path = pluginPath ("quebrado.vst3");
+            rack.sync (p);
+            rack.loadAllPending();
+            rack.sync (p);
+            rack.loadAllPending();
+            expectEquals (c.opened.size(), 3);
+            expectEquals (rack.loadError (iid, 0), juce::String ("falhou"));
+            expect (rack.loadError (iid, 1).isEmpty() && rack.isLoaded (iid, 1) && rack.isLoaded (iid));
+            expectEquals (rack.pluginName (iid, 0), juce::String ("quebrado"));
+        }
+
+        beginTest ("unloadAll descarrega instrumento e efeitos");
+        {
+            AudioEngine engine;
+            ProfileManager profiles (data);
+            Counters c;
+            InstrumentRack rack (engine, profiles, fakeFactory (c));
+            juce::String iid;
+            rack.sync (withChain (iid));
+            rack.loadAllPending();
+            rack.unloadAll();
+            expectEquals (c.destroyed, 3);
+            expect (engine.getInstrumentPlugin (0) == nullptr && engine.getInstrumentEffect (0, 0) == nullptr
+                    && engine.getInstrumentEffect (0, 1) == nullptr);
+            expect (! rack.isLoaded (iid, 0));
+        }
+
+        data.deleteRecursively();
+    }
+};
+
+static InstrumentChainTests instrumentChainTests;
 
 class InstrumentUndoTests final : public juce::UnitTest
 {

@@ -32,15 +32,16 @@ public:
         juce::String error;
     };
 
-    // Instancia o primeiro plugin (instrumento, de preferência) encontrado no arquivo .vst3.
-    LoadResult loadVst3 (const juce::File& file, double sampleRate, int blockSize);
+    // Instancia o plugin do arquivo .vst3: instrument = papel na cadeia. Instrumento: prefere o tipo instrumento e
+    // só a saída principal estéreo; efeito: prefere o que não é instrumento, entrada e saída principais estéreo.
+    LoadResult loadVst3 (const juce::File& file, double sampleRate, int blockSize, bool instrument = true);
 
     // Estado do plugin (kit, mixer interno etc.) em base64, para guardar no JSON.
     static juce::String getStateBase64 (juce::AudioPluginInstance& plugin);
     static bool setStateBase64 (juce::AudioPluginInstance& plugin, const juce::String& base64);
 
 private:
-    static void useStereoMainOutput (juce::AudioPluginInstance& plugin);
+    static void useStereoMainBuses (juce::AudioPluginInstance& plugin, bool withInput);
 
     juce::AudioPluginFormatManager formatManager;
 };
