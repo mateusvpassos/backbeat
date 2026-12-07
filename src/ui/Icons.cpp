@@ -49,6 +49,9 @@ namespace
         { "music", R"svg(<path d="M9 18V5l12-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="16" r="3"/>)svg" },
         { "file", R"svg(<path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z"/><path d="M14 2v4a2 2 0 0 0 2 2h4"/>)svg" },
         { "headphones", R"svg(<path d="M3 14h3a2 2 0 0 1 2 2v3a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-7a9 9 0 0 1 18 0v7a2 2 0 0 1-2 2h-1a2 2 0 0 1-2-2v-3a2 2 0 0 1 2-2h3"/>)svg" },
+        { "power", R"svg(<path d="M12 2v10"/><path d="M18.4 6.6a9 9 0 1 1-12.77.04"/>)svg" },
+        { "arrow-up", R"svg(<path d="m5 12 7-7 7 7"/><path d="M12 19V5"/>)svg" },
+        { "arrow-down", R"svg(<path d="M12 5v14"/><path d="m19 12-7 7-7-7"/>)svg" },
     };
 
     const char* bodyOf (const juce::String& name)

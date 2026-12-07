@@ -22,6 +22,8 @@ public:
     // Estado de um plugin do instrumento (index -1 = instrumento, 0.. = efeito); sem desfazer e sem aviso de mudança:
     // só vai para o próximo salvamento.
     bool setPluginState (const juce::String& instrumentId, int index, const juce::String& stateBase64);
+    // Efeito ligado/desligado (bypass; sem desfazer, avisa: o rack segue o projeto).
+    bool setEffectBypass (const juce::String& instrumentId, int index, bool bypass);
     // Perfil de mapeamento do instrumento (sem desfazer, avisa).
     bool setInstrumentProfile (const juce::String& instrumentId, const juce::String& profile);
     // Perfil renomeado: todo instrumento que usava `oldName` passa a usar `newName` (sem desfazer, avisa).

@@ -922,6 +922,32 @@ public:
             expectEquals (rack.pluginName (iid, 1), juce::String ("Chorus"));
         }
 
+        beginTest ("cadeia travada (gravando): o plugin de instrumento tambem fica como esta");
+        {
+            AudioEngine engine;
+            ProfileManager profiles (data);
+            Counters c;
+            InstrumentRack rack (engine, profiles, fakeFactory (c));
+            juce::String iid;
+            auto p = withChain (iid);
+            rack.sync (p);
+            rack.loadAllPending();
+            auto* synth = fakeAt (engine, 0, -1);
+            expect (synth != nullptr);
+
+            rack.setChainLocked (true);
+            findInstrument (p, iid)->plugin = { pluginPath ("Outro.vst3"), {} };
+            rack.sync (p);
+            rack.loadAllPending();
+            expect (fakeAt (engine, 0, -1) == synth, "instrumento nao troca no take");
+            expectEquals (c.destroyed, 0);
+
+            rack.setChainLocked (false);
+            rack.loadAllPending();
+            expectEquals (rack.pluginName (iid), juce::String ("Outro"));
+            expectEquals (c.destroyed, 1);
+        }
+
         beginTest ("captureStateOf grava instrumento e efeitos no projeto, sem desfazer");
         {
             AudioEngine engine;

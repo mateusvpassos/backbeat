@@ -161,14 +161,13 @@ int trackInstrumentIndex (const Project&, const Track&);
 int trackInstrumentIndex (const Project&, int trackIndex);
 
 // Faixa nova com um instrumento novo para a origem (Source{} = sem instrumento). "" se já há maxTracks ou
-// maxInstruments (projeto intacto). Ouvir desligado. Antes de criar, apaga instrumentos que nenhuma faixa usa.
+// maxInstruments (projeto intacto). Ouvir desligado. Instrumentos sem faixa ficam (a tela Instrumentos os gerencia).
 juce::String addTrack (Project&, const Source&, const juce::String& name);
 // Troca a origem: mexe no instrumento da faixa se só ela o usa (o plugin fica se continuar MIDI), senão cria outro
 // copiando efeitos e volume (e plugin e perfil, se MIDI); ouvir desliga; Source{} solta o instrumento e desarma.
-// Apaga instrumentos que ficaram sem faixa. false se não cabe outro instrumento (projeto intacto).
+// O instrumento solto fica no projeto. false se não cabe outro instrumento (projeto intacto).
 bool setTrackSource (Project&, const juce::String& trackId, const Source&);
 // Ouvir do instrumento da faixa. false = nada mudou (ou faixa sem instrumento).
 bool setTrackMonitor (Project&, const juce::String& trackId, bool on);
-void removeUnusedInstruments (Project&);
 
 } // namespace bb::tl

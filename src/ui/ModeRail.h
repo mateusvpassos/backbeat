@@ -33,7 +33,7 @@ private:
 
     std::vector<std::unique_ptr<RailButton>> modeButtons;
     std::unique_ptr<RailButton> settingsButton;
-    Mode active = Mode::bateria;
+    Mode active = Mode::instrumentos;
 };
 
 } // namespace bb

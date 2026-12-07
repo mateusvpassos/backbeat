@@ -19,8 +19,12 @@ public:
         expectEquals (modeId (Mode::gravar), juce::String ("gravar"));
         expect (modeFromId ("gravar") == Mode::gravar);
         expect (modeFromId ("tocar") == Mode::tocar);
-        expect (modeFromId ("lixo") == Mode::bateria);
-        expect (modeFromId ("") == Mode::bateria);
+        expect (modeFromId ("lixo") == Mode::instrumentos);
+        expect (modeFromId ("bateria") == Mode::instrumentos, "configuração antiga");
+        expect (modeFromId ("instrumentos") == Mode::instrumentos);
+        expectEquals (modeLabel (Mode::instrumentos), juce::String ("Instrumentos"));
+        expect (modeForShortcut ('2', true, false, false) == Mode::instrumentos);
+        expect (modeFromId ("") == Mode::instrumentos);
         expect (modeForShortcut ('1', true, false, false) == Mode::tocar);
         expect (modeForShortcut ('3', true, false, false) == Mode::gravar);
         expect (modeForShortcut ('5', true, false, false) == Mode::praticar);
@@ -68,6 +72,46 @@ public:
         expectEquals (lm::loopIndexForKey ('0'), -1);
         expectEquals (lm::loopIndexForKey (0x10000 | '1'), -1);
 
+
+        beginTest (L"tela Instrumentos: legendas, nomes e uso");
+        {
+            const juce::StringArray names { "In 1", "In 2" };
+            tl::InstrumentInput midi, pc, audio, pair, app;
+            midi.kind = tl::InputKind::midi; midi.midiInput = "usb-1"; midi.midiInputName = "EDRUM";
+            pc.kind = tl::InputKind::midi; pc.midiInput = "pc";
+            audio.kind = tl::InputKind::audio; audio.left = 0;
+            pair.kind = tl::InputKind::audio; pair.left = 0; pair.right = 1;
+            app.kind = tl::InputKind::app; app.appExe = "chrome.exe";
+            expectEquals (inputCaption (midi, names), juce::String ("EDRUM"));
+            expectEquals (inputCaption (pc, names), juce::String (L"Teclado do PC"));
+            expectEquals (inputCaption (tl::InstrumentInput { tl::InputKind::midi }, names), juce::String (L"Sem MIDI"));
+            expectEquals (inputCaption (audio, names), juce::String (L"Entrada 1 · In 1"));
+            expectEquals (inputCaption (pair, names), juce::String (L"Entrada 1+2 · In 1 / In 2"));
+            expectEquals (inputCaption (app, names), juce::String ("chrome.exe"));
+            expectEquals (inputCaption ({}, names), juce::String (L"Sem entrada"));
+
+            tl::Project p;
+            expectEquals (uniqueInstrumentName (p, "Teclado"), juce::String ("Teclado"));
+            expectEquals (uniqueInstrumentName (p, "  "), juce::String ("Instrumento"));
+            const auto a = tl::addInstrument (p, pc, "Teclado");
+            tl::addInstrument (p, pc, "Teclado 2");
+            expectEquals (uniqueInstrumentName (p, "teclado"), juce::String ("teclado 3"));
+            expectEquals (uniqueInstrumentName (p, "Guitarra"), juce::String ("Guitarra"));
+
+            expect (instrumentUsers (p, a).isEmpty());
+            tl::addTrack (p, tl::Source{}, "T1");
+            p.tracks.push_back ({});
+            p.tracks[0].instrumentId = a;
+            p.tracks[1].instrumentId = a;
+            const auto users = instrumentUsers (p, a);
+            expectEquals (users.joinIntoString ("|"), juce::String (L"T1|Faixa 2"));
+            expect (instrumentUsers (p, {}).isEmpty());
+            expect (removeInstrumentMessage ("Teclado", users).contains (juce::String ("T1, Faixa 2")));
+            expect (! removeInstrumentMessage ("Teclado", {}).contains (juce::String ("usado")));
+            expectEquals (instrumentCountText (0), juce::String (L"Nenhum instrumento"));
+            expectEquals (instrumentCountText (1), juce::String (L"1 instrumento"));
+            expectEquals (instrumentCountText (3), juce::String (L"3 instrumentos"));
+        }
         beginTest (L"formatação de tempo");
         expectEquals (formatClock (0.0), juce::String ("00:00.0"));
         expectEquals (formatClock (42.34), juce::String ("00:42.3"));

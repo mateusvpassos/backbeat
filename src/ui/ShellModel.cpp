@@ -10,12 +10,12 @@ juce::String modeId (Mode m)
     switch (m)
     {
         case Mode::tocar:    return "tocar";
-        case Mode::bateria:  return "bateria";
+        case Mode::instrumentos: return "instrumentos";
         case Mode::gravar:   return "gravar";
         case Mode::looper:   return "looper";
         case Mode::praticar: return "praticar";
     }
-    return "bateria";
+    return "instrumentos";
 }
 
 juce::String modeLabel (Mode m)
@@ -23,12 +23,12 @@ juce::String modeLabel (Mode m)
     switch (m)
     {
         case Mode::tocar:    return "Tocar";
-        case Mode::bateria:  return "Bateria";
+        case Mode::instrumentos: return "Instrumentos";
         case Mode::gravar:   return "Gravar";
         case Mode::looper:   return "Looper";
         case Mode::praticar: return "Praticar";
     }
-    return "Bateria";
+    return "Instrumentos";
 }
 
 bool modeIsAvailable (Mode) { return true; }
@@ -38,7 +38,7 @@ Mode modeFromId (const juce::String& id)
     for (auto m : allModes)
         if (modeIsAvailable (m) && modeId (m) == id)
             return m;
-    return Mode::bateria;
+    return Mode::instrumentos;
 }
 
 std::optional<Mode> modeForShortcut (int keyCode, bool ctrl, bool shift, bool alt)
@@ -164,6 +164,63 @@ juce::String uniqueFileStem (const juce::String& trackName, const juce::StringAr
         if (const auto candidate = trimEnd (clean.substring (0, maxLength - suffix.length())) + suffix; ! isTaken (candidate))
             return candidate;
     }
+}
+
+} // namespace bb
+
+namespace bb
+{
+
+juce::String inputCaption (const tl::InstrumentInput& in, const juce::StringArray& inputNames)
+{
+    const auto source = tl::sourceOf (in);
+    switch (in.kind)
+    {
+        case tl::InputKind::midi:  return midiInputCaption (source);
+        case tl::InputKind::audio:
+        case tl::InputKind::app:   return sourceCaption (source, inputNames, {});
+        case tl::InputKind::none:  break;
+    }
+    return L"Sem entrada";
+}
+
+juce::String uniqueInstrumentName (const tl::Project& p, const juce::String& wanted)
+{
+    const auto base = wanted.trim().isNotEmpty() ? wanted.trim() : juce::String (L"Instrumento");
+    const auto taken = [&p] (const juce::String& name)
+    {
+        for (const auto& i : p.instruments)
+            if (i.name.equalsIgnoreCase (name))
+                return true;
+        return false;
+    };
+    auto name = base;
+    for (int n = 2; taken (name); ++n)
+        name = base + " " + juce::String (n);
+    return name;
+}
+
+juce::StringArray instrumentUsers (const tl::Project& p, const juce::String& instrumentId)
+{
+    juce::StringArray users;
+    for (int i = 0; i < (int) p.tracks.size(); ++i)
+        if (instrumentId.isNotEmpty() && p.tracks[(size_t) i].instrumentId == instrumentId)
+            users.add (p.tracks[(size_t) i].name.isNotEmpty() ? p.tracks[(size_t) i].name : L"Faixa " + juce::String (i + 1));
+    return users;
+}
+
+juce::String removeInstrumentMessage (const juce::String& name, const juce::StringArray& users)
+{
+    if (users.isEmpty())
+        return L"Remover o instrumento \"" + name + L"\"? Dá para desfazer com Ctrl+Z.";
+    return L"\"" + name + L"\" é usado por: " + users.joinIntoString (", ")
+         + L". As faixas ficam sem origem (e desarmadas). Dá para desfazer com Ctrl+Z.";
+}
+
+juce::String instrumentCountText (int count)
+{
+    return count <= 0 ? juce::String (L"Nenhum instrumento")
+                      : juce::String (count) + (count == 1 ? L" instrumento" : L" instrumentos");
 }
 
 } // namespace bb

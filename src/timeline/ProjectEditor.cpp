@@ -15,7 +15,7 @@ namespace
         bool undo() override    { restore (before); return true; }
 
     private:
-        // Tempo, compasso, looper, perfil e estado dos plugins ficam fora do desfazer: o instantâneo não os traz de
+        // Tempo, compasso, looper, perfil, bypass e estado dos plugins ficam fora do desfazer: o instantâneo não os traz de
         // volta (o estado só fica o atual se o plugin naquela posição for o mesmo; desfazer a troca de plugin volta o
         // antigo com o estado que ele tinha).
         void restore (const Project& state)
@@ -33,7 +33,10 @@ namespace
                         i.plugin.stateBase64 = old->plugin.stateBase64;
                     for (size_t e = 0; e < i.effects.size() && e < old->effects.size(); ++e)
                         if (old->effects[e].path == i.effects[e].path)
+                        {
                             i.effects[e].stateBase64 = old->effects[e].stateBase64;
+                            i.effects[e].bypass = old->effects[e].bypass;   // ligar/desligar também fica fora do desfazer
+                        }
                 }
         }
 
@@ -80,6 +83,16 @@ bool ProjectEditor::setPluginState (const juce::String& instrumentId, int index,
     if (plugin.stateBase64 == stateBase64)
         return false;
     plugin.stateBase64 = stateBase64;
+    return true;
+}
+
+bool ProjectEditor::setEffectBypass (const juce::String& instrumentId, int index, bool bypass)
+{
+    auto* i = findInstrument (current, instrumentId);
+    if (i == nullptr || index < 0 || index >= (int) i->effects.size() || i->effects[(size_t) index].bypass == bypass)
+        return false;
+    i->effects[(size_t) index].bypass = bypass;
+    sendChangeMessage();
     return true;
 }
 

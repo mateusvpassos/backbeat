@@ -413,26 +413,10 @@ int trackInstrumentIndex (const Project& p, int trackIndex)
     return juce::isPositiveAndBelow (trackIndex, (int) p.tracks.size()) ? trackInstrumentIndex (p, p.tracks[(size_t) trackIndex]) : -1;
 }
 
-// TODO(Task 4): com a tela de Instrumentos, instrumento sem faixa é legítimo; tirar esta limpeza do adaptador.
-void removeUnusedInstruments (Project& p)
-{
-    p.instruments.erase (std::remove_if (p.instruments.begin(), p.instruments.end(), [&] (const Instrument& i)
-    {
-        return std::none_of (p.tracks.begin(), p.tracks.end(), [&] (const Track& t) { return t.instrumentId == i.id; });
-    }), p.instruments.end());
-}
-
+// Instrumento sem faixa é legítimo (a tela Instrumentos os cria e apaga): só o limite de 16 conta.
 namespace
 {
-    // Cabe mais um instrumento depois de apagar os que nenhuma faixa usa? (não muda o projeto)
-    bool roomForInstrument (const Project& p)
-    {
-        const auto used = std::count_if (p.instruments.begin(), p.instruments.end(), [&] (const Instrument& i)
-        {
-            return std::any_of (p.tracks.begin(), p.tracks.end(), [&] (const Track& t) { return t.instrumentId == i.id; });
-        });
-        return used < maxInstruments;
-    }
+    bool roomForInstrument (const Project& p) { return (int) p.instruments.size() < maxInstruments; }
 }
 
 juce::String addTrack (Project& p, const Source& source, const juce::String& name)
@@ -447,7 +431,6 @@ juce::String addTrack (Project& p, const Source& source, const juce::String& nam
     {
         if (! roomForInstrument (p))
             return {};
-        removeUnusedInstruments (p);
         t.instrumentId = addInstrument (p, inputOf (source), name);
         jassert (t.instrumentId.isNotEmpty());
     }
@@ -475,7 +458,6 @@ bool setTrackSource (Project& p, const juce::String& trackId, const Source& sour
     {
         t->instrumentId = {};
         t->armed = false;
-        removeUnusedInstruments (p);
         return true;
     }
 
@@ -501,7 +483,6 @@ bool setTrackSource (Project& p, const juce::String& trackId, const Source& sour
     const auto trackName = t->name;
     const auto* shared = trackInstrument (p, *t);
     const auto old = shared != nullptr ? std::optional<Instrument> (*shared) : std::nullopt;
-    removeUnusedInstruments (p);
     const auto id = addInstrument (p, inputOf (source), trackName);
     auto* added = findInstrument (p, id);
     if (added == nullptr)

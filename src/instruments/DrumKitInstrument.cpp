@@ -400,6 +400,15 @@ void DrumKitInstrument::processBlock (juce::AudioBuffer<float>& buffer, juce::Mi
     activeVoices.store (count, std::memory_order_relaxed);
 }
 
+juce::String DrumKitInstrument::kitStateBase64 (Kit k)
+{
+    juce::XmlElement xml ("BateriaBackbeat");
+    xml.setAttribute ("kit", kitNames[(int) k]);
+    juce::MemoryBlock block;
+    copyXmlToBinary (xml, block);
+    return block.toBase64Encoding();
+}
+
 void DrumKitInstrument::getStateInformation (juce::MemoryBlock& dest)
 {
     juce::XmlElement xml ("BateriaBackbeat");

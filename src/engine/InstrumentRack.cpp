@@ -75,7 +75,7 @@ void InstrumentRack::sync (const tl::Project& project)
 
 void InstrumentRack::apply()
 {
-    // Gravando: os efeitos de um instrumento que continua no mesmo canal ficam como estão (ver setChainLocked).
+    // Gravando: o instrumento e os efeitos de um instrumento que continua no mesmo canal ficam como estão (ver setChainLocked).
     auto target = wanted;
     if (chainLocked)
         for (int c = 0; c < tl::maxInstruments; ++c)
@@ -83,7 +83,7 @@ void InstrumentRack::apply()
             const auto& ch = channels[(size_t) c];
             if (ch.instrumentId.isEmpty() || ch.instrumentId != target[(size_t) c].instrumentId)
                 continue;
-            for (int u = 1; u < unitsPerChannel; ++u)
+            for (int u = 0; u < unitsPerChannel; ++u)
             {
                 const auto& unit = ch.units[(size_t) u];
                 target[(size_t) c].units[(size_t) u] = { unit.path, unit.projectState, unit.bypass };

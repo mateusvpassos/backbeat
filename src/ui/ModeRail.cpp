@@ -17,7 +17,7 @@ namespace
         switch (m)
         {
             case Mode::tocar:    return "piano";
-            case Mode::bateria:  return "drum";
+            case Mode::instrumentos: return "sliders";
             case Mode::gravar:   return "record";
             case Mode::looper:   return "repeat";
             case Mode::praticar: return "target";

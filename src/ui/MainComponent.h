@@ -18,6 +18,7 @@
 #include "timeline/ProjectEditor.h"
 #include "timeline/ProjectSession.h"
 #include "timeline/WaveformPeaks.h"
+#include "ui/InstrumentsPage.h"
 #include "ui/LevelMeter.h"
 #include "ui/LooperPage.h"
 #include "ui/MappingWindow.h"
@@ -53,7 +54,7 @@ public:
     bool keyPressed (const juce::KeyPress&) override;
     bool keyStateChanged (bool isKeyDown) override;
 
-    void openMappingWindow() { setMode (Mode::bateria); toggleMappingWindow(); } // também via linha de comando: --mapeamento
+    void openMappingWindow() { setMode (Mode::instrumentos); toggleMappingWindow(); } // também via linha de comando: --mapeamento
 
     // Modo do trilho: troca só a página visível (o motor e a gravação não são tocados). Salvo em ui.modo.
     void setMode (Mode);
@@ -98,25 +99,21 @@ private:
     void updateInputCaptions();
     void syncEngineTracks();                // faixas da timeline -> canais de faixa do motor (slot i = faixa i)
     void applyInstrumentRouting (bool retryMidi = false);        // entrada MIDI e mapeamento das faixas de instrumento
-    // Faixa de instrumento que a página Bateria edita: a do seletor "Faixa" (bateria.faixa, por id); se ela não
-    // existe mais, a primeira faixa de instrumento. -1 / nullptr sem faixa de instrumento.
-    int editedSlot() const;
-    const tl::Track* editedTrack() const;
-    juce::String editedPluginName() const;  // nome do plugin dela ("sem plugin")
-    // Provisório (Tasks 4–5 trocam a página Bateria e as telas por instrumentos): canal de instrumento do motor da
-    // faixa no slot (= índice do instrumento dela; -1 sem instrumento) e o da faixa editada.
-    int channelOf (int trackSlot) const;
-    int editedChannel() const { return channelOf (editedSlot()); }
-    juce::String instrumentIdOf (int trackSlot) const;   // id do instrumento da faixa no slot ("" sem instrumento)
-    juce::String editedInstrumentId() const { return instrumentIdOf (editedSlot()); }
+    // Instrumento escolhido na tela Instrumentos (o que o mapeamento, o "testar" e a latência mostrada seguem): o da
+    // escolha salva (instrumentos.selecionado) ou, se não existe mais, o primeiro. nullptr / -1 sem instrumento.
+    juce::String editedInstrumentId() const;
     const tl::Instrument* editedInstrument() const;
-    int pcListenerSlot() const;             // primeira faixa de instrumento que ouve o teclado do PC com "ouvir" (-1)
-    void syncEditedTrack();                 // seletor, perfil, botões, volume e catálogo da página Bateria seguem a faixa
-    void refreshTrackSelector();            // itens do seletor "Faixa" (ou o aviso sem faixa de instrumento)
-    void selectEditedTrack (const juce::String& trackId);   // escolha no seletor (salva em bateria.faixa)
-    void createInstrumentTrack();           // "Faixa › Instrumento" e o botão da página Bateria
+    int editedChannel() const;                          // canal do motor = índice do instrumento
+    // Provisório (Task 5 troca as telas Tocar/Looper/Praticar): canal e id do instrumento da faixa no slot.
+    int channelOf (int trackSlot) const;
+    juce::String instrumentIdOf (int trackSlot) const;
+    const tl::Instrument* pcListener() const;           // instrumento que ouve o teclado do PC com "ouvir" (o escolhido tem preferência)
+    void syncEditedInstrument();                        // perfil ativo do mapeamento, catálogo e botões seguem o instrumento escolhido
+    void onInstrumentSelected (const juce::String& id); // escolha na tela Instrumentos (salva em instrumentos.selecionado)
+    void setInstrumentProfile (const juce::String& id, const juce::String& profile);   // perfil do instrumento (sem desfazer)
+    void createInstrumentTrack();           // "Faixa › Instrumento" da timeline (faixa + instrumento novos)
     void createPlayTrack();                 // botão da tela Tocar: faixa nova com Sons Backbeat, ouvindo
-    void refreshProfileNames();             // relê os perfis do disco (Atualizar e ao mostrar a página Bateria)
+    void refreshProfileNames();             // relê os perfis do disco (Atualizar e ao mostrar a tela Instrumentos)
     void updateCompensationInfo();
     int inputCompensationSamples() const;
     juce::File recordingsDirectory() const;
@@ -180,15 +177,8 @@ private:
     // Inicialização
     void openAudioDevice();
     void applyPreferredAsioSetup();
-    void updateMidiCombo();
-    void applyBateriaLocks();                         // entrada MIDI e Trocar plugin travados ao tocar/gravar
-    void changeInstrument (const juce::String& trackId, const juce::String& path);   // "Trocar instrumento", com desfazer (path: .vst3 ou "builtin:...")
-    // Som do Sons Backbeat escolhido no menu da faixa: faixa já com o Sons carregado = só troca o som (sem desfazer);
-    // senão "Trocar instrumento" para o Sons já com esse som (vence o estado ao vivo guardado no rack).
-    void chooseSonsPreset (const juce::String& trackId, const juce::String& presetId);
-    juce::PopupMenu sonsPresetMenu (int slot, const juce::String& currentPath) const;   // "Sons Backbeat ▸" (ids sonsPresetBaseId + i)
-    juce::String currentSonsPreset (int slot) const;   // som do Sons carregado no slot ("" se não é Sons ou não carregou)
-    static constexpr int sonsPresetBaseId = 30000;
+    void applyInstrumentLocks();                      // mapeamento travado ao gravar; a tela Instrumentos segue o transporte
+    bool mappingAvailable() const;                    // o instrumento escolhido é MIDI e tem um perfil que existe
 
     // Persistência
     void saveDeviceState();
@@ -198,8 +188,6 @@ private:
 
     // Interface
     void showAudioSettings();
-    void choosePluginFile (const juce::String& trackId);
-    void showPluginMenu();                        // VST3 instalados + "Outro arquivo..." + pastas extras
     void addPluginFolder();
     juce::StringArray extraPluginFolders() const; // settings "plugin.pastas"
     void setExtraPluginFolders (const juce::StringArray& folders);
@@ -207,15 +195,9 @@ private:
     tl::LegacyDrumSettings legacyDrumSettings() const;
     juce::String storedStateFor (const juce::File& file) const;
     void onRackChanged();                         // plugin carregou/falhou/saiu: status, botões, cabeçalhos
-    void updatePluginControls();                  // botões do painel Plugin pela faixa editada
     void updateCatalog (bool force = false);      // peças do plugin da faixa editada (SSD5 = .ssd5kit; outros = GM)
-    static constexpr int noProfileId = 10000;     // item "Nenhum" do combo de perfil
-    static constexpr int missingProfileId = 10001;// perfil da faixa que não existe mais (identidade)
     juce::StringArray profileNames;               // cache de profiles.names() (atualizado quando um perfil muda)
     juce::String lastProfileName;                 // perfil ativo antes da última mudança no mapeamento
-    juce::String editedTrackId;                   // escolha do seletor "Faixa" (bateria.faixa)
-    juce::StringArray trackSelectorIds;           // id da faixa de cada item do seletor (id do item = índice + 1)
-    static constexpr int midiPcId = 1000, midiNoneId = 1001, midiMissingId = 1002;   // itens fixos do combo de entrada
     void refreshMidiDevices();
     void refreshOutputPairs();
     void updateDeviceStatus();
@@ -228,7 +210,7 @@ private:
     // Casca do Studio
     void applyModeVisibility();
     std::vector<juce::Component*> pageComponents (Mode);
-    void layoutBateriaPage (juce::Rectangle<int> page);
+    void layoutInstrumentsPage (juce::Rectangle<int> page);
     void layoutGravarPage (juce::Rectangle<int> page);
 
     const bool preview;
@@ -263,25 +245,10 @@ private:
 
     // ---- interface ----
     juce::Label titleLabel, subtitleLabel;
-    juce::TextButton openPluginButton { "Abrir plugin" },
-                     choosePluginButton { "Trocar plugin" }, saveStateButton { "Salvar estado" },
-                     panicButton { L"Pânico" }, refreshMidiButton { "Atualizar" };
-
-    juce::Label deviceHeader, deviceLabel, latencyLabel, perfLabel, pluginHeader;
-    juce::Label midiHeader, midiInputLabel, timingLabel, lastNoteLabel, lastNoteDetail, lastOtherLabel;
-    juce::ComboBox midiCombo, timingCombo;
-    juce::Label trackLabel, noTrackLabel;         // seletor "Faixa" da página Bateria (ou o aviso sem faixa)
-    juce::ComboBox trackCombo;
-    juce::TextButton createTrackButton { "Criar faixa de instrumento" };
-    juce::Label profileLabel;
-    juce::ComboBox profileCombo;
-    juce::TextButton mappingButton { "Mapeamento..." };
-
-    // Volume da faixa editada (o mesmo do cabeçalho na timeline), no painel Plugin da página Bateria.
-    juce::Label drumVolumeLabel;
-    juce::Slider drumVolumeSlider;
-    LevelMeter drumMeter;
-    juce::Rectangle<int> leftColumn, rightColumn, topArea, toolbarArea;
+    juce::Label deviceLabel;                      // status do dispositivo, à direita da barra do topo
+    juce::Label latencyLabel, perfLabel;          // latência e CPU: provisoriamente nas Configurações de áudio (Task 6 arruma)
+    std::unique_ptr<InstrumentsPage> instrumentsPage;   // modo Instrumentos
+    juce::Rectangle<int> toolbarArea;
 
     juce::Label metronomeHeader, signatureLabel, metronomeVolumeLabel;
     juce::Slider metronomeVolumeSlider;
@@ -299,7 +266,7 @@ private:
 
     ModeRail rail;
     std::unique_ptr<TransportBar> transportBar;
-    Mode mode = Mode::bateria;
+    Mode mode = Mode::instrumentos;
 
     // Página Gravar: timeline (o PeakCache vive mais que ela).
     tl::PeakCache peakCache { [this] { if (timeline != nullptr) timeline->markDirty(); } };
@@ -333,7 +300,6 @@ private:
     juce::Array<juce::MidiDeviceInfo> midiDevices;
     juce::Array<int> outputPairStarts;
     int timerTicks = 0;
-    float noteFlash = 0.0f;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (MainComponent)
 };

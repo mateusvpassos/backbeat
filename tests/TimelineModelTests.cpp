@@ -512,7 +512,7 @@ public:
             findTrack (p, in)->armed = true;
             expect (setTrackSource (p, in, Source{}));
             expect (! findTrack (p, in)->armed && findTrack (p, in)->instrumentId.isEmpty());
-            expectEquals ((int) p.instruments.size(), 1, "instrumento sem faixa sai");
+            expectEquals ((int) p.instruments.size(), 2, "instrumento sem faixa fica (a tela Instrumentos o gerencia)");
             expect (! setTrackMonitor (p, in, true), "sem instrumento");
             expect (setTrackSource (p, in, appSource ("spotify.exe")));
             expect (trackSource (p, *findTrack (p, in)) == appSource ("spotify.exe") && ! trackMonitor (p, *findTrack (p, in)));
@@ -578,8 +578,9 @@ public:
                 expect (addTrack (full, inputSource (0), "x").isNotEmpty());
             expectEquals ((int) full.instruments.size(), 16);
             removeTrack (full, full.tracks[0].id);
-            expect (addTrack (full, inputSource (1), "y").isNotEmpty(), "instrumento sem faixa da lugar ao novo");
+            expect (addTrack (full, inputSource (1), "y").isEmpty(), "instrumento sem faixa continua no projeto: limite de 16");
             expectEquals ((int) full.instruments.size(), 16);
+            expect (addTrack (full, Source{}, "livre").isNotEmpty(), "faixa sem origem nao usa instrumento");
 
             Project busy;   // addTrack que falha nao muda o projeto
             for (int i = 0; i < maxTracks; ++i)
@@ -607,10 +608,13 @@ public:
             expect (ed.setInstrumentProfile (id, "Nexus"));
             expect (ed.renameInstrumentProfile ("Nexus", "Nexus 2"));
             expect (ed.setMidiInputId (id, "new"));
+            expect (ed.setEffectBypass (id, 0, true) && ! ed.setEffectBypass (id, 0, true));
+            expect (! ed.setEffectBypass (id, 3, true) && ! ed.setEffectBypass ("nao", 0, true));
             expect (ed.undo());
             const auto* i = findInstrument (ed.project(), id);
             expect (i->name == "Bateria");
             expect (i->plugin.stateBase64 == "U1RB" && i->effects[0].stateBase64 == "RUZY" && i->profile == "Nexus 2");
+            expect (i->effects[0].bypass, "bypass fica fora do desfazer");
         }
 
         beginTest ("loadProject marca arquivo ausente");

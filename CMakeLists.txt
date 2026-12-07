@@ -112,6 +112,8 @@ target_sources(Backbeat PRIVATE
     src/ui/PracticeCalibration.cpp
     src/ui/RangeWizard.cpp
     src/ui/PracticeWidgets.cpp
+    src/ui/InstrumentCard.cpp
+    src/ui/InstrumentsPage.cpp
     src/ui/LoopCard.cpp
     src/ui/LooperPage.cpp
     src/ui/Knob.cpp

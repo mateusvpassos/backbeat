@@ -28,6 +28,7 @@ public:
 
     void setKit (Kit);   // vale no próximo note-on (pede as amostras se o kit usa)
     Kit getKit() const;
+    static juce::String kitStateBase64 (Kit);   // estado salvo de um kit (para escolher o kit antes de o plugin carregar)
 
     void seedRandom (std::uint32_t seed);   // teste: torna a variação de taxa e o ruído reproduzíveis
     int getActiveVoiceCount() const noexcept { return activeVoices.load (std::memory_order_relaxed); }

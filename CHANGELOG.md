@@ -5,6 +5,8 @@ Mudanças de cada versão do Backbeat. Formato baseado em [Keep a Changelog](htt
 ## [Não lançado]
 
 ### Adicionado
+- **Tela Instrumentos (`Ctrl+2`)** no lugar da página Bateria: lista de instrumentos do projeto, cada um com nome (duplo clique renomeia), entrada (MIDI, entrada da interface ou programa), instrumento (Sons Backbeat com som, Bateria Backbeat com kit, qualquer VST3), perfil de mapeamento, cadeia de até 8 efeitos (ligar/desligar, abrir, subir, descer, remover), volume, ouvir e medidor. Embaixo, os pads de teste e o "bata num pad" aparecem só para instrumentos de bateria. Adicionar, remover (confirma se faixas usam), renomear, trocar entrada ou plugin e mexer nos efeitos têm desfazer (`Ctrl+Z`/`Ctrl+Y`); tudo travado enquanto toca ou grava. Instrumento sem faixa continua no projeto.
+- Gravar recusa começar se o plugin ou efeito de um instrumento armado ainda está carregando, e avisa quando um plugin falhou; ao gravar o rack também mantém o instrumento (não só os efeitos) como estava.
 - **Sons Backbeat direto no menu da faixa:** Instrumento ▸ Sons Backbeat ▸ (e o Trocar plugin da página Bateria) lista as categorias e os 27 sons; escolher um som numa faixa que já usa o Sons só troca o som, em outra faixa é um "Trocar instrumento" (com desfazer) que já abre o Sons nesse som. A legenda da faixa mostra o som (ex.: "Sons Backbeat · Piano elétrico").
 - **Knobs do teclado MIDI em qualquer tela:** CC70–77 do dispositivo da faixa da tela Tocar (ex.: os 8 knobs do AMW Master25) mexem em Volume, Filtro, Ressonância, Ataque, Release, Reverb, Delay e Vibrato mesmo com outra tela aberta; sem faixa escolhida, vale a primeira faixa de instrumento daquele dispositivo.
 - **Pads do teclado MIDI na tela Tocar:** notas do canal 10 do teclado da faixa tocam os pads da tela no modo atual (Bateria, Acordes ou Funções); a primeira batida de cada pad liga a nota ao próximo pad livre (**Reaprender** recomeça). Com **Pads do teclado MIDI** ligado, o instrumento não recebe essas notas direto (sem som duplo).
@@ -63,6 +65,8 @@ Mudanças de cada versão do Backbeat. Formato baseado em [Keep a Changelog](htt
 Versão de uso pessoal, publicada como código aberto em 2026-11-11.
 
 ### Adicionado
+- **Tela Instrumentos (`Ctrl+2`)** no lugar da página Bateria: lista de instrumentos do projeto, cada um com nome (duplo clique renomeia), entrada (MIDI, entrada da interface ou programa), instrumento (Sons Backbeat com som, Bateria Backbeat com kit, qualquer VST3), perfil de mapeamento, cadeia de até 8 efeitos (ligar/desligar, abrir, subir, descer, remover), volume, ouvir e medidor. Embaixo, os pads de teste e o "bata num pad" aparecem só para instrumentos de bateria. Adicionar, remover (confirma se faixas usam), renomear, trocar entrada ou plugin e mexer nos efeitos têm desfazer (`Ctrl+Z`/`Ctrl+Y`); tudo travado enquanto toca ou grava. Instrumento sem faixa continua no projeto.
+- Gravar recusa começar se o plugin ou efeito de um instrumento armado ainda está carregando, e avisa quando um plugin falhou; ao gravar o rack também mantém o instrumento (não só os efeitos) como estava.
 - Host de VST3 com ASIO: toca a bateria eletrônica (MIDI) num plugin de bateria (feito para o SSD5, aceita qualquer VST3), com estado salvo por plugin.
 - Mapeamento de pads, curva de força, pedal do chimbal e teclas do PC (com atalhos globais), em perfis.
 - Gravação sincronizada amostra a amostra: `bateria.mid`, `bateria.wav`, entradas da interface e `chrome.wav`.
