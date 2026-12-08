@@ -31,9 +31,17 @@ namespace
         if ((int) p.tracks.size() >= maxTracks)
             return {};
         const auto name = sourceDefaultName (source);
+        // MIDI: reaproveita só se há exatamente um instrumento MIDI (senão a origem é ambígua).
+        const Instrument* reuse = nullptr;
+        int matches = 0;
         for (const auto& inst : p.instruments)
             if (sameOrigin (sourceOf (inst.input), source))
-                return addTrack (p, inst.id, name);
+            {
+                reuse = reuse != nullptr ? reuse : &inst;
+                ++matches;
+            }
+        if (reuse != nullptr && (source.kind != SourceKind::instrument || matches == 1))
+            return addTrack (p, reuse->id, name);
         if ((int) p.instruments.size() >= maxInstruments)
             return {};
         return addTrack (p, addInstrument (p, inputOf (source), name), name);

@@ -1988,6 +1988,7 @@ void MainComponent::syncEngineTracks()
             {
                 engine.setInstrumentInput (c, {});
                 engine.setInstrumentMonitor (c, false);
+                engine.setInstrumentMidiInput (c, -1);
                 channelInstrumentIds[(size_t) c] = id;
             }
         }

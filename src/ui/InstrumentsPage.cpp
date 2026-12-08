@@ -284,7 +284,7 @@ InstrumentCardView InstrumentsPage::makeView (const tl::Instrument& inst, int in
     v.selected = inst.id == selectedId();
     v.canMoveUp = index > 0;
     v.canMoveDown = index + 1 < (int) ctx.editor.project().instruments.size();
-    v.structureLocked = ctx.transportIdle && ! ctx.transportIdle();
+    v.structureLocked = (ctx.transportIdle && ! ctx.transportIdle()) || (ctx.recordingLocked && ctx.recordingLocked());   // inclui take do looper
     v.profileLocked = ctx.recordingLocked && ctx.recordingLocked();
     return v;
 }
@@ -345,9 +345,9 @@ void InstrumentsPage::refresh()
         cards[(size_t) i]->update (makeView (p.instruments[(size_t) i], i, names));
     }
     infoLabel.setText (instrumentCountText (count), juce::dontSendNotification);
-    const bool idle = ! ctx.transportIdle || ctx.transportIdle();
+    const bool idle = (! ctx.transportIdle || ctx.transportIdle()) && ! (ctx.recordingLocked && ctx.recordingLocked());
     addButton.setEnabled (idle && count < tl::maxInstruments);
-    addButton.setTooltip (! idle ? juce::String (L"Pare a reprodução ou a gravação para adicionar")
+    addButton.setTooltip (! idle ? juce::String (L"Pare a reprodução, a gravação ou o take do looper para adicionar")
                           : count >= tl::maxInstruments ? juce::String (L"Limite de 16 instrumentos")
                           : juce::String (L"Adicionar um instrumento: MIDI (teclado, pads), entrada da interface ou programa"));
     updateDrumArea();
@@ -428,8 +428,8 @@ void InstrumentsPage::tick()
 {
     if (! isVisible())
         return;
-    const bool locked = ctx.transportIdle && ! ctx.transportIdle();
-    const bool recLocked = ctx.recordingLocked && ctx.recordingLocked();
+    const bool recLocked = ctx.recordingLocked && ctx.recordingLocked();   // gravando ou take do looper
+    const bool locked = (ctx.transportIdle && ! ctx.transportIdle()) || recLocked;
     if (locked != lastLocked || recLocked != lastRecordingLocked)   // tocar/gravar: trava ou destrava os controles
     {
         lastLocked = locked;
@@ -562,10 +562,10 @@ void InstrumentsPage::paint (juce::Graphics& g)
 
 bool InstrumentsPage::requireIdle (const juce::String& what)
 {
-    if (! ctx.transportIdle || ctx.transportIdle())
+    if ((! ctx.transportIdle || ctx.transportIdle()) && ! (ctx.recordingLocked && ctx.recordingLocked()))
         return true;
     if (ctx.setStatus)
-        ctx.setStatus (L"Pare a reprodução ou a gravação para " + what + ".", true);
+        ctx.setStatus (L"Pare a reprodução, a gravação ou o take do looper para " + what + ".", true);
     return false;
 }
 
