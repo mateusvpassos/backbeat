@@ -214,7 +214,7 @@ juce::String removeInstrumentMessage (const juce::String& name, const juce::Stri
     if (users.isEmpty())
         return L"Remover o instrumento \"" + name + L"\"? Dá para desfazer com Ctrl+Z.";
     return L"\"" + name + L"\" é usado por: " + users.joinIntoString (", ")
-         + L". As faixas ficam sem origem (e desarmadas). Dá para desfazer com Ctrl+Z.";
+         + L". As faixas ficam sem instrumento (e desarmadas). Dá para desfazer com Ctrl+Z.";
 }
 
 juce::String instrumentCountText (int count)

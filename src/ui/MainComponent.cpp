@@ -131,11 +131,13 @@ MainComponent::MainComponent (bool previewOnly)
 
     styleCaption (statusLabel, {});
 
-    // Latência, CPU e metrônomo (compasso, Tap, volume) ficam, até a Task 6, no diálogo das Configurações de áudio.
+    // Compasso, Tap e volume do clique moram no menu do botão Metrônomo (showMetronomeSettings).
     styleCaption (signatureLabel, "Compasso");
     styleCaption (metronomeVolumeLabel, "Volume do clique");
     exportButton.setTooltip (L"Junta as faixas da timeline em mixagem.wav na pasta do projeto (volume, mudo e solo das faixas)");
     aboutButton.getProperties().set ("variant", "ghost");
+    aboutButton.setButtonText ({});
+    aboutButton.setTooltip (L"Sobre o Backbeat Studio");
 
     for (auto* c : std::initializer_list<juce::Component*> {
              &titleLabel, &subtitleLabel, &deviceLabel, &statusLabel, &exportButton, &aboutButton,
@@ -154,7 +156,7 @@ MainComponent::MainComponent (bool previewOnly)
     pageInfo.setColour (juce::Label::textColourId, theme::dim);
     exportButton.getProperties().set ("variant", "primary");
     projectButton.setTooltip (L"Novo, abrir, abrir take antigo, abrir a pasta do projeto");
-    addTrackButton.setTooltip (L"Nova faixa: escolha o instrumento (o que ela grava) ou sem origem");
+    addTrackButton.setTooltip (L"Nova faixa: escolha o instrumento (o que ela grava) ou sem instrumento");
     importButton.setTooltip (L"Importar arquivos de áudio no cursor (ou solte os arquivos na timeline)");
     projectButton.onClick  = [this] { showProjectMenu(); };
     addTrackButton.onClick = [this] { showAddTrackMenu(); };
@@ -165,7 +167,8 @@ MainComponent::MainComponent (bool previewOnly)
     timeline->getPlayhead     = [this] { return engine.getPlayhead(); };
     timeline->onSeek          = [this] (tl::SamplePos pos) { seekTo (pos); };
     timeline->onFilesDropped  = [this] (const juce::StringArray& files) { importAudio (files); };
-    timeline->onNewInstrument = [this] (const juce::String&) { showNewInstrument(); };
+    timeline->onNewInstrument = [this] (const juce::String& trackId) { showNewInstrument (trackId); };
+    timeline->instrumentProblem = [this] (const tl::Instrument& inst) { return instrumentProblem (inst); };
     timeline->onGainPreview   = [this] (int index, double db)
     {
         if (juce::isPositiveAndBelow (index, tl::maxTracks))
@@ -255,6 +258,12 @@ MainComponent::MainComponent (bool previewOnly)
     instrumentsContext.askApp = [this] (std::function<void (const juce::String&)> onChosen)
     {
         askOtherApp ([onChosen] (const tl::Source& s) { onChosen (s.appExe); });
+    };
+    instrumentsContext.added = [this] (const juce::String& id)
+    {
+        const auto trackId = std::exchange (newInstrumentForTrack, juce::String());
+        if (trackId.isNotEmpty() && transportIdle())
+            projectEditor.apply (L"Trocar instrumento", [&] (tl::Project& p) { return tl::setTrackInstrument (p, trackId, id); });
     };
     instrumentsContext.selected = [this] (const juce::String& id) { onInstrumentSelected (id); };
     instrumentsContext.setProfile = [this] (const juce::String& id, const juce::String& name) { setInstrumentProfile (id, name); };
@@ -563,7 +572,7 @@ std::unique_ptr<juce::Component> MainComponent::createAudioSettingsPanel()
     // destrutor do Component os solta sem apagar).
     struct Panel final : public juce::Component, private juce::ComponentListener
     {
-        const int width = 680, bottomHeight = 320;   // seção de baixo: 24 + latência/metrônomo (96) + colunas + 16
+        const int width = 680, bottomHeight = 292;   // seção de baixo: 24 + latência/CPU (42) + 16 + colunas + 16
 
         Panel (juce::AudioDeviceManager& dm, MainComponent& o)
             : owner (o), selector (dm, 0, 8, 2, 8, false, false, false, false)
@@ -572,8 +581,7 @@ std::unique_ptr<juce::Component> MainComponent::createAudioSettingsPanel()
             for (auto* c : std::initializer_list<juce::Component*> {
                      &o.outputPairLabel, &o.outputCombo, &o.compensationLabel, &o.compensationSlider, &o.compensationInfo,
                      &o.captureHeader, &o.captureStatusLabel, &o.captureTipLabel,
-                     &o.latencyLabel, &o.perfLabel, &o.signatureLabel, &o.signatureCombo, &o.tapButton,
-                     &o.metronomeVolumeLabel, &o.metronomeVolumeSlider })
+                     &o.latencyLabel, &o.perfLabel })
                 addAndMakeVisible (c);
             // O seletor do JUCE ajusta a própria altura ao conteúdo (driver, canais): o painel acompanha.
             selector.setSize (width, 360);
@@ -602,17 +610,6 @@ std::unique_ptr<juce::Component> MainComponent::createAudioSettingsPanel()
             auto r = getLocalBounds().withTop (selector.getBottom()).withTrimmedTop (24).reduced (24, 0).withTrimmedBottom (16);
             owner.latencyLabel.setBounds (r.removeFromTop (22));
             owner.perfLabel.setBounds (r.removeFromTop (20));
-            r.removeFromTop (10);
-            {
-                auto row = r.removeFromTop (28);   // metrônomo: compasso, Tap e volume do clique
-                owner.signatureLabel.setBounds (row.removeFromLeft (70));
-                owner.signatureCombo.setBounds (row.removeFromLeft (80));
-                row.removeFromLeft (8);
-                owner.tapButton.setBounds (row.removeFromLeft (64));
-                row.removeFromLeft (24);
-                owner.metronomeVolumeLabel.setBounds (row.removeFromLeft (110));
-                owner.metronomeVolumeSlider.setBounds (row);
-            }
             r.removeFromTop (16);
             const int colW = (r.getWidth() - 32) / 2;
             auto left = r.removeFromLeft (colW);
@@ -641,6 +638,70 @@ std::unique_ptr<juce::Component> MainComponent::createAudioSettingsPanel()
     updateCaptureStatus();
     updateCompensationInfo();
     return std::make_unique<Panel> (deviceManager, *this);
+}
+
+// Por que o instrumento não soa/grava agora (vazio = usável): alimenta o nome em vermelho no cabeçalho da faixa.
+juce::String MainComponent::instrumentProblem (const tl::Instrument& inst) const
+{
+    if (preview)
+        return {};
+    switch (inst.input.kind)
+    {
+        case tl::InputKind::midi:
+        {
+            if (inst.plugin.path.isNotEmpty())
+            {
+                const auto error = rack.loadError (inst.id);
+                if (error.isNotEmpty())
+                    return L"Plugin com erro: " + error;
+                if (! rack.isLoaded (inst.id))
+                    return L"Plugin não carregado: " + pluginDisplayName (inst.plugin.path);
+            }
+            if (inst.input.midiInput.isNotEmpty() && inst.input.midiInput != "pc" && ! midiRouter.isOpen (inst.input.midiInput))
+                return L"Dispositivo MIDI desconectado (ligue e clique em Atualizar na tela Instrumentos)";
+            return {};
+        }
+        case tl::InputKind::app:
+            return appCaptures.isCapturing (inst.input.appExe) ? juce::String() : juce::String (L"Programa sem captura ativa");
+        case tl::InputKind::audio:
+            return sourceAvailable (tl::sourceOf (inst.input), inputChannelNames(), true, true)
+                       ? juce::String() : juce::String (L"Canal de entrada indisponível no dispositivo atual (Configurações de áudio)");
+        case tl::InputKind::none: break;
+    }
+    return {};
+}
+
+void MainComponent::showMetronomeSettings (juce::Component& anchor)
+{
+    // Os widgets são do MainComponent: o conteúdo só os empresta (o destrutor do Component não os apaga).
+    struct Content final : public juce::Component
+    {
+        explicit Content (MainComponent& o) : owner (o)
+        {
+            for (auto* c : std::initializer_list<juce::Component*> {
+                     &o.signatureLabel, &o.signatureCombo, &o.tapButton, &o.metronomeVolumeLabel, &o.metronomeVolumeSlider })
+                addAndMakeVisible (c);
+            setSize (300, 104);
+        }
+
+        void resized() override
+        {
+            auto r = getLocalBounds().reduced (14);
+            auto row = r.removeFromTop (28);   // compasso + Tap
+            owner.signatureLabel.setBounds (row.removeFromLeft (70));
+            owner.signatureCombo.setBounds (row.removeFromLeft (84));
+            row.removeFromLeft (12);
+            owner.tapButton.setBounds (row.removeFromLeft (64));
+            r.removeFromTop (12);
+            owner.metronomeVolumeLabel.setBounds (r.removeFromTop (18));
+            r.removeFromTop (2);
+            owner.metronomeVolumeSlider.setBounds (r.removeFromTop (22));
+        }
+
+        MainComponent& owner;
+    };
+
+    juce::CallOutBox::launchAsynchronously (std::make_unique<Content> (*this), anchor.getScreenBounds(), nullptr);
 }
 
 void MainComponent::changeListenerCallback (juce::ChangeBroadcaster* source)
@@ -1080,6 +1141,8 @@ void MainComponent::resized()
         const int titleW = juce::roundToInt (juce::GlyphArrangement::getStringWidth (titleLabel.getFont(), titleLabel.getText())) + 12;
         titleLabel.setBounds (top.removeFromLeft (titleW));
         top.removeFromLeft (14); // "·" desenhado no paint
+        aboutButton.setBounds (top.removeFromRight (30).withSizeKeepingCentre (30, 28));   // ⓘ: Sobre, em todas as telas
+        top.removeFromRight (8);
         deviceLabel.setBounds (top.removeFromRight (top.getWidth() / 2));
         top.removeFromRight (16);
         subtitleLabel.setBounds (top);
@@ -1099,7 +1162,7 @@ void MainComponent::resized()
     area.removeFromBottom (12);
 
     // As duas páginas têm posição sempre calculada; só a do modo ativo fica visível.
-    layoutInstrumentsPage (area);
+    layoutInstrumentsPage (gravarArea.reduced (16, 0).withTrimmedBottom (12));   // barra da página na mesma posição da Gravar
     layoutGravarPage (gravarArea);
     if (playPage != nullptr)
         playPage->setBounds (area);
@@ -1111,9 +1174,6 @@ void MainComponent::resized()
 
 void MainComponent::layoutInstrumentsPage (juce::Rectangle<int> page)
 {
-    // rodapé da página: Sobre
-    aboutButton.setBounds (page.removeFromBottom (28).removeFromLeft (buttonWidth (aboutButton)));
-    page.removeFromBottom (12);
     if (instrumentsPage != nullptr)
         instrumentsPage->setBounds (page);
 }
@@ -1144,7 +1204,7 @@ void MainComponent::layoutGravarPage (juce::Rectangle<int> page)
 std::vector<juce::Component*> MainComponent::pageComponents (Mode m)
 {
     if (m == Mode::instrumentos)
-        return { instrumentsPage.get(), &aboutButton };
+        return { instrumentsPage.get() };
 
     if (m == Mode::gravar)
         return { &pageTitle, &pageInfo, &projectButton, &addTrackButton, &importButton, &exportButton, timeline.get() };
@@ -1177,6 +1237,8 @@ void MainComponent::setMode (Mode m)
 
     if (mode == Mode::looper && m != Mode::looper)
         looperSession.cancelTrim();   // aparar não sobrevive à saída da tela
+    if (m != Mode::instrumentos)
+        newInstrumentForTrack = {};   // saiu da tela sem criar: o pedido da faixa caduca
     mode = m;
     releaseHeldKeys();   // teclas do perfil seguradas (a tela Tocar tem o próprio mapa de teclas)
     settings.set ("ui", "modo", modeId (m));
@@ -2039,7 +2101,7 @@ void MainComponent::setInstrumentProfile (const juce::String& id, const juce::St
 }
 
 // "Novo instrumento..." do cabeçalho da faixa: leva à tela Instrumentos com o menu de adicionar aberto.
-void MainComponent::showNewInstrument()
+void MainComponent::showNewInstrument (const juce::String& forTrackId)
 {
     if (! transportIdle())
     {
@@ -2049,6 +2111,7 @@ void MainComponent::showNewInstrument()
     if (! ensureProject() || instrumentsPage == nullptr)
         return;
     setMode (Mode::instrumentos);
+    newInstrumentForTrack = forTrackId;   // setMode já limpou o pedido anterior
     instrumentsPage->openAddMenu();
 }
 
@@ -2484,7 +2547,7 @@ void MainComponent::showProjectMenu()
     });
 }
 
-// "Faixa": nova faixa com um instrumento do projeto (ou sem origem, para clipes importados).
+// "Faixa": nova faixa com um instrumento do projeto (ou sem instrumento, para clipes importados).
 void MainComponent::showAddTrackMenu()
 {
     if (! transportIdle())
@@ -2492,10 +2555,8 @@ void MainComponent::showAddTrackMenu()
         setStatus (L"Pare a reprodução ou a gravação para criar uma faixa.", true);
         return;
     }
-    if (! ensureProject())
-        return;
 
-    constexpr int none = 1000, create = 1001;
+    constexpr int none = 1000, create = 1001;   // o projeto só é criado depois da escolha (fechar o menu não cria pasta)
     const auto& instruments = projectEditor.project().instruments;
     juce::PopupMenu menu;
     std::vector<juce::String> ids;
@@ -2506,13 +2567,13 @@ void MainComponent::showAddTrackMenu()
     }
     if (! ids.empty())
         menu.addSeparator();
-    menu.addItem (none, L"Sem origem");
+    menu.addItem (none, L"Sem instrumento");
     menu.addItem (create, L"Novo instrumento...");
 
     juce::Component::SafePointer<MainComponent> safe (this);
     menu.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (&addTrackButton), [safe, ids = std::move (ids)] (int id)
     {
-        if (safe == nullptr || id <= 0 || ! safe->transportIdle())
+        if (safe == nullptr || id <= 0 || ! safe->transportIdle() || ! safe->ensureProject())
             return;
         if (id == create)
         {

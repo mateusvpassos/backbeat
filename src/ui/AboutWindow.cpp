@@ -89,7 +89,7 @@ namespace
             g.setColour (theme::muted);
             g.setFont (theme::font (13.0f));
             g.drawText (juce::String (L"versão ") + JUCE_APPLICATION_VERSION_STRING
-                            + L" · app de música: bateria, gravação e, nas próximas fases, teclado, looper e prática",
+                            + L" · app de música: instrumentos, gravação, looper e prática",
                         head, juce::Justification::topLeft);
 
             area.removeFromTop (22);

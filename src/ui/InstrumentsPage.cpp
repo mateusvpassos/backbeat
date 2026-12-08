@@ -656,6 +656,8 @@ void InstrumentsPage::addInstrument (const tl::InstrumentInput& in)
         return;
     }
     ctx.editor.dispatchPendingMessages();   // abre a entrada agora
+    if (ctx.added)
+        ctx.added (id);
     select (id);
     if (ctx.setStatus)
         ctx.setStatus (in.kind == tl::InputKind::midi ? L"Instrumento criado: escolha o instrumento (plugin) e ligue Ouvir."

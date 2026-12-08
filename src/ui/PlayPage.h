@@ -68,6 +68,7 @@ private:
     int channelOfInstrument (const juce::String& id) const;             // -1 = não existe (ou não é MIDI)
     const tl::Instrument* instrumentById (const juce::String& id) const;
     void migrateTrackSettings();
+    bool trackSettingsMigrated = false;   // roda uma vez por sessão (as chaves antigas são zeradas)
     int mainSlot() const { return channelOfInstrument (instrId); }
     int padSlot() const { return channelOfInstrument (padsInstrId); }
     int channelOf (int slot) const;                 // slot válido = canal; senão -1

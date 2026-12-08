@@ -38,6 +38,7 @@ struct InstrumentsContext
     std::function<void (const juce::StringArray&)> setExtraPluginFolders;
     std::function<void()> addPluginFolder;
     std::function<void (std::function<void (const juce::String& exe)>)> askApp;   // pergunta o .exe de um programa
+    std::function<void (const juce::String& id)> added;         // instrumento criado pela tela (a timeline o atribui à faixa)
     std::function<void (const juce::String& id)> selected;      // o instrumento escolhido mudou (mapeamento, "testar")
     std::function<void (const juce::String& id, const juce::String& profile)> setProfile;
     std::function<void (const juce::String& id)> openMapping;

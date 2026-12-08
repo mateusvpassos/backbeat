@@ -113,6 +113,14 @@ public:
     }
 
     std::function<void()> onAdd;
+    void setHint (const juce::String& text)
+    {
+        if (add.hint != text)
+        {
+            add.hint = text;
+            add.repaint();
+        }
+    }
 
 private:
     class AddCard final : public juce::Component
@@ -139,6 +147,12 @@ private:
             g.setColour (c);
             g.setFont (theme::font (13.0f, theme::Weight::medium));
             g.drawText ("Loop", getLocalBounds().withTrimmedTop (getHeight() / 2), juce::Justification::centredTop);
+            if (hint.isNotEmpty())
+            {
+                g.setColour (theme::dim);
+                g.setFont (theme::font (11.5f));
+                g.drawFittedText (hint, getLocalBounds().reduced (24, 0).withTrimmedTop (getHeight() / 2 + 22), juce::Justification::centredTop, 3);
+            }
         }
         void mouseEnter (const juce::MouseEvent&) override { hover = true; repaint(); }
         void mouseExit (const juce::MouseEvent&) override { hover = false; repaint(); }
@@ -148,6 +162,7 @@ private:
                 onClick();
         }
         std::function<void()> onClick;
+        juce::String hint;
         bool hover = false;
     };
 
@@ -336,6 +351,7 @@ void LooperPage::resized()
 {
     barHeight = layoutBar (getWidth(), true);
     viewport.setBounds (1, barHeight + 1, getWidth() - 2, getHeight() - barHeight - 2);
+    grid->setHint (ctx.editor.project().instruments.empty() ? juce::String (L"Crie um instrumento na tela Instrumentos (Ctrl+2) para gravar.") : juce::String());
     grid->layout (viewport.getMaximumVisibleWidth(), cards, (int) cards.size() < looper::LooperSession::maxLoops);
 }
 
@@ -415,6 +431,7 @@ void LooperPage::rebuildCards (int count)
         cards.push_back (std::move (card));
         peakSignatures.emplace_back();
     }
+    grid->setHint (ctx.editor.project().instruments.empty() ? juce::String (L"Crie um instrumento na tela Instrumentos (Ctrl+2) para gravar.") : juce::String());
     grid->layout (viewport.getMaximumVisibleWidth(), cards, (int) cards.size() < looper::LooperSession::maxLoops);
 }
 
@@ -481,7 +498,7 @@ void LooperPage::pressLoop (int i)
             ok = ok || (inst.id == info.sourceInstrumentId && inst.input.kind != tl::InputKind::none);
         if (! ok)
         {
-            ctx.setStatus (L"Escolha o instrumento de origem do loop (crie um na tela Instrumentos, Ctrl+2).", true);
+            ctx.setStatus (L"Escolha o instrumento do loop (crie um na tela Instrumentos, Ctrl+2).", true);
             return;
         }
     }

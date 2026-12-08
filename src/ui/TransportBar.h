@@ -39,6 +39,7 @@ public:
     virtual void setMetronomeOn (bool) = 0;
     virtual void setCountInBars (int) = 0;
     virtual void setLoopOn (bool) = 0;
+    virtual void showMetronomeSettings (juce::Component& anchor) = 0;   // compasso, Tap e volume do clique
     virtual void setMasterGainDb (double db, bool commit) = 0;   // commit = soltou o slider (salvar)
 };
 
@@ -71,7 +72,7 @@ public:
 private:
     TransportControl& control;
 
-    juce::TextButton rewindButton, playButton, recordButton, loopButton, metronomeButton;
+    juce::TextButton rewindButton, playButton, recordButton, loopButton, metronomeButton, metronomeMenuButton;
     juce::Label clockLabel, barLabel, bpmLabel, signatureLabel, countInLabel;
     FocusWheelSlider bpmField;
     juce::Slider masterSlider;      // volume master, ao lado do medidor de saída

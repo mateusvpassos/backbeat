@@ -218,7 +218,7 @@ PlayPage::PlayPage (PlayContext context) : ctx (std::move (context))
     instrLabel.setColour (juce::Label::textColourId, theme::muted);
     theme::body (warnLabel);
     warnLabel.setColour (juce::Label::textColourId, theme::warn);
-    theme::body (noInstrLabel, L"Nenhum instrumento MIDI no projeto.");
+    theme::body (noInstrLabel, L"Nenhum instrumento MIDI no projeto (tela Instrumentos).");
     noInstrLabel.setColour (juce::Label::textColourId, theme::muted);
     createInstrButton.getProperties().set ("variant", "primary");
     createInstrButton.setTooltip (L"Cria um instrumento com o Sons Backbeat, já ouvindo");
@@ -504,8 +504,9 @@ void PlayPage::visibilityChanged()
 void PlayPage::migrateTrackSettings()
 {
     const auto& project = ctx.editor.project();
-    if (project.tracks.empty())
+    if (trackSettingsMigrated || project.tracks.empty())
         return;
+    trackSettingsMigrated = true;
     bool migrated = false;
     for (const auto& [oldKey, newKey] : { std::pair { "faixa", "instrumento" }, std::pair { "faixaPads", "instrumentoPads" } })
     {
@@ -672,6 +673,14 @@ void PlayPage::refresh()
     instrCombo.setVisible (hasInstrument);
     noInstrLabel.setVisible (! hasInstrument);
     createInstrButton.setVisible (! hasInstrument);
+    // Sem modo salvo, os pads começam pelo tipo do instrumento tocado (Bateria se for de bateria, senão Acordes).
+    if (! padModeChosen)
+    {
+        const auto* inst = main != nullptr ? instrumentById (instrId) : nullptr;
+        padMode = inst != nullptr ? play::initialPadMode (*inst) : PadMode::acordes;
+        for (int i = 0; i < 3; ++i)
+            modeButtons[(size_t) i].setToggleState (i == (int) padMode, juce::dontSendNotification);
+    }
     // Aviso: o instrumento tocado, ou o dos pads (modo Bateria), com "ouvir" desligado não soa.
     const auto* padsItem = find (padsInstrId);
     juce::String warnText;
@@ -686,14 +695,6 @@ void PlayPage::refresh()
         warnText = L"\"Ouvir\" desligado no instrumento dos pads: " + padsItem->name + L" não soa.";
         listenInstrId = padsItem->id;
     }
-    // Sem modo salvo, os pads começam pelo tipo do instrumento tocado (Bateria se for de bateria, senão Acordes).
-    if (! padModeChosen && main != nullptr)
-        if (const auto* inst = instrumentById (instrId))
-        {
-            padMode = play::initialPadMode (*inst);
-            for (int i = 0; i < 3; ++i)
-                modeButtons[(size_t) i].setToggleState (i == (int) padMode, juce::dontSendNotification);
-        }
     warnLabel.setVisible (warnText.isNotEmpty());
     listenButton.setVisible (warnText.isNotEmpty());
     if (warnLabel.getText() != warnText)
@@ -1405,8 +1406,8 @@ void PlayPage::paint (juce::Graphics& g)
 void PlayPage::layoutPadControls()
 {
     const bool drums = padMode == PadMode::bateria, chords = padMode == PadMode::acordes;
-    padInstrLabel.setVisible (drums);
-    padInstrCombo.setVisible (drums);
+    padInstrLabel.setVisible (drums && hasInstrument);
+    padInstrCombo.setVisible (drums && hasInstrument);
     const auto* padInstr = instrumentById (padsInstrId);
     kitCombo.setVisible (drums && padInstr != nullptr && padInstr->plugin.path == builtin::bateria);   // kit só na Bateria Backbeat
     keyLabel.setVisible (chords);

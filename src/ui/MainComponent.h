@@ -69,6 +69,7 @@ public:
     void setMetronomeOn (bool) override;
     void setCountInBars (int) override;
     void setLoopOn (bool) override;
+    void showMetronomeSettings (juce::Component& anchor) override;
     void setMasterGainDb (double db, bool commit) override;
 
     // Abre um projeto (Projeto › Abrir; no --shot, --projeto=<pasta>, só leitura).
@@ -109,7 +110,9 @@ private:
     void syncEditedInstrument();                        // perfil ativo do mapeamento, catálogo e botões seguem o instrumento escolhido
     void onInstrumentSelected (const juce::String& id); // escolha na tela Instrumentos (salva em instrumentos.selecionado)
     void setInstrumentProfile (const juce::String& id, const juce::String& profile);   // perfil do instrumento (sem desfazer)
-    void showNewInstrument();               // "Novo instrumento..." (timeline): tela Instrumentos com o menu de adicionar
+    juce::String instrumentProblem (const tl::Instrument&) const;
+    void showNewInstrument (const juce::String& forTrackId = {});   // "Novo instrumento...": tela Instrumentos com o menu de adicionar; o novo vai para a faixa
+    juce::String newInstrumentForTrack;     // faixa que recebe o instrumento criado pela tela Instrumentos
     void createPlayInstrument();            // botão das telas Tocar/Praticar: instrumento novo com Sons Backbeat, ouvindo
     void refreshProfileNames();             // relê os perfis do disco (Atualizar e ao mostrar a tela Instrumentos)
     void updateCompensationInfo();

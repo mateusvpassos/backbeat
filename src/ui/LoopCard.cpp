@@ -68,7 +68,7 @@ LoopCard::LoopCard()
     };
 
     sourceCombo.setWantsKeyboardFocus (false);
-    sourceCombo.setTooltip (L"Instrumento de origem: o que este loop grava");
+    sourceCombo.setTooltip (L"Instrumento: o que este loop grava");
     sourceCombo.onChange = [this]
     {
         const int id = sourceCombo.getSelectedId();
@@ -160,7 +160,7 @@ void LoopCard::syncControls (const LoopCardView& v)
     {
         sourceSignature = signature;
         sourceCombo.clear (juce::dontSendNotification);
-        sourceCombo.addItem (L"Sem origem", 1);
+        sourceCombo.addItem (L"Sem instrumento", 1);
         for (int i = 0; i < v.sourceIds.size(); ++i)
             sourceCombo.addItem (v.sourceNames[i], i + 2);
         if (v.sourceMissing)

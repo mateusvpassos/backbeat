@@ -21,6 +21,7 @@ namespace
         { "skip-back", R"svg(<polygon points="19 20 9 12 19 4 19 20"/><line x1="5" y1="19" x2="5" y2="5"/>)svg" },
         { "stop", R"svg(<rect x="5" y="5" width="14" height="14" rx="2"/>)svg" },
         { "pause", R"svg(<rect x="14" y="4" width="4" height="16" rx="1"/><rect x="6" y="4" width="4" height="16" rx="1"/>)svg" },
+        { "chevron-down", R"svg(<path d="m6 9 6 6 6-6"/>)svg" },
         { "chevron-left", R"svg(<path d="m15 18-6-6 6-6"/>)svg" },
         { "speaker", R"svg(<rect x="4" y="2" width="16" height="20" rx="2"/><circle cx="12" cy="14" r="4"/><line x1="12" y1="6" x2="12.01" y2="6"/>)svg" },
         { "piano", R"svg(<rect x="2" y="4" width="20" height="16" rx="2"/><path d="M7 4v9h2V4"/><path d="M15 4v9h2V4"/><path d="M12 13v7"/><path d="M8 13v7"/><path d="M16 13v7"/>)svg" },

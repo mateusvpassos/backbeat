@@ -76,6 +76,11 @@ TransportBar::TransportBar (TransportControl& c)
     metronomeButton.getProperties().set ("onColour", (juce::int64) theme::accent.getARGB());
     metronomeButton.onClick = [this] { control.setMetronomeOn (metronomeButton.getToggleState()); };
 
+    metronomeMenuButton.getProperties().set ("variant", "ghost");
+    metronomeMenuButton.getProperties().set ("icon", "chevron-down");
+    metronomeMenuButton.setTooltip (L"Ajustes do metrônomo: compasso, Tap e volume do clique");
+    metronomeMenuButton.onClick = [this] { control.showMetronomeSettings (metronomeMenuButton); };
+
     theme::lbl (countInLabel, L"Contagem");
     countInCombo.addItem (L"Sem contagem", 1);
     countInCombo.addItem (L"1 compasso", 2);
@@ -109,7 +114,7 @@ TransportBar::TransportBar (TransportControl& c)
 
     for (juce::Component* comp : std::initializer_list<juce::Component*> {
              &rewindButton, &playButton, &recordButton, &loopButton, &clockLabel, &barLabel, &bpmLabel, &bpmField,
-             &signatureLabel, &metronomeButton, &countInLabel, &countInCombo, &masterSlider,
+             &signatureLabel, &metronomeButton, &metronomeMenuButton, &countInLabel, &countInCombo, &masterSlider,
              beatIndicator.get(), meterL.get(), meterR.get() })
         addAndMakeVisible (*comp);
 
@@ -204,7 +209,8 @@ void TransportBar::resized()
     place (bpmLabel, 32, 20, 4);
     place (bpmField, 56, 30, 6);
     place (signatureLabel, 34, 20, 14);
-    place (metronomeButton, 116, 32, 12);
+    place (metronomeButton, 116, 32, 2);
+    place (metronomeMenuButton, 26, 32, 12);
     countInLabel.setVisible (! narrow);
     if (! narrow)
         place (countInLabel, 62, 20, 4);

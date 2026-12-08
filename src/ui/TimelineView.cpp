@@ -116,9 +116,15 @@ public:
         mute.setToggleState (t.mute, juce::dontSendNotification);
         solo.setToggleState (t.solo, juce::dontSendNotification);
 
-        source.setButtonText (instrument != nullptr ? instrument->name : juce::String (L"Sem origem"));
+        source.setButtonText (instrument != nullptr ? instrument->name : juce::String (L"Sem instrumento"));
         source.setEnabled (! locked);
-        source.setTooltip (locked ? juce::String (L"Pare a reprodução ou a gravação para trocar o instrumento")
+        const auto problem = instrument != nullptr && owner.instrumentProblem ? owner.instrumentProblem (*instrument) : juce::String();
+        if (problem.isNotEmpty())
+            source.getProperties().set ("textColour", (juce::int64) theme::danger.getARGB());
+        else
+            source.getProperties().remove ("textColour");
+        source.setTooltip (problem.isNotEmpty() ? problem
+                         : locked ? juce::String (L"Pare a reprodução ou a gravação para trocar o instrumento")
                                   : juce::String (L"Instrumento que esta faixa grava (a entrada e os plugins ficam na tela Instrumentos)"));
         editLocked = locked;
 
@@ -219,7 +225,7 @@ private:
         }
         if (! ids.empty())
             menu.addSeparator();
-        menu.addItem (none, L"Nenhuma", true, current.isEmpty());
+        menu.addItem (none, L"Sem instrumento", true, current.isEmpty());
         menu.addItem (create, L"Novo instrumento...");
 
         juce::Component::SafePointer<TimelineView> view (&owner);
@@ -732,8 +738,8 @@ void TimelineView::paintLanes (juce::Graphics& g)
         g.setColour (theme::muted);
         g.setFont (theme::font (13.0f));
         g.drawFittedText (audioDir == juce::File()
-                              ? juce::String (L"Nenhum projeto aberto. Crie uma faixa (Faixa › Áudio ou Instrumento), importe áudio ou use Projeto › Novo.")
-                              : juce::String (L"Projeto sem faixas: crie uma em Faixa (Áudio ou Instrumento) ou importe áudio."),
+                              ? juce::String (L"Nenhum projeto aberto. Crie uma faixa em Faixa (com um instrumento da tela Instrumentos), importe áudio ou use Projeto › Novo.")
+                              : juce::String (L"Projeto sem faixas: crie uma em Faixa (com um instrumento da tela Instrumentos) ou importe áudio."),
                           lane.reduced (24), juce::Justification::centred, 2);
         return;
     }
