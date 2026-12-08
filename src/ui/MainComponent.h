@@ -104,15 +104,13 @@ private:
     juce::String editedInstrumentId() const;
     const tl::Instrument* editedInstrument() const;
     int editedChannel() const;                          // canal do motor = índice do instrumento
-    // Provisório (Task 5 troca as telas Tocar/Looper/Praticar): canal e id do instrumento da faixa no slot.
-    int channelOf (int trackSlot) const;
-    juce::String instrumentIdOf (int trackSlot) const;
+    juce::String instrumentIdAt (int channel) const;    // id do instrumento no canal do motor ("" fora do projeto)
     const tl::Instrument* pcListener() const;           // instrumento que ouve o teclado do PC com "ouvir" (o escolhido tem preferência)
     void syncEditedInstrument();                        // perfil ativo do mapeamento, catálogo e botões seguem o instrumento escolhido
     void onInstrumentSelected (const juce::String& id); // escolha na tela Instrumentos (salva em instrumentos.selecionado)
     void setInstrumentProfile (const juce::String& id, const juce::String& profile);   // perfil do instrumento (sem desfazer)
-    void createInstrumentTrack();           // "Faixa › Instrumento" da timeline (faixa + instrumento novos)
-    void createPlayTrack();                 // botão da tela Tocar: faixa nova com Sons Backbeat, ouvindo
+    void showNewInstrument();               // "Novo instrumento..." (timeline): tela Instrumentos com o menu de adicionar
+    void createPlayInstrument();            // botão das telas Tocar/Praticar: instrumento novo com Sons Backbeat, ouvindo
     void refreshProfileNames();             // relê os perfis do disco (Atualizar e ao mostrar a tela Instrumentos)
     void updateCompensationInfo();
     int inputCompensationSamples() const;
@@ -130,19 +128,6 @@ private:
     void updateProjectLabels();
     bool transportIdle() const;             // nem tocando nem gravando
     void seekTo (tl::SamplePos);            // clique na régua/timeline (tocando: para e volta a tocar dali)
-    TimelineView::SourceInfo describeSource (int trackIndex, const tl::Source&) const;
-    // Menu de origem. Sem current ("Faixa"): Áudio ▸ (Entrada ▸ / Programa ▸ / Nenhuma) e Instrumento. Faixa de
-    // áudio: Nenhuma / Instrumento / Entrada ▸ / Programa ▸. Faixa de instrumento: showInstrumentMenu.
-    void showSourceMenu (juce::Component& target, const std::optional<tl::Source>& current,
-                         std::function<void (const tl::Source&)> onChosen);
-    // Cabeçalho da faixa de instrumento: Entrada MIDI ▸ / Instrumento ▸ / Abrir instrumento / Áudio ▸ (onChosen).
-    void showInstrumentMenu (juce::Component& target, const juce::String& trackId,
-                             std::function<void (const tl::Source&)> onChosen);
-    // Itens de áudio dos menus de origem: Entrada ▸ e Programa ▸ (apps = programas listados, pelo id do item).
-    void addAudioSourceItems (juce::PopupMenu& into, const std::optional<tl::Source>& current, juce::StringArray& apps) const;
-    bool chooseAudioSourceItem (int id, const juce::StringArray& apps, const std::function<void (const tl::Source&)>& onChosen);
-    // Entrada MIDI da faixa ("" = nenhuma, "pc" = teclado do PC e pads), com desfazer; não mexe em "ouvir".
-    void setTrackMidiInput (const juce::String& trackId, const juce::String& identifier, const juce::String& name);
     void askOtherApp (std::function<void (const tl::Source&)> onChosen);
 
     // Página Gravar: barra de ferramentas (Projeto, + Faixa, Importar áudio, Exportar mix)

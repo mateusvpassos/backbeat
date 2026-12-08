@@ -2,6 +2,7 @@
 
 #include <juce_core/juce_core.h>
 
+#include "LegacySourceHelpers.h"
 #include "TestHelpers.h"
 #include "timeline/ProjectEditor.h"
 #include "timeline/ProjectSession.h"

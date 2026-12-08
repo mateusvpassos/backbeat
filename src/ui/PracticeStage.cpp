@@ -1,5 +1,6 @@
 #include "ui/PracticeStage.h"
 
+#include "practice/PlayerInstrument.h"
 #include "practice/PracticePlay.h"
 #include "ui/PlayModel.h"
 #include "ui/PracticeWidgets.h"
@@ -245,7 +246,7 @@ void PracticeGameStage::startPlay()
         pe.setLoop (fromSec, loopEndSec);
         pe.setHoldAt (-1);
         pe.start (fromSec, leadSec, launch.speed, juce::jmax (1, launch.song.meter), beatSec);
-        if (const auto problem = trackProblem(); problem.isNotEmpty())
+        if (const auto problem = playerProblem(); problem.isNotEmpty())
             pauseGame (problem);
     }
     repaint();
@@ -317,7 +318,7 @@ void PracticeGameStage::resumeGame()
 {
     if (phase != Phase::paused)
         return;
-    if (const auto problem = engineOwned ? trackProblem() : juce::String(); problem.isNotEmpty())
+    if (const auto problem = engineOwned ? playerProblem() : juce::String(); problem.isNotEmpty())
     {
         warning = problem;
         pauseOverlay->setWarning (problem);
@@ -370,41 +371,24 @@ void PracticeGameStage::quit()
 }
 
 // ---------------------------------------------------------------------------
-// Faixa do jogador e julgamento
+// Instrumento do jogador e julgamento
 // ---------------------------------------------------------------------------
 
-int PracticeGameStage::playerSlot() const
+int PracticeGameStage::playerChannel() const
 {
-    const auto& tracks = ctx.editor.project().tracks;
-    for (int i = 0; i < juce::jmin ((int) tracks.size(), tl::maxTracks); ++i)
-        if (tracks[(size_t) i].id == launch.playerTrackId)
+    const auto& instruments = ctx.editor.project().instruments;
+    for (int i = 0; i < juce::jmin ((int) instruments.size(), tl::maxInstruments); ++i)
+        if (launch.playerInstrumentId.isNotEmpty() && instruments[(size_t) i].id == launch.playerInstrumentId)
             return i;
     return -1;
 }
 
-int PracticeGameStage::playerChannel() const
-{
-    return tl::trackInstrumentIndex (ctx.editor.project(), playerSlot());
-}
-
-juce::String PracticeGameStage::trackProblem() const
+juce::String PracticeGameStage::playerProblem() const
 {
     if (! ctx.engine.isDeviceRunning())
         return L"Nenhum dispositivo de áudio está ligado: escolha um nas configurações para o jogo andar.";
-    const int slot = playerSlot();
-    if (slot < 0)
-        return L"A faixa do jogador foi apagada. Volte à biblioteca e escolha outra.";
-    const auto& project = ctx.editor.project();
-    const auto& t = project.tracks[(size_t) slot];
-    if (tl::trackSource (project, t).kind != tl::SourceKind::instrument)
-        return L"A faixa do jogador não é mais de instrumento.";
-    if (! tl::trackMonitor (project, t) && ! t.armed)
-        return L"\"Ouvir\" da faixa do jogador está desligado: ligue para o jogo captar as notas.";
-    if (tl::trackPluginPath (project, t).isEmpty())
-        return L"A faixa do jogador está sem instrumento: escolha um para o jogo captar as notas.";
-    if (! ctx.rack.isLoaded (t.instrumentId))
-        return L"O instrumento da faixa do jogador não está carregado.";
-    return {};
+    return practice::playerInstrumentProblem (ctx.editor.project(), launch.playerInstrumentId,
+                                              ctx.rack.isLoaded (launch.playerInstrumentId));
 }
 
 // O jogador ouve a banda com a latência de saída e ainda tem o ajuste da calibração: os dois em ms reais, que
@@ -519,7 +503,7 @@ void PracticeGameStage::timerCallback()
             pe.setPlayerChannel (playerChannel());
             if (! isShowing() || ! juce::Process::isForegroundProcess())
                 pauseGame();
-            else if (const auto problem = trackProblem(); problem.isNotEmpty())
+            else if (const auto problem = playerProblem(); problem.isNotEmpty())
                 pauseGame (problem);
         }
 
@@ -667,8 +651,8 @@ void PracticeGameStage::handleKeyStateChanged()
 
 void PracticeGameStage::handleController (int device, int cc, int value)
 {
-    const int slot = playerSlot();
-    if (slot < 0 || ! ctx.midiDeviceOf || ctx.midiDeviceOf (ctx.editor.project().tracks[(size_t) slot]) != device)
+    const int channel = playerChannel();
+    if (channel < 0 || ! ctx.midiDeviceOf || ctx.midiDeviceOf (ctx.editor.project().instruments[(size_t) channel]) != device)
         return;
     if ((cc == 64 && value >= 64) || (cc == 1 && value > 100))   // pedal de sustain ou mod wheel
         activateRubato();

@@ -59,7 +59,8 @@ struct Prefs
     double speed = 1.0;                      // 0.5 | 0.75 | 0.9 | 1
     bool wait = false, canFail = false;
     int loopBars = 0;                        // 0 | 2 | 4 | 8
-    juce::String playerTrack;                // id da faixa do jogador
+    juce::String playerInstrument;           // id do instrumento MIDI do jogador
+    juce::String legacyPlayerTrack;          // só leitura: id de faixa de versões antigas (a biblioteca converte)
     std::map<juce::String, int> parts;       // "musica|modo" -> parte escolhida
 };
 

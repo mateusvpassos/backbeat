@@ -24,10 +24,10 @@ struct PracticeContext
     tl::ProjectEditor& editor;
     Settings& settings;
     practice::PracticeStore& store;
-    std::function<void()> createTrack;                                  // "Criar faixa de instrumento" (Sons Backbeat, ouvir ligado, um passo no desfazer)
+    std::function<void()> createInstrument;                             // "Criar instrumento" (Sons Backbeat, ouvir ligado, um passo no desfazer)
     std::function<void (const juce::String&, bool isError)> setStatus;
     std::function<double()> outputLatencySec;                           // latência de saída do dispositivo (s); entra no julgamento
-    std::function<int (const tl::Track&)> midiDeviceOf;                 // índice do dispositivo MIDI da faixa (-1 = nenhum)
+    std::function<int (const tl::Instrument&)> midiDeviceOf;            // índice do dispositivo MIDI do instrumento (-1 = nenhum)
     std::function<void()> stopTransports;                               // para a timeline e o looper (o jogo manda no áudio)
     bool preview = false;                                               // --shot: sem áudio, MIDI nem plugins
 };
@@ -39,7 +39,7 @@ struct PracticeLaunch
     practice::Mode mode = practice::Mode::keys;
     practice::Difficulty diff = practice::Difficulty::easy;
     int part = -1;                          // parte da música que o jogador toca
-    juce::String playerTrackId;             // faixa de instrumento do jogador
+    juce::String playerInstrumentId;        // instrumento MIDI do jogador
     std::pair<int, int> range { 48, 72 };   // extensão do teclado do jogador
     double speed = 1.0;                     // 0.5 | 0.75 | 0.9 | 1
     bool wait = false, canFail = false;

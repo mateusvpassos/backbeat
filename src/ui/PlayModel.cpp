@@ -21,6 +21,11 @@ int degreeOffset (int degree, bool minor)
 const char* const noteNames[12] { "C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B" };
 } // namespace
 
+PadMode initialPadMode (const tl::Instrument& instrument)
+{
+    return tl::isDrumInstrument (instrument) ? PadMode::bateria : PadMode::acordes;
+}
+
 std::array<int, 4> chordForPad (int pad, int key, bool minor)
 {
     pad = juce::jlimit (0, numPads - 1, pad);

@@ -25,14 +25,14 @@ struct PlayContext
     tl::ProjectEditor& editor;
     Settings& settings;
     TransportControl& transport;
-    std::function<void()> createTrack;                            // "Criar faixa de instrumento"
-    std::function<void (int mainSlot, int padSlot)> instrumentStateChanged;   // capturar o estado só desses slots (-1 = nenhum) e agendar o salvamento
+    std::function<void()> createInstrument;                       // "Criar instrumento" (Sons Backbeat, ouvindo)
+    std::function<void (int mainSlot, int padSlot)> instrumentStateChanged;   // capturar o estado só desses instrumentos (índices; -1 = nenhum) e agendar o salvamento
     std::function<void (const juce::String&, bool isError)> setStatus;
     std::function<bool()> metronomeOn;
-    std::function<int (const tl::Track&)> midiDeviceOf;           // índice do dispositivo MIDI da faixa (-1 = nenhum)
+    std::function<int (const tl::Instrument&)> midiDeviceOf;      // índice do dispositivo MIDI do instrumento (-1 = nenhum)
 };
 
-// Tela Tocar: toca a faixa de instrumento escolhida (notas vão direto ao slot dela, sem passar pela entrada MIDI).
+// Tela Tocar: toca o instrumento MIDI escolhido (notas vão direto ao canal dele, sem passar pela entrada MIDI).
 // Sons (lista), 8 knobs, pads (Bateria / Acordes / Funções), teclado na tela e teclado do PC.
 class PlayPage final : public juce::Component, private juce::Timer
 {
@@ -43,7 +43,7 @@ public:
     void refresh();                                    // projeto, rack ou instrumento mudou (também pelo timer, 4x/s)
     bool handleKeyPressed (const juce::KeyPress&);     // teclado do PC: só com a tela aberta
     void handleKeyStateChanged();
-    void handleController (int device, int cc, int value);   // CC70-77 do dispositivo da faixa -> knobs (qualquer tela)
+    void handleController (int device, int cc, int value);   // CC70-77 do dispositivo do instrumento -> knobs (qualquer tela)
     void handleMidiPad (int device, int channel, int note, int velocity);   // canal 10 do teclado MIDI -> pads (tela aberta)
     void releaseAll();                                 // solta notas, pads e sustain (trocou de faixa ou saiu da tela)
 
@@ -55,26 +55,26 @@ private:
     class PadButton;
     class SoundList;
     struct Stepper;
-    struct Held { juce::String trackId; std::vector<int> notes; int litNote = -1; };   // soltar resolve o id de novo (faixa sumiu: nada)
+    struct Held { juce::String instrId; std::vector<int> notes; int litNote = -1; };   // soltar resolve o id de novo (instrumento sumiu: nada)
 
-    enum class PadMode { bateria, acordes, funcoes };
+    using PadMode = play::PadMode;
     static constexpr int numKnobs = 8;
 
     void timerCallback() override;
 
-    // faixas
-    struct TrackItem { juce::String id, name, path; int slot = -1; bool listening = false; };
-    std::vector<TrackItem> instrumentTracks() const;
-    int slotOfTrack (const juce::String& id) const;             // -1 = a faixa não existe mais
-    const tl::Track* trackById (const juce::String& id) const;
-    int mainSlot() const { return slotOfTrack (trackId); }
-    int padSlot() const { return slotOfTrack (padsTrackId); }
-    // Provisório (Task 5: o seletor passa a ser o instrumento): canal de instrumento do motor da faixa no slot.
-    int channelOf (int slot) const;
-    juce::String instrumentIdOf (int slot) const;   // id do instrumento da faixa no slot ("" sem faixa)
+    // instrumentos (slot = canal do motor = índice em Project::instruments)
+    struct InstItem { juce::String id, name, path; int slot = -1; bool listening = false; };
+    std::vector<InstItem> midiInstruments() const;
+    int channelOfInstrument (const juce::String& id) const;             // -1 = não existe (ou não é MIDI)
+    const tl::Instrument* instrumentById (const juce::String& id) const;
+    void migrateTrackSettings();
+    int mainSlot() const { return channelOfInstrument (instrId); }
+    int padSlot() const { return channelOfInstrument (padsInstrId); }
+    int channelOf (int slot) const;                 // slot válido = canal; senão -1
+    juce::String instrumentIdOf (int slot) const;   // id do instrumento no slot ("" fora do projeto)
     template <class T> T* instrumentAt (int slot) const;
-    void selectTrack (const juce::String& id);
-    void selectPadsTrack (const juce::String& id);
+    void selectInstrument (const juce::String& id);
+    void selectPadsInstrument (const juce::String& id);
 
     // sons e knobs
     void rebuildSounds();
@@ -115,18 +115,19 @@ private:
 
     PlayContext ctx;
 
-    juce::String trackId, padsTrackId;
+    juce::String instrId, padsInstrId;
     int octave = 0, transpose = 0, curve = 1, keyboardKeys = 25, chordKey = 0;
     bool chordMinor = false, sustainOn = false;
     PadMode padMode = PadMode::bateria;
+    bool padModeChosen = false;               // modo dos pads salvo ou escolhido; senão segue o tipo do instrumento
     std::array<juce::String, play::numPads> padSounds;
 
     // topo
-    juce::Label trackLabel, warnLabel, noTrackLabel;
-    juce::ComboBox trackCombo;
-    juce::TextButton createTrackButton { "Criar faixa de instrumento" }, listenButton { "Ligar ouvir" };
-    juce::StringArray trackComboIds, padTrackIds;
-    juce::String trackSignature, listenTrackId;   // listenTrackId: faixa que o botao "Ligar ouvir" liga
+    juce::Label instrLabel, warnLabel, noInstrLabel;
+    juce::ComboBox instrCombo;
+    juce::TextButton createInstrButton { "Criar instrumento" }, listenButton { "Ligar ouvir" };
+    juce::StringArray instrComboIds, padInstrIds;
+    juce::String instrSignature, listenInstrId;   // listenInstrId: faixa que o botao "Ligar ouvir" liga
 
     // Sons
     std::unique_ptr<SoundList> sounds;
@@ -142,8 +143,8 @@ private:
     // Pads
     std::array<juce::TextButton, 3> modeButtons;
     std::array<std::unique_ptr<PadButton>, play::numPads> pads;
-    juce::Label padTrackLabel, keyLabel;
-    juce::ComboBox padTrackCombo, kitCombo, keyCombo;
+    juce::Label padInstrLabel, keyLabel;
+    juce::ComboBox padInstrCombo, kitCombo, keyCombo;
     std::array<juce::TextButton, 2> scaleButtons;
     std::array<float, play::numPads> padFlash {};
     std::array<bool, play::numPads> padLit {};
@@ -161,7 +162,7 @@ private:
 
     juce::Rectangle<int> soundsPanel, knobsPanel, padsPanel, keyboardPanel;
     juce::String soundsSignature;
-    bool stateDirty = false, volumeDirty = false, hasTrack = false;
+    bool stateDirty = false, volumeDirty = false, hasInstrument = false;
     juce::uint32 commitAt = 0;
     int refreshTicks = 0;
 

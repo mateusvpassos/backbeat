@@ -15,7 +15,8 @@ struct LoopData
 {
     juce::String id, name;
     std::uint32_t colour = 0xff2dd4bf;    // ARGB
-    juce::String sourceTrackId;           // faixa de origem (id); "" = nenhuma
+    juce::String sourceInstrumentId;      // instrumento de origem (id); "" = nenhum
+    juce::String legacySourceTrackId;     // só leitura: faixa de origem de projetos antigos (LooperSession::load converte)
     int mult = 1;                         // 1, 2, 4, 8
     float gain = 0.9f;                    // 0..1,2
     bool muted = false;

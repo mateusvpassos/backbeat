@@ -14,7 +14,11 @@ namespace
     constexpr int clipInset = 8;          // margem do clipe dentro da linha (topo e base)
     constexpr int labelHeight = 16;
 
-    juce::Colour colourOf (const tl::Source& s) { return juce::Colour (tl::sourceColour (s.kind)); }
+    // Cor da faixa = cor do tipo de entrada do instrumento dela (sem instrumento: a cor neutra de importados).
+    juce::Colour colourOf (const tl::Instrument* i)
+    {
+        return juce::Colour (tl::sourceColour (i != nullptr ? tl::sourceOf (i->input).kind : tl::SourceKind::none));
+    }
 
     void styleSmallButton (juce::TextButton& b, const juce::String& tip, juce::Colour on)
     {
@@ -35,7 +39,7 @@ juce::String clipDisplayName (const tl::Clip& c)
 }
 
 // ---------------------------------------------------------------------------
-// Cabeçalho de faixa (260 x 92): ponto + nome + ● M S ⋯, origem + ouvir, volume + medidor
+// Cabeçalho de faixa (260 x 92): ponto + nome + ● M S ⋯, instrumento (origem), volume + medidor
 // ---------------------------------------------------------------------------
 
 class TimelineView::TrackHeader final : public juce::Component
@@ -51,11 +55,9 @@ public:
         name.onTextChange = [this] { owner.renameTrack (trackId, name.getText()); };
 
         arm.getProperties().set ("icon", "record");
-        styleSmallButton (arm, L"Armar: grava esta faixa no próximo ● (a origem decide o que entra)", theme::danger);
+        styleSmallButton (arm, L"Armar: grava esta faixa no próximo ● (o instrumento decide o que entra)", theme::danger);
         styleSmallButton (mute, L"Mudo", theme::warn);
         styleSmallButton (solo, L"Solo", theme::accent);
-        monitor.getProperties().set ("icon", "headphones");
-        styleSmallButton (monitor, L"Ouvir a origem ao vivo (só o que você escuta; a gravação não muda)", theme::ok);
         more.getProperties().set ("icon", "more");
         more.getProperties().set ("variant", "ghost");
         more.setTooltip (L"Mais opções da faixa");
@@ -76,7 +78,7 @@ public:
         {
             return v <= minDb + 0.05 ? juce::String (L"-∞") : juce::String (v, 1);
         };
-        volume.setTooltip (L"Volume da faixa (duplo clique: 0 dB). Só muda o que você ouve.");
+        volume.setTooltip (L"Volume da reprodução dos clipes desta faixa (duplo clique: 0 dB)");
         volume.setWantsKeyboardFocus (false);
         volume.onValueChange = [this]
         {
@@ -90,47 +92,39 @@ public:
         arm.onClick     = [this] { owner.toggleArm (trackId); };
         mute.onClick    = [this] { owner.toggleMute (trackId); };
         solo.onClick    = [this] { owner.toggleSolo (trackId); };
-        monitor.onClick = [this] { owner.toggleMonitor (trackId); };
         more.onClick    = [this] { showMenu(); };
-        source.onClick  = [this] { showSourceMenu(); };
+        source.onClick  = [this] { showInstrumentMenu(); };
 
-        for (auto* c : std::initializer_list<juce::Component*> { &name, &arm, &mute, &solo, &monitor, &more, &source,
+        for (auto* c : std::initializer_list<juce::Component*> { &name, &arm, &mute, &solo, &more, &source,
                                                                  &volume, &meter })
             addAndMakeVisible (c);
     }
 
-    void update (const tl::Project& project, const tl::Track& t, bool isSelected, const SourceInfo& info, bool locked)
+    void update (const tl::Project& project, const tl::Track& t, bool isSelected, bool locked)
     {
         trackId = t.id;
-        trackSource = tl::trackSource (project, t);
+        const auto* instrument = tl::trackInstrument (project, t);
+        colour = colourOf (instrument);
         selected = isSelected;
         if (! name.isBeingEdited())
             name.setText (t.name, juce::dontSendNotification);
+        const bool canRecord = instrument != nullptr && instrument->input.kind != tl::InputKind::none;
         arm.setToggleState (t.armed, juce::dontSendNotification);
-        arm.setEnabled (trackSource.canRecord());
-        arm.setTooltip (! trackSource.canRecord() ? juce::String (L"Sem origem: escolha uma para gravar")
-                                               : juce::String (L"Armar: grava esta faixa no próximo ●"));
+        arm.setEnabled (canRecord);
+        arm.setTooltip (! canRecord ? juce::String (L"Sem instrumento: escolha um para gravar")
+                                    : juce::String (L"Armar: grava esta faixa no próximo ●"));
         mute.setToggleState (t.mute, juce::dontSendNotification);
         solo.setToggleState (t.solo, juce::dontSendNotification);
-        monitor.setToggleState (tl::trackMonitor (project, t), juce::dontSendNotification);
-        monitor.setVisible (trackSource.canMonitor());
 
-        source.setButtonText (info.caption);
-        if (info.available)
-            source.getProperties().remove ("textColour");
-        else
-            source.getProperties().set ("textColour", (juce::int64) theme::danger.getARGB());
+        source.setButtonText (instrument != nullptr ? instrument->name : juce::String (L"Sem origem"));
         source.setEnabled (! locked);
-        source.setTooltip (locked ? juce::String (L"Pare a reprodução ou a gravação para trocar a origem")
-                                  : (info.tooltip.isNotEmpty() ? info.tooltip + "\n" : juce::String())
-                                        + (trackSource.kind == tl::SourceKind::instrument
-                                               ? juce::String (L"Clique para escolher a entrada MIDI e o instrumento")
-                                               : juce::String (L"Clique para trocar a origem")));
+        source.setTooltip (locked ? juce::String (L"Pare a reprodução ou a gravação para trocar o instrumento")
+                                  : juce::String (L"Instrumento que esta faixa grava (a entrada e os plugins ficam na tela Instrumentos)"));
         editLocked = locked;
 
         if (! volume.isMouseButtonDown())
             volume.setValue (t.gainDb, juce::dontSendNotification);
-        meter.setBarColour (colourOf (trackSource));
+        meter.setBarColour (colour);
         resized();
         repaint();
     }
@@ -152,7 +146,7 @@ public:
             g.setColour (theme::accent);
             g.fillRect (0, 0, 2, getHeight() - 1);
         }
-        g.setColour (colourOf (trackSource));
+        g.setColour (colour);
         g.fillEllipse (12.0f, 10.0f + 6.0f, 10.0f, 10.0f);
     }
 
@@ -172,16 +166,10 @@ public:
         name.setBounds (top.withTrimmedLeft (-4));   // o Label tem 4px de borda interna
 
         r.removeFromTop (6);
-        auto row = r.removeFromTop (22);
-        if (monitor.isVisible())
-        {
-            monitor.setBounds (row.removeFromRight (24));
-            row.removeFromRight (4);
-        }
-        source.setBounds (row);
+        source.setBounds (r.removeFromTop (22));
 
         r.removeFromTop (6);
-        row = r.removeFromTop (16);
+        auto row = r.removeFromTop (16);
         volume.setBounds (row.removeFromLeft (124));
         row.removeFromLeft (12);
         meter.setBounds (row.withSizeKeepingCentre (row.getWidth(), 6));
@@ -212,25 +200,52 @@ private:
         });
     }
 
-    void showSourceMenu()
+    // Menu: os instrumentos do projeto pelo nome (o da faixa marcado), "Nenhuma" e "Novo instrumento...".
+    void showInstrumentMenu()
     {
         owner.selectTrack (trackId);
-        if (editLocked || ! owner.chooseSource)
+        if (editLocked)
             return;
+        enum { none = 1000, create = 1001 };
+        const auto& p = owner.editor.project();
+        const auto* track = tl::findTrack (p, trackId);
+        const auto current = track != nullptr ? track->instrumentId : juce::String();
+        juce::PopupMenu menu;
+        std::vector<juce::String> ids;
+        for (const auto& inst : p.instruments)
+        {
+            ids.push_back (inst.id);
+            menu.addItem ((int) ids.size(), inst.name, true, inst.id == current);
+        }
+        if (! ids.empty())
+            menu.addSeparator();
+        menu.addItem (none, L"Nenhuma", true, current.isEmpty());
+        menu.addItem (create, L"Novo instrumento...");
+
         juce::Component::SafePointer<TimelineView> view (&owner);
         const auto id = trackId;
-        owner.chooseSource (source, id, trackSource, [view, id] (const tl::Source& chosen)
+        menu.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (&source),
+                            [view, id, ids = std::move (ids)] (int choice)
         {
-            if (view != nullptr)
-                view->changeTrackSource (id, chosen);
+            if (view == nullptr || choice <= 0)
+                return;
+            if (choice == create)
+            {
+                if (view->onNewInstrument)
+                    view->onNewInstrument (id);
+            }
+            else
+            {
+                view->changeTrackInstrument (id, choice == none ? juce::String() : ids[(size_t) choice - 1]);
+            }
         });
     }
 
     TimelineView& owner;
-    tl::Source trackSource;
+    juce::Colour colour { theme::muted };
     bool selected = false, editLocked = false;
     juce::Label name;
-    juce::TextButton arm, mute { "M" }, solo { "S" }, monitor, more, source;
+    juce::TextButton arm, mute { "M" }, solo { "S" }, more, source;
     juce::Slider volume;
     LevelMeter meter;
 };
@@ -318,9 +333,7 @@ void TimelineView::syncHeaders()
     for (size_t i = 0; i < n; ++i)
     {
         const auto& t = p.tracks[i];
-        const auto source = tl::trackSource (p, t);
-        const auto info = describeSource ? describeSource ((int) i, source) : SourceInfo { tl::sourceDefaultName (source) };
-        headers[i]->update (p, t, t.id == selectedTrackId, info, editLocked);
+        headers[i]->update (p, t, t.id == selectedTrackId, editLocked);
     }
     layoutHeaders();
 }
@@ -412,7 +425,8 @@ void TimelineView::toggleArm (const juce::String& trackId)
     editor.apply (L"Armar faixa", [&] (tl::Project& p)
     {
         auto* t = tl::findTrack (p, trackId);
-        if (t == nullptr || ! tl::trackSource (p, *t).canRecord())
+        const auto* instrument = t != nullptr ? tl::trackInstrument (p, *t) : nullptr;
+        if (instrument == nullptr || instrument->input.kind == tl::InputKind::none)
             return false;
         t->armed = ! t->armed;
         index = (int) (t - p.tracks.data());
@@ -462,15 +476,6 @@ void TimelineView::deleteTrack (const juce::String& trackId)
     editor.apply (L"Apagar faixa", [&] (tl::Project& p) { return tl::removeTrack (p, trackId); });
 }
 
-void TimelineView::toggleMonitor (const juce::String& trackId)
-{
-    editor.apply (L"Ouvir", [&] (tl::Project& p)
-    {
-        auto* t = tl::findTrack (p, trackId);
-        return t != nullptr && tl::setTrackMonitor (p, trackId, ! tl::trackMonitor (p, *t));
-    });
-}
-
 void TimelineView::setTrackGain (const juce::String& trackId, double gainDb)
 {
     const auto db = (float) gainDb;
@@ -484,15 +489,11 @@ void TimelineView::setTrackGain (const juce::String& trackId, double gainDb)
     });
 }
 
-void TimelineView::changeTrackSource (const juce::String& trackId, const tl::Source& source)
+void TimelineView::changeTrackInstrument (const juce::String& trackId, const juce::String& instrumentId)
 {
     if (editLocked)
         return;
-    editor.apply (L"Trocar origem", [&] (tl::Project& p)
-    {
-        const auto* t = tl::findTrack (p, trackId);
-        return t != nullptr && ! (tl::trackSource (p, *t) == source) && tl::setTrackSource (p, trackId, source);
-    });
+    editor.apply (L"Trocar instrumento", [&] (tl::Project& p) { return tl::setTrackInstrument (p, trackId, instrumentId); });
 }
 
 int TimelineView::trackIndexOf (const juce::String& trackId) const
@@ -779,7 +780,7 @@ void TimelineView::paintLanes (juce::Graphics& g)
             const auto r = clipBounds (c, i);
             if (r.getRight() < (float) lane.getX() || r.getX() > (float) lane.getRight())
                 continue;
-            paintClip (g, c, tl::trackSource (p, t), r, c.id == selectedClipId);
+            paintClip (g, c, colourOf (tl::trackInstrument (p, t)), r, c.id == selectedClipId);
         }
     }
 
@@ -801,14 +802,14 @@ void TimelineView::paintLanes (juce::Graphics& g)
         {
             c.length = previewEnd - dragOriginal.start;
         }
-        paintClip (g, c, tl::trackSource (p, p.tracks[(size_t) dragToTrack]), clipBounds (c, dragToTrack), true);
+        paintClip (g, c, colourOf (tl::trackInstrument (p, p.tracks[(size_t) dragToTrack])), clipBounds (c, dragToTrack), true);
     }
 }
 
-void TimelineView::paintClip (juce::Graphics& g, const tl::Clip& c, const tl::Source& source, juce::Rectangle<float> r,
+void TimelineView::paintClip (juce::Graphics& g, const tl::Clip& c, juce::Colour trackColour, juce::Rectangle<float> r,
                               bool selected)
 {
-    const auto colour = c.missing ? theme::danger : colourOf (source);
+    const auto colour = c.missing ? theme::danger : trackColour;
     g.setColour (colour.withAlpha (c.missing ? 0.06f : 0.12f));
     g.fillRoundedRectangle (r, 6.0f);
     g.setColour (selected ? theme::text : colour.withAlpha (c.missing ? 0.55f : 1.0f));

@@ -2,7 +2,7 @@
 
 // Looper na thread de mensagens: estados dos loops, gravação a partir da fila do LooperEngine, esperar som,
 // primeiro loop (fechar, sincronizar, compassos, contagem), loops armados nas voltas, camadas de overdub com
-// desfazer/refazer, aparar, limpar/remover e a origem de cada loop (faixa por id; grava o canal do instrumento dela).
+// desfazer/refazer, aparar, limpar/remover e a origem de cada loop (instrumento por id; grava o canal dele).
 // Só um loop grava por vez (o motor tem uma origem de gravação).
 
 #include <juce_graphics/juce_graphics.h>
@@ -31,7 +31,7 @@ struct LoopInfo
 {
     juce::String id, name;
     juce::Colour colour;
-    juce::String sourceTrackId;
+    juce::String sourceInstrumentId;
     int mult = 1;
     float gain = 0.9f;
     bool muted = false;
@@ -69,7 +69,7 @@ public:
     void removeLoop (int);
     void clearLoop (int);
     void clearAll();
-    void setSource (int loop, const juce::String& trackId);
+    void setSource (int loop, const juce::String& instrumentId);
     void setMult (int, int);            // 1/2/4/8; só com o loop vazio e o mestre definido
     void setGain (int, float);          // 0..1,2
     void setMute (int, bool);
@@ -162,8 +162,7 @@ private:
     double bpm() const;
     int beatsPerBar() const;
     Pos barLength() const;
-    // Canal de instrumento da faixa de origem (provisório até a origem do loop ser o instrumento).
-    int sourceSlot (const juce::String& trackId) const;    // -1 = faixa sumiu ou sem origem ao vivo
+    int sourceSlot (const juce::String& instrumentId) const;   // canal de instrumento; -1 = instrumento sumiu ou sem entrada
     int sourceSkip (int channel) const;
     void setRecordSource (int channel);                    // só avisa o motor quando canal/descarte mudam
     void reportWriteFailures();

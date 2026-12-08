@@ -68,7 +68,7 @@ private:
     std::unique_ptr<Grid> grid;
     std::vector<std::unique_ptr<LoopCard>> cards;
     std::vector<juce::String> peakSignatures;
-    juce::StringArray sourceIds, sourceNames;   // faixas com origem ao vivo (refeito só quando mudam)
+    juce::StringArray sourceIds, sourceNames;   // instrumentos com entrada (refeito só quando mudam)
 
     int barHeight = 100;
     int trimOwner = -1;

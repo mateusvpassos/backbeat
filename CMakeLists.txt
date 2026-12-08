@@ -138,6 +138,7 @@ target_sources(Backbeat PRIVATE
     src/practice/Chart.cpp
     src/practice/Judge.cpp
     src/practice/PracticePlay.cpp
+    src/practice/PlayerInstrument.cpp
     src/practice/PracticeStore.cpp)
 
 target_include_directories(Backbeat PRIVATE src)
@@ -205,6 +206,7 @@ target_sources(BackbeatTests PRIVATE
     tests/PracticeChartTests.cpp
     tests/PracticeJudgeTests.cpp
     tests/PracticeEngineTests.cpp
+    tests/PlayerInstrumentTests.cpp
     tests/PracticeStoreTests.cpp
     src/instruments/BuiltinInstrument.cpp
     src/instruments/SynthPresets.cpp
@@ -230,6 +232,7 @@ target_sources(BackbeatTests PRIVATE
     src/practice/Chart.cpp
     src/practice/Judge.cpp
     src/practice/PracticePlay.cpp
+    src/practice/PlayerInstrument.cpp
     src/practice/PracticeStore.cpp
     src/engine/AudioEngine.cpp
     src/engine/LooperEngine.cpp

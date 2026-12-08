@@ -2,6 +2,8 @@
 
 #include <juce_core/juce_core.h>
 
+#include "timeline/Project.h"
+
 #include <array>
 #include <utility>
 #include <vector>
@@ -10,6 +12,10 @@ namespace bb::play
 {
 
 constexpr int numPads = 8;
+
+enum class PadMode { bateria, acordes, funcoes };
+// Modo inicial dos pads: Bateria para instrumento de bateria (Bateria Backbeat, SSD5, com perfil), senão Acordes.
+PadMode initialPadMode (const tl::Instrument&);
 constexpr int minOctave = -3, maxOctave = 3;
 constexpr int minTranspose = -11, maxTranspose = 11;
 

@@ -11,7 +11,7 @@ namespace bb
 {
 
 // Etapa Biblioteca da tela Praticar: lista de músicas (busca, filtro, nível, estrelas) à esquerda e o detalhe à
-// direita (modo, dificuldade, parte, faixa do jogador, banda, treino, mapa da música). Termina em "Jogar"
+// direita (modo, dificuldade, parte, instrumento do jogador, banda, treino, mapa da música). Termina em "Jogar"
 // (`onPlay`); a etapa do jogo é do `PracticePage`.
 class PracticeLibrary final : public juce::Component, private juce::Timer
 {
@@ -34,13 +34,13 @@ public:
 private:
     struct BodyHost;
 
-    struct TrackItem { juce::String id, name, path; int slot = -1; bool listening = false; };
+    struct InstItem { juce::String id, name, path; int slot = -1; bool listening = false; };
 
     void timerCallback() override;
 
     // dados
     const practice::Song* current() const;
-    std::vector<TrackItem> instrumentTracks() const;
+    std::vector<InstItem> midiInstruments() const;
     bool supports (const practice::Song&, practice::Mode) const;
     practice::Mode modeFor (const practice::Song&) const;     // o modo do ajuste, ou o primeiro que a música tem
     int partFor (const practice::Song&, practice::Mode) const;
@@ -62,7 +62,7 @@ private:
 
     // interface
     void updateDetail();
-    void refreshTracks();
+    void refreshInstruments();
     void updatePlayState();
     int layoutBody (int width);   // posiciona o corpo do detalhe e devolve a altura
     void updateBodySize();
@@ -94,16 +94,16 @@ private:
 
     juce::Label modeLabel, partLabel, mapLabel, startLabel, bandVolumeLabel, bandVolumeValue, kitLabel, speedLabel, loopLabel;
     std::unique_ptr<practiceui::Seg> modeSeg, speedSeg;
-    juce::ComboBox partCombo, kitCombo, loopCombo, trackCombo;
+    juce::ComboBox partCombo, kitCombo, loopCombo, instrCombo;
     std::unique_ptr<practiceui::DiffCard> diffCards[4];
     std::unique_ptr<practiceui::SongMap> songMap;
     juce::ToggleButton bandToggle { L"Banda tocando junto" }, waitToggle { L"Esperar a nota" }, failToggle { L"Pode falhar" };
     juce::Slider bandVolumeSlider;
     juce::Label warnLabel;
-    juce::TextButton createTrackButton { "Criar faixa de instrumento" }, listenButton { "Ligar ouvir" };
-    juce::String warnTrackId, trackSignature, practiceNote;
-    juce::StringArray trackIds;
-    bool hasTracks = false, showCreate = false, showListen = false, loadErrorsShown = false;
+    juce::TextButton createInstrButton { "Criar instrumento" }, listenButton { "Ligar ouvir" };
+    juce::String warnInstrId, instrSignature, practiceNote;
+    juce::StringArray instrIds;
+    bool hasInstruments = false, showCreate = false, showListen = false, loadErrorsShown = false;
 
     struct BoxRect { juce::Rectangle<int> r; juce::String title; };
     std::vector<BoxRect> boxes;

@@ -2,6 +2,7 @@
 
 #include <juce_core/juce_core.h>
 
+#include "LegacySourceHelpers.h"
 #include "timeline/Project.h"
 #include "timeline/ProjectEditor.h"
 #include "timeline/ProjectJson.h"
@@ -205,6 +206,33 @@ public:
             expect (findTrack (p, "t1")->instrumentId.isEmpty() && ! findTrack (p, "t1")->armed);
             expect (findTrack (p, "t2")->instrumentId.isEmpty());
             expect (findTrack (p, "t3")->instrumentId == b && findTrack (p, "t3")->armed);
+        }
+
+        beginTest ("addTrack por instrumento e setTrackInstrument");
+        {
+            Project p;
+            InstrumentInput midi;
+            midi.kind = InputKind::midi;
+            const auto a = addInstrument (p, midi, "A");
+            const auto b = addInstrument (p, midi, "B");
+            const auto t = addTrack (p, a, "Faixa A");
+            expect (t.isNotEmpty() && findTrack (p, t)->instrumentId == a);
+            expect (addTrack (p, juce::String ("nao-existe"), "x").isEmpty(), "instrumento inexistente: projeto intacto");
+            expectEquals ((int) p.tracks.size(), 1);
+            const auto free = addTrack (p, juce::String(), "Importado");
+            expect (free.isNotEmpty() && findTrack (p, free)->instrumentId.isEmpty());
+
+            findTrack (p, t)->armed = true;
+            expect (setTrackInstrument (p, t, b) && findTrack (p, t)->instrumentId == b && findTrack (p, t)->armed);
+            expect (! setTrackInstrument (p, t, b), "nada mudou");
+            expect (! setTrackInstrument (p, t, "nao-existe") && ! setTrackInstrument (p, "nao-existe", b));
+            expect (setTrackInstrument (p, t, {}) && findTrack (p, t)->instrumentId.isEmpty() && ! findTrack (p, t)->armed,
+                    "sem instrumento: desarma");
+
+            for (int i = 2; i < maxTracks; ++i)
+                expect (addTrack (p, a, "x").isNotEmpty());
+            expect (addTrack (p, a, "x").isEmpty(), "limite de 16 faixas");
+            expectEquals ((int) p.instruments.size(), 2, "faixas não criam instrumentos");
         }
 
         beginTest ("JSON v4 ida e volta: 3 instrumentos e faixas apontando");

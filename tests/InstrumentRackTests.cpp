@@ -2,6 +2,7 @@
 
 #include <juce_core/juce_core.h>
 
+#include "LegacySourceHelpers.h"
 #include "engine/InstrumentRack.h"
 #include "instruments/DrumKitInstrument.h"
 #include "instruments/SonsInstrument.h"
@@ -1030,11 +1031,11 @@ public:
 
             expect (ed.setInstrumentProfile (iid, "perfil2"));
             expect (! ed.setInstrumentProfile (iid, "perfil2"));
-            expect (ed.setTrackInstrumentState (t, "estadoA2"));
+            expect (setTrackInstrumentState (ed, t, "estadoA2"));
             expect (! ed.canUndo());
 
             expect (ed.apply ("renomear", [&] (Project& pr) { findTrack (pr, t)->name = "X"; return true; }));
-            expect (ed.setTrackInstrumentState (t, "estadoA3"));
+            expect (setTrackInstrumentState (ed, t, "estadoA3"));
             expect (ed.setInstrumentProfile (iid, "perfil3"));
             expect (ed.undo());
             expectEquals (ed.project().tracks[0].name, juce::String ("Bateria"));
@@ -1047,7 +1048,7 @@ public:
                 instOf (pr, t).plugin.stateBase64 = {};
                 return true;
             }));
-            expect (ed.setTrackInstrumentState (t, "estadoB"));
+            expect (setTrackInstrumentState (ed, t, "estadoB"));
             expect (ed.undo());
             expectEquals (instOf (ed.project(), ed.project().tracks[0].id).plugin.path, juce::String ("A.vst3"));
             expectEquals (instOf (ed.project(), ed.project().tracks[0].id).plugin.stateBase64, juce::String ("estadoA3"));
@@ -1109,12 +1110,12 @@ public:
                 juce::String id;
                 ed.apply ("faixa", [&id] (Project& pr) { id = addTrack (pr, instrumentSource(), "Bateria"); return true; });
                 int calls = 0;
-                session.beforeSave = [&] { ++calls; ed.setTrackInstrumentState (id, "salvo"); };
+                session.beforeSave = [&] { ++calls; setTrackInstrumentState (ed, id, "salvo"); };
                 expect (session.saveNow (error), error);
                 expectEquals (calls, 1);
 
                 // Trocar de projeto salva o anterior mesmo sem mudança pendente (o estado do plugin pode ter mudado).
-                session.beforeSave = [&] { ++calls; ed.setTrackInstrumentState (id, "ao trocar"); };
+                session.beforeSave = [&] { ++calls; setTrackInstrumentState (ed, id, "ao trocar"); };
                 expect (session.create (dir2, 48000, error), error);
                 expectEquals (calls, 2);
                 session.beforeSave = nullptr;

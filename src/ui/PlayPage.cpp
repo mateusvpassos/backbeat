@@ -191,8 +191,8 @@ PlayPage::PlayPage (PlayContext context) : ctx (std::move (context))
     setWantsKeyboardFocus (false);
 
     // ---- configurações salvas ----
-    trackId = ctx.settings.get ("tocar", "faixa").toString();
-    padsTrackId = ctx.settings.get ("tocar", "faixaPads").toString();
+    instrId = ctx.settings.get ("tocar", "instrumento").toString();
+    padsInstrId = ctx.settings.get ("tocar", "instrumentoPads").toString();
     octave = juce::jlimit (play::minOctave, play::maxOctave, settingInt ("oitava", 0));
     transpose = juce::jlimit (play::minTranspose, play::maxTranspose, settingInt ("transpor", 0));
     curve = juce::jlimit (0, 3, settingInt ("curva", 1));
@@ -203,6 +203,7 @@ PlayPage::PlayPage (PlayContext context) : ctx (std::move (context))
         keyboardKeys = saved;
     {
         const auto mode = ctx.settings.get ("tocar", "modoPads").toString();
+        padModeChosen = mode.isNotEmpty();
         padMode = mode == "acordes" ? PadMode::acordes : mode == "funcoes" ? PadMode::funcoes : PadMode::bateria;
         juce::StringArray saved;
         saved.addTokens (ctx.settings.get ("tocar", "padSons").toString(), ",", "");
@@ -213,34 +214,38 @@ PlayPage::PlayPage (PlayContext context) : ctx (std::move (context))
     }
 
     // ---- topo ----
-    theme::body (trackLabel, "Faixa");
-    trackLabel.setColour (juce::Label::textColourId, theme::muted);
+    theme::body (instrLabel, "Instrumento");
+    instrLabel.setColour (juce::Label::textColourId, theme::muted);
     theme::body (warnLabel);
     warnLabel.setColour (juce::Label::textColourId, theme::warn);
-    theme::body (noTrackLabel, L"Nenhuma faixa de instrumento.");
-    noTrackLabel.setColour (juce::Label::textColourId, theme::muted);
-    createTrackButton.getProperties().set ("variant", "primary");
-    createTrackButton.setTooltip (L"Cria uma faixa com o Sons Backbeat, já ouvindo");
-    createTrackButton.onClick = [this] { if (ctx.createTrack) ctx.createTrack(); };
-    listenButton.setTooltip (L"Liga \"ouvir\" nesta faixa");
+    theme::body (noInstrLabel, L"Nenhum instrumento MIDI no projeto.");
+    noInstrLabel.setColour (juce::Label::textColourId, theme::muted);
+    createInstrButton.getProperties().set ("variant", "primary");
+    createInstrButton.setTooltip (L"Cria um instrumento com o Sons Backbeat, já ouvindo");
+    createInstrButton.onClick = [this] { if (ctx.createInstrument) ctx.createInstrument(); };
+    listenButton.setTooltip (L"Liga \"ouvir\" neste instrumento");
     listenButton.onClick = [this]
     {
-        const auto id = listenTrackId;
-        ctx.editor.apply (L"Ouvir", [id] (tl::Project& p) { return tl::setTrackMonitor (p, id, true); });
+        const auto id = listenInstrId;
+        ctx.editor.apply (L"Ouvir", [id] (tl::Project& p)
+        {
+            auto* i = tl::findInstrument (p, id);
+            return i != nullptr && ! i->monitor && (i->monitor = true);
+        });
     };
-    trackCombo.onChange = [this]
+    instrCombo.onChange = [this]
     {
-        const int i = trackCombo.getSelectedId() - 1;
-        if (juce::isPositiveAndBelow (i, trackComboIds.size()))
-            selectTrack (trackComboIds[i]);
+        const int i = instrCombo.getSelectedId() - 1;
+        if (juce::isPositiveAndBelow (i, instrComboIds.size()))
+            selectInstrument (instrComboIds[i]);
     };
-    for (auto* b : { &createTrackButton, &listenButton })
+    for (auto* b : { &createInstrButton, &listenButton })
         styleButton (*b);
-    styleCombo (trackCombo);
-    for (auto* l : { &trackLabel, &warnLabel, &noTrackLabel })
+    styleCombo (instrCombo);
+    for (auto* l : { &instrLabel, &warnLabel, &noInstrLabel })
         addAndMakeVisible (*l);
-    addAndMakeVisible (trackCombo);
-    addAndMakeVisible (createTrackButton);
+    addAndMakeVisible (instrCombo);
+    addAndMakeVisible (createInstrButton);
     addAndMakeVisible (listenButton);
 
     // ---- Sons ----
@@ -287,12 +292,12 @@ PlayPage::PlayPage (PlayContext context) : ctx (std::move (context))
     addAndMakeVisible (curveCombo);
 
     sustainButton.setClickingTogglesState (true);
-    sustainButton.setTooltip (L"Pedal de sustain (CC64) da faixa");
+    sustainButton.setTooltip (L"Pedal de sustain (CC64) do instrumento");
     sustainButton.onClick = [this] { setSustain (sustainButton.getToggleState()); };
     styleButton (sustainButton);
     addAndMakeVisible (sustainButton);
 
-    // ---- Knobs (Volume = ganho da faixa; os outros são do Sons Backbeat) ----
+    // ---- Knobs (Volume = volume do instrumento; os outros são do Sons Backbeat) ----
     static const wchar_t* const knobNames[numKnobs] { L"Volume", L"Filtro", L"Ressonância", L"Ataque", L"Release", L"Reverb", L"Delay", L"Vibrato" };
     const inst::Knobs d;
     const double defaults[numKnobs] { 0.0, d.cutoff, d.reso, d.attack, d.release, d.reverb, d.delay, d.vibrato };
@@ -352,6 +357,7 @@ PlayPage::PlayPage (PlayContext context) : ctx (std::move (context))
             if (i == (int) padMode)
                 return;
             padMode = (PadMode) i;
+            padModeChosen = true;
             setSetting ("modoPads", i == 0 ? "bateria" : i == 1 ? "acordes" : "funcoes");
             updatePads();
             layoutPadControls();
@@ -370,20 +376,20 @@ PlayPage::PlayPage (PlayContext context) : ctx (std::move (context))
         addAndMakeVisible (*p);
         pads[(size_t) i] = std::move (p);
     }
-    theme::caption (padTrackLabel, L"Faixa dos pads");
+    theme::caption (padInstrLabel, L"Instrumento dos pads");
     theme::caption (keyLabel, "Tom");
-    addAndMakeVisible (padTrackLabel);
+    addAndMakeVisible (padInstrLabel);
     addAndMakeVisible (keyLabel);
-    padTrackCombo.setTooltip (L"Faixa de instrumento que os pads de bateria tocam (padrão: a primeira com Bateria Backbeat)");
-    padTrackCombo.onChange = [this]
+    padInstrCombo.setTooltip (L"Instrumento que os pads de bateria tocam (padrão: o primeiro com Bateria Backbeat)");
+    padInstrCombo.onChange = [this]
     {
-        const int i = padTrackCombo.getSelectedId() - 1;
-        if (juce::isPositiveAndBelow (i, padTrackIds.size()))
-            selectPadsTrack (padTrackIds[i]);
+        const int i = padInstrCombo.getSelectedId() - 1;
+        if (juce::isPositiveAndBelow (i, padInstrIds.size()))
+            selectPadsInstrument (padInstrIds[i]);
     };
     for (int i = 0; i < 4; ++i)
         kitCombo.addItem (kitNames[i], i + 1);
-    kitCombo.setTooltip (L"Kit da Bateria Backbeat da faixa dos pads");
+    kitCombo.setTooltip (L"Kit da Bateria Backbeat do instrumento dos pads");
     kitCombo.onChange = [this]
     {
         if (auto* kit = instrumentAt<inst::DrumKitInstrument> (padSlot()))
@@ -436,7 +442,7 @@ PlayPage::PlayPage (PlayContext context) : ctx (std::move (context))
         addAndMakeVisible (*b);
     }
     updatePadsMidiButtons();
-    for (auto* c : { &padTrackCombo, &kitCombo, &keyCombo })
+    for (auto* c : { &padInstrCombo, &kitCombo, &keyCombo })
     {
         styleCombo (*c);
         addAndMakeVisible (*c);
@@ -490,49 +496,76 @@ void PlayPage::visibilityChanged()
 }
 
 // ---------------------------------------------------------------------------
-// Faixas
+// Instrumentos
 // ---------------------------------------------------------------------------
 
-std::vector<PlayPage::TrackItem> PlayPage::instrumentTracks() const
+// Settings antigas guardavam ids de faixa (tocar.faixa/faixaPads): uma vez, viram o id do instrumento da faixa
+// (só quando o projeto já tem faixas; antes disso a escolha antiga fica guardada).
+void PlayPage::migrateTrackSettings()
 {
-    std::vector<TrackItem> items;
-    const auto& tracks = ctx.editor.project().tracks;
-    for (int i = 0; i < juce::jmin ((int) tracks.size(), tl::maxTracks); ++i)
+    const auto& project = ctx.editor.project();
+    if (project.tracks.empty())
+        return;
+    bool migrated = false;
+    for (const auto& [oldKey, newKey] : { std::pair { "faixa", "instrumento" }, std::pair { "faixaPads", "instrumentoPads" } })
     {
-        const auto& t = tracks[(size_t) i];
-        const auto& project = ctx.editor.project();
-        if (tl::trackSource (project, t).kind == tl::SourceKind::instrument)
-            items.push_back ({ t.id, t.name, tl::trackPluginPath (project, t), i, tl::trackMonitor (project, t) });
+        const auto old = ctx.settings.get ("tocar", oldKey).toString();
+        if (old.isEmpty())
+            continue;
+        if (ctx.settings.get ("tocar", newKey).toString().isEmpty())
+            if (const auto* t = tl::findTrack (project, old); t != nullptr && t->instrumentId.isNotEmpty())
+                ctx.settings.set ("tocar", newKey, t->instrumentId);
+        ctx.settings.set ("tocar", oldKey, juce::String());
+        migrated = true;
+    }
+    if (migrated)
+    {
+        instrId = ctx.settings.get ("tocar", "instrumento").toString();
+        padsInstrId = ctx.settings.get ("tocar", "instrumentoPads").toString();
+        ctx.settings.save();
+    }
+}
+
+std::vector<PlayPage::InstItem> PlayPage::midiInstruments() const
+{
+    std::vector<InstItem> items;
+    const auto& instruments = ctx.editor.project().instruments;
+    for (int i = 0; i < juce::jmin ((int) instruments.size(), tl::maxInstruments); ++i)
+    {
+        const auto& inst = instruments[(size_t) i];
+        if (inst.input.kind == tl::InputKind::midi)
+            items.push_back ({ inst.id, inst.name, inst.plugin.path, i, inst.monitor });
     }
     return items;
 }
 
-int PlayPage::slotOfTrack (const juce::String& id) const
+int PlayPage::channelOfInstrument (const juce::String& id) const
 {
     if (id.isEmpty())
         return -1;
-    const auto& tracks = ctx.editor.project().tracks;
-    for (int i = 0; i < juce::jmin ((int) tracks.size(), tl::maxTracks); ++i)
-        if (tracks[(size_t) i].id == id)
-            return tl::trackSource (ctx.editor.project(), tracks[(size_t) i]).kind == tl::SourceKind::instrument ? i : -1;
+    const auto& instruments = ctx.editor.project().instruments;
+    for (int i = 0; i < juce::jmin ((int) instruments.size(), tl::maxInstruments); ++i)
+        if (instruments[(size_t) i].id == id)
+            return instruments[(size_t) i].input.kind == tl::InputKind::midi ? i : -1;
     return -1;
 }
 
-const tl::Track* PlayPage::trackById (const juce::String& id) const
+const tl::Instrument* PlayPage::instrumentById (const juce::String& id) const
 {
-    const int slot = slotOfTrack (id);
-    return slot >= 0 ? &ctx.editor.project().tracks[(size_t) slot] : nullptr;
+    const int channel = channelOfInstrument (id);
+    return channel >= 0 ? &ctx.editor.project().instruments[(size_t) channel] : nullptr;
 }
 
+// O "slot" da tela é o canal de instrumento do motor (= índice do instrumento no projeto).
 int PlayPage::channelOf (int slot) const
 {
-    return tl::trackInstrumentIndex (ctx.editor.project(), slot);
+    return juce::isPositiveAndBelow (slot, (int) ctx.editor.project().instruments.size()) ? slot : -1;
 }
 
 juce::String PlayPage::instrumentIdOf (int slot) const
 {
     const auto& p = ctx.editor.project();
-    return juce::isPositiveAndBelow (slot, (int) p.tracks.size()) ? p.tracks[(size_t) slot].instrumentId : juce::String();
+    return juce::isPositiveAndBelow (slot, (int) p.instruments.size()) ? p.instruments[(size_t) slot].id : juce::String();
 }
 
 template <class T>
@@ -541,27 +574,27 @@ T* PlayPage::instrumentAt (int slot) const
     return dynamic_cast<T*> (ctx.engine.getInstrumentPlugin (channelOf (slot)));
 }
 
-void PlayPage::selectTrack (const juce::String& id)
+void PlayPage::selectInstrument (const juce::String& id)
 {
-    if (id == trackId)
+    if (id == instrId)
         return;
     releaseAll();
     flushDirty();
     if (volumeDirty)
         commitVolume();
-    trackId = id;
-    setSetting ("faixa", id);
+    instrId = id;
+    setSetting ("instrumento", id);
     soundsSignature = {};
     refresh();
 }
 
-void PlayPage::selectPadsTrack (const juce::String& id)
+void PlayPage::selectPadsInstrument (const juce::String& id)
 {
-    if (id == padsTrackId)
+    if (id == padsInstrId)
         return;
     releaseAll();
-    padsTrackId = id;
-    setSetting ("faixaPads", id);
+    padsInstrId = id;
+    setSetting ("instrumentoPads", id);
     refresh();
 }
 
@@ -571,10 +604,11 @@ void PlayPage::selectPadsTrack (const juce::String& id)
 
 void PlayPage::refresh()
 {
-    const auto items = instrumentTracks();
-    hasTrack = ! items.empty();
+    migrateTrackSettings();
+    const auto items = midiInstruments();
+    hasInstrument = ! items.empty();
 
-    const auto find = [&items] (const juce::String& id) -> const TrackItem*
+    const auto find = [&items] (const juce::String& id) -> const InstItem*
     {
         for (const auto& t : items)
             if (t.id == id)
@@ -582,66 +616,84 @@ void PlayPage::refresh()
         return nullptr;
     };
 
-    // A faixa escolhida sumiu (ou ainda não houve escolha): a primeira. Notas só vão para a faixa escolhida.
-    if (hasTrack && find (trackId) == nullptr)
+    // O instrumento escolhido sumiu (ou ainda não houve escolha): o primeiro. Notas só vão para o escolhido.
+    if (hasInstrument && find (instrId) == nullptr)
     {
-        trackId = items.front().id;
-        setSetting ("faixa", trackId);
+        instrId = items.front().id;
+        setSetting ("instrumento", instrId);
     }
-    // Sem faixas (projeto ainda abrindo, por exemplo) a escolha salva fica guardada; nada soa até a faixa existir.
-    if (hasTrack && find (padsTrackId) == nullptr)
+    // Sem instrumentos (projeto ainda abrindo, por exemplo) a escolha salva fica guardada; nada soa até ele existir.
+    if (hasInstrument && find (padsInstrId) == nullptr)
     {
-        padsTrackId = items.front().id;
+        // Padrão dos pads: o primeiro Bateria Backbeat, depois o primeiro instrumento de bateria, senão o primeiro.
+        padsInstrId = items.front().id;
+        const auto& instruments = ctx.editor.project().instruments;
+        bool found = false;
         for (const auto& t : items)
             if (t.path == builtin::bateria)
             {
-                padsTrackId = t.id;
+                padsInstrId = t.id;
+                found = true;
                 break;
             }
-        setSetting ("faixaPads", padsTrackId);
+        for (const auto& t : items)
+            if (! found && tl::isDrumInstrument (instruments[(size_t) t.slot]))
+            {
+                padsInstrId = t.id;
+                break;
+            }
+        setSetting ("instrumentoPads", padsInstrId);
     }
 
-    // seletores de faixa (só reconstrói se mudou)
+    // seletores de instrumento (só reconstrói se mudou)
     juce::String signature;
     for (const auto& t : items)
         signature << t.id << '|' << t.name << ';';
-    if (signature != trackSignature)
+    if (signature != instrSignature)
     {
-        trackSignature = signature;
-        trackCombo.clear (juce::dontSendNotification);
-        padTrackCombo.clear (juce::dontSendNotification);
-        trackComboIds.clear();
-        padTrackIds.clear();
+        instrSignature = signature;
+        instrCombo.clear (juce::dontSendNotification);
+        padInstrCombo.clear (juce::dontSendNotification);
+        instrComboIds.clear();
+        padInstrIds.clear();
         for (const auto& t : items)
         {
-            trackComboIds.add (t.id);
-            padTrackIds.add (t.id);
-            trackCombo.addItem (t.name, trackComboIds.size());
-            padTrackCombo.addItem (t.name, padTrackIds.size());
+            instrComboIds.add (t.id);
+            padInstrIds.add (t.id);
+            instrCombo.addItem (t.name, instrComboIds.size());
+            padInstrCombo.addItem (t.name, padInstrIds.size());
         }
     }
-    trackCombo.setSelectedId (trackComboIds.indexOf (trackId) + 1, juce::dontSendNotification);
-    padTrackCombo.setSelectedId (padTrackIds.indexOf (padsTrackId) + 1, juce::dontSendNotification);
+    instrCombo.setSelectedId (instrComboIds.indexOf (instrId) + 1, juce::dontSendNotification);
+    padInstrCombo.setSelectedId (padInstrIds.indexOf (padsInstrId) + 1, juce::dontSendNotification);
 
-    const auto* main = find (trackId);
-    trackLabel.setVisible (hasTrack);
-    trackCombo.setVisible (hasTrack);
-    noTrackLabel.setVisible (! hasTrack);
-    createTrackButton.setVisible (! hasTrack);
-    // Aviso: a faixa tocada, ou a dos pads (modo Bateria), com "ouvir" desligado não soa.
-    const auto* padsItem = find (padsTrackId);
+    const auto* main = find (instrId);
+    instrLabel.setVisible (hasInstrument);
+    instrCombo.setVisible (hasInstrument);
+    noInstrLabel.setVisible (! hasInstrument);
+    createInstrButton.setVisible (! hasInstrument);
+    // Aviso: o instrumento tocado, ou o dos pads (modo Bateria), com "ouvir" desligado não soa.
+    const auto* padsItem = find (padsInstrId);
     juce::String warnText;
-    listenTrackId = {};
+    listenInstrId = {};
     if (main != nullptr && ! main->listening)
     {
-        warnText = L"\"Ouvir\" desligado: a faixa não soa.";
-        listenTrackId = main->id;
+        warnText = L"\"Ouvir\" desligado: o instrumento não soa.";
+        listenInstrId = main->id;
     }
     else if (padMode == PadMode::bateria && padsItem != nullptr && ! padsItem->listening)
     {
-        warnText = L"\"Ouvir\" desligado na faixa dos pads: " + padsItem->name + L" não soa.";
-        listenTrackId = padsItem->id;
+        warnText = L"\"Ouvir\" desligado no instrumento dos pads: " + padsItem->name + L" não soa.";
+        listenInstrId = padsItem->id;
     }
+    // Sem modo salvo, os pads começam pelo tipo do instrumento tocado (Bateria se for de bateria, senão Acordes).
+    if (! padModeChosen && main != nullptr)
+        if (const auto* inst = instrumentById (instrId))
+        {
+            padMode = play::initialPadMode (*inst);
+            for (int i = 0; i < 3; ++i)
+                modeButtons[(size_t) i].setToggleState (i == (int) padMode, juce::dontSendNotification);
+        }
     warnLabel.setVisible (warnText.isNotEmpty());
     listenButton.setVisible (warnText.isNotEmpty());
     if (warnLabel.getText() != warnText)
@@ -660,10 +712,10 @@ void PlayPage::refresh()
 
 void PlayPage::rebuildSounds()
 {
-    const auto items = instrumentTracks();
+    const auto items = midiInstruments();
     juce::String path;
     for (const auto& t : items)
-        if (t.id == trackId)
+        if (t.id == instrId)
             path = t.path;
 
     const bool isSons = path == builtin::sons, isDrums = path == builtin::bateria;
@@ -714,7 +766,7 @@ void PlayPage::rebuildSounds()
         const bool loaded = slot >= 0 && ctx.rack.isLoaded (instrumentIdOf (slot));
         const auto error = slot >= 0 ? ctx.rack.loadError (instrumentIdOf (slot)) : juce::String();
         pluginCaption.setText (slot < 0 ? juce::String()
-                             : path.isEmpty() ? juce::String (L"A faixa não tem instrumento. Escolha um no cabeçalho da faixa (timeline) ou na página Bateria.")
+                             : path.isEmpty() ? juce::String (L"O instrumento não tem plugin. Escolha um na tela Instrumentos (Ctrl+2).")
                                               : pluginDisplayName (path) + (error.isNotEmpty() ? L" — " + error
                                                                             : loaded ? juce::String (L" — o plugin tem o próprio painel de sons.")
                                                                                      : juce::String (L" — carregando...")),
@@ -726,12 +778,11 @@ void PlayPage::rebuildSounds()
 
 void PlayPage::updateKnobs()
 {
-    const auto* track = trackById (trackId);
+    const auto* instrument = instrumentById (instrId);
     const int slot = mainSlot();
-    const bool isSons = track != nullptr && tl::trackPluginPath (ctx.editor.project(), *track) == builtin::sons;
+    const bool isSons = instrument != nullptr && instrument->plugin.path == builtin::sons;
 
     auto& volume = knobs[0];
-    const auto* instrument = track != nullptr ? tl::trackInstrument (ctx.editor.project(), *track) : nullptr;
     volume.setActive (instrument != nullptr);
     if (instrument != nullptr && ! volume.isDragging() && ! volumeDirty)
         volume.setValue (instrument->gainDb);
@@ -767,10 +818,9 @@ void PlayPage::applyKnobsToInstrument()
 void PlayPage::commitVolume()
 {
     volumeDirty = false;
-    const auto* track = trackById (trackId);
-    if (track == nullptr || track->instrumentId.isEmpty())
+    const auto id = instrId;
+    if (instrumentById (id) == nullptr)
         return;
-    const auto id = track->instrumentId;   // provisório: o instrumento da faixa (Task 5: o instrumento escolhido)
     const auto db = (float) knobs[0].getValue();
     ctx.editor.apply (L"Volume do instrumento", [&] (tl::Project& p)
     {
@@ -858,7 +908,7 @@ void PlayPage::sendNote (int slot, int note, int velocity, bool on)
 
 void PlayPage::releaseHeld (const Held& h)
 {
-    const int slot = slotOfTrack (h.trackId);   // faixa apagada nesse meio tempo: nada a soltar
+    const int slot = channelOfInstrument (h.instrId);   // instrumento apagado nesse meio tempo: nada a soltar
     if (slot < 0)
         return;
     for (int n : h.notes)
@@ -871,7 +921,7 @@ void PlayPage::noteFromKeyboard (int note, bool on)
     {
         const int slot = mainSlot();
         const int played = play::playedNote (note, 0, transpose);
-        mouseHeld = { trackId, { played }, note };
+        mouseHeld = { instrId, { played }, note };
         sendNote (slot, played, currentVelocity(), true);
     }
     else
@@ -936,14 +986,14 @@ void PlayPage::padDown (int pad, int velocityIn)
     int slot = -1;
     if (padMode == PadMode::bateria)
     {
-        h.trackId = padsTrackId;
+        h.instrId = padsInstrId;
         slot = padSlot();
         if (const int note = padNoteFor (pad); note >= 0)
             h.notes.push_back (note);
     }
     else
     {
-        h.trackId = trackId;
+        h.instrId = instrId;
         slot = mainSlot();
         for (int n : play::chordForPad (pad, chordKey, chordMinor))
             h.notes.push_back (play::playedNote (n, octave, transpose));
@@ -1044,9 +1094,9 @@ void PlayPage::updatePads()
         pads[(size_t) i]->set (name, lit);
     }
 
-    // kit da faixa dos pads
-    const auto* padTrack = trackById (padsTrackId);
-    const bool drums = padTrack != nullptr && tl::trackPluginPath (ctx.editor.project(), *padTrack) == builtin::bateria;
+    // kit do instrumento dos pads
+    const auto* padInstr = instrumentById (padsInstrId);
+    const bool drums = padInstr != nullptr && padInstr->plugin.path == builtin::bateria;
     if (drums)
     {
         const auto* kit = instrumentAt<inst::DrumKitInstrument> (padSlot());
@@ -1080,7 +1130,7 @@ bool PlayPage::handleKeyPressed (const juce::KeyPress& key)
     {
         const int base = play::pcBaseNote + semitone;
         const int slot = mainSlot();
-        Held h { trackId, { play::playedNote (base, octave, transpose) }, base + octave * 12 };
+        Held h { instrId, { play::playedNote (base, octave, transpose) }, base + octave * 12 };
         sendNote (slot, h.notes.front(), currentVelocity(), true);
         keyboard.setLit (h.litNote, true);
         heldKeys[code] = std::move (h);
@@ -1130,23 +1180,23 @@ void PlayPage::handleKeyStateChanged()
     }
 }
 
-// Vale em qualquer tela: a faixa da tela Tocar (sem ela, a primeira faixa de instrumento desse dispositivo).
+// Vale em qualquer tela: o instrumento da tela Tocar (sem ele, o primeiro instrumento MIDI desse dispositivo).
 void PlayPage::handleController (int device, int cc, int value)
 {
     if (cc < firstCc || cc >= firstCc + numKnobs || device <= 0 || ! ctx.midiDeviceOf)
         return;
-    const auto* track = trackById (trackId);
-    if (track == nullptr)
+    const auto* instrument = instrumentById (instrId);
+    if (instrument == nullptr)
     {
-        for (const auto& t : instrumentTracks())
-            if (const auto* candidate = trackById (t.id); candidate != nullptr && ctx.midiDeviceOf (*candidate) == device)
+        for (const auto& t : midiInstruments())
+            if (const auto* candidate = instrumentById (t.id); candidate != nullptr && ctx.midiDeviceOf (*candidate) == device)
             {
-                selectTrack (t.id);
-                track = trackById (trackId);
+                selectInstrument (t.id);
+                instrument = instrumentById (instrId);
                 break;
             }
     }
-    if (track == nullptr || ctx.midiDeviceOf (*track) != device)
+    if (instrument == nullptr || ctx.midiDeviceOf (*instrument) != device)
         return;
     if (! isShowing())
         updateKnobs();   // tela fechada: ativo/valores podem estar velhos (o timer não roda)
@@ -1202,11 +1252,11 @@ int PlayPage::padsMidiDevice() const
 {
     if (! ctx.midiDeviceOf)
         return -1;
-    if (const auto* main = trackById (trackId))
+    if (const auto* main = instrumentById (instrId))
         if (const int d = ctx.midiDeviceOf (*main); d > 0)
             return d;
-    if (const auto* padTrack = trackById (padsTrackId))
-        if (const int d = ctx.midiDeviceOf (*padTrack); d > 0)
+    if (const auto* padInstr = instrumentById (padsInstrId))
+        if (const int d = ctx.midiDeviceOf (*padInstr); d > 0)
             return d;
     return -1;
 }
@@ -1215,14 +1265,13 @@ void PlayPage::updatePadsMidiMask()
 {
     const bool active = isVisible() && padsFromMidi;
     const int device = active ? padsMidiDevice() : -1;
-    // Provisório: por faixa de instrumento, no canal do instrumento dela.
+    // Todo instrumento MIDI desse dispositivo ignora as notas do canal 10 enquanto os pads as recebem.
     const auto& project = ctx.editor.project();
     std::array<bool, tl::maxInstruments> blocked {};
-    for (int i = 0; device > 0 && i < juce::jmin ((int) project.tracks.size(), tl::maxTracks); ++i)
+    for (int c = 0; device > 0 && c < juce::jmin ((int) project.instruments.size(), tl::maxInstruments); ++c)
     {
-        const auto& t = project.tracks[(size_t) i];
-        if (const int c = channelOf (i); c >= 0 && tl::trackSource (project, t).kind == tl::SourceKind::instrument
-                                         && ctx.midiDeviceOf (t) == device)
+        const auto& inst = project.instruments[(size_t) c];
+        if (inst.input.kind == tl::InputKind::midi && ctx.midiDeviceOf (inst) == device)
             blocked[(size_t) c] = true;
     }
     for (int c = 0; c < tl::maxInstruments; ++c)
@@ -1234,7 +1283,7 @@ void PlayPage::updatePadsMidiButtons()
     juce::StringArray names;
     for (size_t i = 0; i < padsMidi.size(); ++i)
         names.add (juce::String ((int) i + 1) + "=" + play::noteName (padsMidi[i]));
-    padsMidiButton.setTooltip (L"Pads do teclado MIDI da faixa (canal 10) tocam estes pads, no modo atual; a 1ª batida de cada pad "
+    padsMidiButton.setTooltip (L"Pads do teclado MIDI do instrumento (canal 10) tocam estes pads, no modo atual; a 1ª batida de cada pad "
                                L"liga a nota ao próximo pad livre. Ligados, o instrumento não recebe essas notas direto.\n"
                                + (names.isEmpty() ? juce::String (L"Nenhum pad ligado ainda.") : names.joinIntoString (", ")));
     relearnButton.setEnabled (! padsMidi.empty());
@@ -1335,9 +1384,9 @@ void PlayPage::paintHead (juce::Graphics& g, juce::Rectangle<int> panel, const c
 void PlayPage::paint (juce::Graphics& g)
 {
     juce::String soundsTitle = "Sons";
-    if (const auto* track = trackById (trackId))
+    if (const auto* instrument = instrumentById (instrId))
     {
-        const auto path = tl::trackPluginPath (ctx.editor.project(), *track);
+        const auto& path = instrument->plugin.path;
         soundsTitle = path == builtin::bateria ? juce::String ("Kits")
                     : path.isNotEmpty() && path != builtin::sons ? pluginDisplayName (path) : juce::String ("Sons");
     }
@@ -1356,9 +1405,10 @@ void PlayPage::paint (juce::Graphics& g)
 void PlayPage::layoutPadControls()
 {
     const bool drums = padMode == PadMode::bateria, chords = padMode == PadMode::acordes;
-    padTrackLabel.setVisible (drums);
-    padTrackCombo.setVisible (drums);
-    kitCombo.setVisible (drums);
+    padInstrLabel.setVisible (drums);
+    padInstrCombo.setVisible (drums);
+    const auto* padInstr = instrumentById (padsInstrId);
+    kitCombo.setVisible (drums && padInstr != nullptr && padInstr->plugin.path == builtin::bateria);   // kit só na Bateria Backbeat
     keyLabel.setVisible (chords);
     keyCombo.setVisible (chords);
     for (auto& b : scaleButtons)
@@ -1369,11 +1419,11 @@ void PlayPage::resized()
 {
     auto area = getLocalBounds();
 
-    // ---- topo: Faixa [combo] aviso ----
+    // ---- topo: Instrumento [combo] aviso ----
     {
         auto row = area.removeFromTop (30);
-        trackLabel.setBounds (row.removeFromLeft (52));
-        trackCombo.setBounds (row.removeFromLeft (juce::jmin (240, row.getWidth())));
+        instrLabel.setBounds (row.removeFromLeft (84));
+        instrCombo.setBounds (row.removeFromLeft (juce::jmin (240, row.getWidth())));
         row.removeFromLeft (14);
         auto labelW = juce::roundToInt (juce::GlyphArrangement::getStringWidth (warnLabel.getFont(), warnLabel.getText())) + 12;
         warnLabel.setBounds (row.removeFromLeft (labelW));
@@ -1381,10 +1431,10 @@ void PlayPage::resized()
         listenButton.setBounds (row.removeFromLeft (juce::jmin (row.getWidth(), 110)));
 
         auto none = getLocalBounds().removeFromTop (30);
-        labelW = juce::roundToInt (juce::GlyphArrangement::getStringWidth (noTrackLabel.getFont(), noTrackLabel.getText())) + 12;
-        noTrackLabel.setBounds (none.removeFromLeft (labelW));
+        labelW = juce::roundToInt (juce::GlyphArrangement::getStringWidth (noInstrLabel.getFont(), noInstrLabel.getText())) + 12;
+        noInstrLabel.setBounds (none.removeFromLeft (labelW));
         none.removeFromLeft (8);
-        createTrackButton.setBounds (none.removeFromLeft (juce::jmin (none.getWidth(), 210)));
+        createInstrButton.setBounds (none.removeFromLeft (juce::jmin (none.getWidth(), 210)));
     }
     area.removeFromTop (14);
 
@@ -1446,9 +1496,9 @@ void PlayPage::resized()
         row.removeFromLeft (10);
         // opções do modo, à direita da fileira
         auto opts = row;
-        const int labelW = juce::roundToInt (juce::GlyphArrangement::getStringWidth (padTrackLabel.getFont(), padTrackLabel.getText())) + 6;
-        padTrackLabel.setBounds (opts.removeFromLeft (labelW));
-        padTrackCombo.setBounds (opts.removeFromLeft (juce::jmin (160, juce::jmax (60, opts.getWidth() - 110))));
+        const int labelW = juce::roundToInt (juce::GlyphArrangement::getStringWidth (padInstrLabel.getFont(), padInstrLabel.getText())) + 6;
+        padInstrLabel.setBounds (opts.removeFromLeft (labelW));
+        padInstrCombo.setBounds (opts.removeFromLeft (juce::jmin (160, juce::jmax (60, opts.getWidth() - 110))));
         opts.removeFromLeft (6);
         kitCombo.setBounds (opts.removeFromLeft (juce::jmin (104, opts.getWidth())));
 

@@ -38,21 +38,16 @@ public:
     std::function<void (int trackIndex)> onArmChanged;
     std::function<void (const juce::String&)> onStatus;
 
-    // Botão de origem do cabeçalho: texto, se está disponível (vermelho se não) e dica.
-    struct SourceInfo { juce::String caption, tooltip; bool available = true; };
-    std::function<SourceInfo (int trackIndex, const tl::Source&)> describeSource;
-    // Abre o menu de origem junto do botão; a escolha chega em onChosen (que passa por ProjectEditor::apply).
-    // Faixa de instrumento: o menu edita a entrada MIDI e o plugin da faixa direto (por trackId).
-    std::function<void (juce::Component& target, const juce::String& trackId, const tl::Source& current,
-                        std::function<void (const tl::Source&)> onChosen)> chooseSource;
+    // "Novo instrumento..." no menu de instrumento do cabeçalho: o app leva à tela Instrumentos (trackId = a faixa).
+    std::function<void (const juce::String& trackId)> onNewInstrument;
     // Volume arrastado no cabeçalho: só o motor (o projeto muda ao soltar, com desfazer).
     std::function<void (int trackIndex, double gainDb)> onGainPreview;
 
     void setAudioDir (const juce::File&);     // pasta audio/ do projeto; File() = nenhum projeto aberto
     void setTrackLevel (int trackIndex, float linearPeak, bool clipped);
     void zoomToFit();
-    void refreshTrackCaptions() { syncHeaders(); }   // dispositivo, plugin ou captura mudou
-    // Tocando ou gravando: origem, apagar faixa e desfazer/refazer ficam travados (o slot de um programa não
+    void refreshTrackCaptions() { syncHeaders(); }   // nome ou tipo do instrumento mudou
+    // Tocando ou gravando: instrumento da faixa, apagar faixa e desfazer/refazer ficam travados (o slot de um programa não
     // pode mudar no meio de um take, e o player tocando seguiria o plano velho).
     void setEditLocked (bool locked);
     void tick();
@@ -91,9 +86,8 @@ private:
     void toggleArm (const juce::String& trackId);
     void toggleMute (const juce::String& trackId);
     void toggleSolo (const juce::String& trackId);
-    void toggleMonitor (const juce::String& trackId);
     void setTrackGain (const juce::String& trackId, double gainDb);
-    void changeTrackSource (const juce::String& trackId, const tl::Source&);
+    void changeTrackInstrument (const juce::String& trackId, const juce::String& instrumentId);   // "" = nenhum
     void renameTrack (const juce::String& trackId, const juce::String& name);
     void deleteTrack (const juce::String& trackId);
     int trackIndexOf (const juce::String& trackId) const;
@@ -117,7 +111,7 @@ private:
     // Pintura
     void paintRuler (juce::Graphics&);
     void paintLanes (juce::Graphics&);
-    void paintClip (juce::Graphics&, const tl::Clip&, const tl::Source&, juce::Rectangle<float>, bool selected);
+    void paintClip (juce::Graphics&, const tl::Clip&, juce::Colour trackColour, juce::Rectangle<float>, bool selected);
     void paintWaveform (juce::Graphics&, const tl::Clip&, juce::Colour, juce::Rectangle<float>);
     void paintPlayhead (juce::Graphics&);
 

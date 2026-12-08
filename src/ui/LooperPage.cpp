@@ -383,7 +383,7 @@ void LooperPage::rebuildCards (int count)
             const int k = indexOf();
             if (k < 0)
                 return;
-            ctx.session.setSource (k, ctx.session.loops()[(size_t) k].sourceTrackId);   // marca o loop como o último mexido
+            ctx.session.setSource (k, ctx.session.loops()[(size_t) k].sourceInstrumentId);   // marca o loop como o último mexido
             ctx.session.undo();
         };
         // Limpar e remover não têm desfazer na sessão: com camadas gravadas, pedem confirmação.
@@ -458,11 +458,11 @@ void LooperPage::addLoop()
         ctx.setStatus (L"O looper tem no máximo 12 loops.", true);
         return;
     }
-    // Origem inicial: a primeira faixa com origem ao vivo.
-    for (const auto& t : ctx.editor.project().tracks)
-        if (tl::trackSource (ctx.editor.project(), t).canRecord())
+    // Origem inicial: o primeiro instrumento com entrada.
+    for (const auto& inst : ctx.editor.project().instruments)
+        if (inst.input.kind != tl::InputKind::none)
         {
-            s.setSource (i, t.id);
+            s.setSource (i, inst.id);
             break;
         }
 }
@@ -477,11 +477,11 @@ void LooperPage::pressLoop (int i)
     if (! busy)
     {
         bool ok = false;
-        for (const auto& t : ctx.editor.project().tracks)
-            ok = ok || (t.id == info.sourceTrackId && tl::trackSource (ctx.editor.project(), t).canRecord());
+        for (const auto& inst : ctx.editor.project().instruments)
+            ok = ok || (inst.id == info.sourceInstrumentId && inst.input.kind != tl::InputKind::none);
         if (! ok)
         {
-            ctx.setStatus (L"Escolha a faixa de origem do loop (uma faixa com entrada, programa ou instrumento).", true);
+            ctx.setStatus (L"Escolha o instrumento de origem do loop (crie um na tela Instrumentos, Ctrl+2).", true);
             return;
         }
     }
@@ -554,24 +554,24 @@ void LooperPage::refresh()
     const auto clock = le.clock(), anchor = le.anchor();
 
     {
-        // Lista de faixas com origem ao vivo: só refaz quando muda (evita montar strings a cada quadro).
+        // Lista de instrumentos com entrada: só refaz quando muda (evita montar strings a cada quadro).
         int n = 0;
         bool same = true;
-        for (const auto& t : project.tracks)
-            if (tl::trackSource (project, t).canRecord())
+        for (const auto& inst : project.instruments)
+            if (inst.input.kind != tl::InputKind::none)
             {
-                same = same && n < sourceIds.size() && sourceIds[n] == t.id && sourceNames[n] == t.name;
+                same = same && n < sourceIds.size() && sourceIds[n] == inst.id && sourceNames[n] == inst.name;
                 ++n;
             }
         if (! same || n != sourceIds.size())
         {
             sourceIds.clear();
             sourceNames.clear();
-            for (const auto& t : project.tracks)
-                if (tl::trackSource (project, t).canRecord())
+            for (const auto& inst : project.instruments)
+                if (inst.input.kind != tl::InputKind::none)
                 {
-                    sourceIds.add (t.id);
-                    sourceNames.add (t.name);
+                    sourceIds.add (inst.id);
+                    sourceNames.add (inst.name);
                 }
         }
     }
@@ -599,7 +599,7 @@ void LooperPage::refresh()
         v.index = i;
         v.sourceIds = ids;
         v.sourceNames = names;
-        v.sourceMissing = info.sourceTrackId.isNotEmpty() && ! ids.contains (info.sourceTrackId);
+        v.sourceMissing = info.sourceInstrumentId.isNotEmpty() && ! ids.contains (info.sourceInstrumentId);
         v.sampleRate = sr;
         v.master = master;
         const bool recording = info.state == looper::LoopState::recording || info.state == looper::LoopState::overdub;

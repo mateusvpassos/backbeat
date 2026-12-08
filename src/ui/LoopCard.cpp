@@ -68,7 +68,7 @@ LoopCard::LoopCard()
     };
 
     sourceCombo.setWantsKeyboardFocus (false);
-    sourceCombo.setTooltip (L"Faixa de origem: o que este loop grava");
+    sourceCombo.setTooltip (L"Instrumento de origem: o que este loop grava");
     sourceCombo.onChange = [this]
     {
         const int id = sourceCombo.getSelectedId();
@@ -115,7 +115,7 @@ LoopCard::LoopCard()
 bool LoopCard::sameStructure (const LoopCardView& a, const LoopCardView& b)
 {
     const auto &x = a.info, &y = b.info;
-    return x.id == y.id && x.name == y.name && x.colour == y.colour && x.sourceTrackId == y.sourceTrackId
+    return x.id == y.id && x.name == y.name && x.colour == y.colour && x.sourceInstrumentId == y.sourceInstrumentId
            && x.mult == y.mult && x.gain == y.gain && x.muted == y.muted && x.layers == y.layers && x.state == y.state
            && x.waitingForSound == y.waitingForSound && a.index == b.index && a.sourceMissing == b.sourceMissing
            && a.countingIn == b.countingIn && a.countBeats == b.countBeats && a.canChangeMult == b.canChangeMult
@@ -164,16 +164,16 @@ void LoopCard::syncControls (const LoopCardView& v)
         for (int i = 0; i < v.sourceIds.size(); ++i)
             sourceCombo.addItem (v.sourceNames[i], i + 2);
         if (v.sourceMissing)
-            sourceCombo.addItem (L"Faixa removida", sourceMissingId);
+            sourceCombo.addItem (L"Instrumento removido", sourceMissingId);
     }
     int sourceId = 1;
     if (v.sourceMissing)
         sourceId = sourceMissingId;
-    else if (const int at = v.sourceIds.indexOf (info.sourceTrackId); at >= 0 && info.sourceTrackId.isNotEmpty())
+    else if (const int at = v.sourceIds.indexOf (info.sourceInstrumentId); at >= 0 && info.sourceInstrumentId.isNotEmpty())
         sourceId = at + 2;
     if (sourceCombo.getSelectedId() != sourceId)
         sourceCombo.setSelectedId (sourceId, juce::dontSendNotification);
-    const bool sourceBad = v.sourceMissing || info.sourceTrackId.isEmpty();
+    const bool sourceBad = v.sourceMissing || info.sourceInstrumentId.isEmpty();
     sourceCombo.setColour (juce::ComboBox::textColourId, sourceBad ? theme::danger : theme::text);
     const bool active = info.state == looper::LoopState::recording || info.state == looper::LoopState::overdub;
     const bool armed = info.state == looper::LoopState::armed;

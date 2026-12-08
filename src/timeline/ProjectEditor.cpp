@@ -131,12 +131,6 @@ bool ProjectEditor::setMidiInputId (const juce::String& instrumentId, const juce
     return true;
 }
 
-bool ProjectEditor::setTrackInstrumentState (const juce::String& trackId, const juce::String& stateBase64)
-{
-    const auto* t = findTrack (current, trackId);
-    return t != nullptr && setPluginState (t->instrumentId, -1, stateBase64);
-}
-
 bool ProjectEditor::undo()
 {
     if (! history.undo())

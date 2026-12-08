@@ -14,7 +14,7 @@ namespace bb
 {
 
 // Etapa Jogo da tela Praticar (porte do Game do Rubato, game.js): relógio = PracticeEngine (posição da música na
-// thread de áudio), notas do jogador pela captura do slot da faixa dele (popPlayerNote), julgamento pelo
+// thread de áudio), notas do jogador pela captura do canal do instrumento dele (popPlayerNote), julgamento pelo
 // practice::Game, desenho a 60 fps (Teclado: notas caindo sobre o teclado; Pads: pista em perspectiva com o bumbo
 // como barra), faíscas, textos de julgamento, HUD, pausa com 3-2-1 e o resultado no fim.
 class PracticeGameStage final : public PracticeStage, private juce::Timer
@@ -50,9 +50,8 @@ private:
     void quit();
     void releaseEngine();
 
-    int playerSlot() const;               // slot da faixa do jogador (-1 = sumiu)
-    int playerChannel() const;            // provisório: canal de instrumento do motor da faixa do jogador (-1)
-    juce::String trackProblem() const;    // por que a faixa do jogador não capta notas (vazio = tudo certo)
+    int playerChannel() const;            // canal de instrumento do motor do jogador (-1 = apagado)
+    juce::String playerProblem() const;   // por que o instrumento do jogador não capta notas (vazio = tudo certo)
     double drawTime() const;              // instante desenhado na linha de acerto = o instante julgado (songNow - compensação)
     double compensationSec() const;       // (latência de saída + ajuste) em segundos da música
     void playerNote (int note, int velocity, bool on, int channel, double sec);

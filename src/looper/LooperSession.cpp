@@ -41,15 +41,15 @@ Pos LooperSession::barLength() const
     return juce::jmax<Pos> (1, std::llround (60.0 / juce::jmax (1.0, bpm()) * beatsPerBar() * sampleRate()));
 }
 
-int LooperSession::sourceSlot (const juce::String& trackId) const
+int LooperSession::sourceSlot (const juce::String& instrumentId) const
 {
-    // Provisório (Task 5: origem = instrumento): a faixa de origem grava o canal do instrumento dela.
-    if (trackId.isEmpty())
+    // O loop grava o canal do instrumento de origem (índice dele em Project::instruments).
+    if (instrumentId.isEmpty())
         return -1;
-    const auto& p = editor.project();
-    for (int i = 0; i < (int) p.tracks.size() && i < tl::maxTracks; ++i)
-        if (p.tracks[(size_t) i].id == trackId)
-            return tl::trackSource (p, p.tracks[(size_t) i]).canRecord() ? tl::trackInstrumentIndex (p, p.tracks[(size_t) i]) : -1;
+    const auto& instruments = editor.project().instruments;
+    for (int i = 0; i < (int) instruments.size() && i < tl::maxInstruments; ++i)
+        if (instruments[(size_t) i].id == instrumentId)
+            return instruments[(size_t) i].input.kind != tl::InputKind::none ? i : -1;
     return -1;
 }
 
@@ -109,7 +109,10 @@ void LooperSession::load (const juce::File& audioDir)
         Loop l;
         l.id = d.id;
         l.name = d.name;
-        l.source = d.sourceTrackId;
+        l.source = d.sourceInstrumentId;
+        if (l.source.isEmpty() && d.legacySourceTrackId.isNotEmpty())   // projeto antigo: o instrumento da faixa de origem
+            if (const auto* t = tl::findTrack (editor.project(), d.legacySourceTrackId))
+                l.source = t->instrumentId;
         l.colour = d.colour;
         l.mult = d.mult;
         l.gain = juce::jlimit (0.0f, LooperEngine::maxLoopGain, d.gain);
@@ -172,7 +175,7 @@ void LooperSession::store (const juce::File& audioDir)
         d.id = l.id;
         d.name = l.name;
         d.colour = l.colour;
-        d.sourceTrackId = l.source;
+        d.sourceInstrumentId = l.source;
         d.mult = l.mult;
         d.gain = l.gain;
         d.muted = l.muted;
@@ -266,11 +269,11 @@ void LooperSession::clearAll()
     changed();
 }
 
-void LooperSession::setSource (int i, const juce::String& trackId)
+void LooperSession::setSource (int i, const juce::String& instrumentId)
 {
     if (! juce::isPositiveAndBelow (i, numLoops()) || takeLoop == i)
         return;
-    loopList[(size_t) i].source = trackId;
+    loopList[(size_t) i].source = instrumentId;
     lastLoop = i;
     changed();
 }
@@ -561,7 +564,7 @@ bool LooperSession::refreshRecordSource()
     const int slot = sourceSlot (loopList[(size_t) takeLoop].source);
     if (slot < 0)
     {
-        cancelTake();   // faixa de origem apagada (ou sem origem ao vivo)
+        cancelTake();   // instrumento de origem apagado (ou sem entrada)
         return true;
     }
     setRecordSource (slot);   // o instrumento pode ter mudado de lugar ou de latência
@@ -963,7 +966,7 @@ std::vector<LoopInfo> LooperSession::loops() const
         info.id = l.id;
         info.name = l.name;
         info.colour = juce::Colour (l.colour);
-        info.sourceTrackId = l.source;
+        info.sourceInstrumentId = l.source;
         info.mult = l.mult;
         info.gain = l.gain;
         info.muted = l.muted;
@@ -1038,7 +1041,7 @@ int LooperSession::sendToTimeline (const std::vector<int>& loops, std::int64_t c
     {
         for (const auto& it : items)
         {
-            const auto trackId = tl::addTrack (p, tl::Source{}, it.name);
+            const auto trackId = tl::addTrack (p, juce::String(), it.name);
             if (trackId.isEmpty())
                 break;
             ++created;

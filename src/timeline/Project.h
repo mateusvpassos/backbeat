@@ -113,12 +113,25 @@ bool deleteClip (Project&, const juce::String& clipId);
 SamplePos projectEnd (const Project&);
 SamplePos snapToBeat (SamplePos, double bpm, int sampleRate);
 
+// Faixa nova que usa o instrumento (id "" = sem origem, para clipes importados). "" se já há maxTracks ou se o id
+// não existe (projeto intacto). Faixa e instrumento têm limites separados: o chamador diz qual estourou.
+juce::String addTrack (Project&, const juce::String& instrumentId, const juce::String& name);
+// Troca o instrumento da faixa ("" = nenhum: solta e desarma). false = faixa/instrumento inexistente ou nada mudou.
+bool setTrackInstrument (Project&, const juce::String& trackId, const juce::String& instrumentId);
+
+// Instrumento da faixa (nullptr = sem origem ou instrumento apagado).
+const Instrument* trackInstrument (const Project&, const Track&);
+Instrument* trackInstrument (Project&, const Track&);
+// Canal de instrumento do motor da faixa = índice do instrumento dela em Project::instruments (-1 = sem
+// instrumento, ou índice de faixa inválido).
+int trackInstrumentIndex (const Project&, const Track&);
+int trackInstrumentIndex (const Project&, int trackIndex);
+
 // ---------------------------------------------------------------------------------------------------------------
-// ADAPTADOR PROVISÓRIO (até as Tasks 2–5 do plano de instrumentos): o motor, o rack e as telas ainda pensam em
-// "origem da faixa". Estas funções resolvem a origem pelo instrumento da faixa (track.instrumentId → instrumento)
-// e as edições antigas por faixa mexem no instrumento dela, mantendo um instrumento por faixa enquanto não há tela
-// de instrumentos. Apagar junto com o código que as usa.
+// Origem no formato de motor/gravação (tipo de entrada, canais, programa): o motor, o Recorder e as legendas
+// ainda falam em Source. Converte de/para a entrada do instrumento.
 // ---------------------------------------------------------------------------------------------------------------
+
 enum class SourceKind { none, input, app, instrument };
 
 // Origem no formato antigo (o motor ainda usa por slot). Entrada: canais (inputRight -1 = mono).
@@ -147,27 +160,5 @@ juce::String sourceDefaultName (const Source&);   // "Instrumento", "Entrada 1",
 std::uint32_t sourceColour (SourceKind);
 Source sourceOf (const InstrumentInput&);
 InstrumentInput inputOf (const Source&);
-
-// Origem / instrumento / ouvir da faixa (sem instrumento: Source{}, nullptr, false).
-Source trackSource (const Project&, const Track&);
-const Instrument* trackInstrument (const Project&, const Track&);
-Instrument* trackInstrument (Project&, const Track&);
-bool trackMonitor (const Project&, const Track&);
-juce::String trackPluginPath (const Project&, const Track&);
-juce::String trackProfile (const Project&, const Track&);
-// Canal de instrumento do motor da faixa = índice do instrumento dela em Project::instruments (-1 = sem
-// instrumento, ou índice de faixa inválido).
-int trackInstrumentIndex (const Project&, const Track&);
-int trackInstrumentIndex (const Project&, int trackIndex);
-
-// Faixa nova com um instrumento novo para a origem (Source{} = sem instrumento). "" se já há maxTracks ou
-// maxInstruments (projeto intacto). Ouvir desligado. Instrumentos sem faixa ficam (a tela Instrumentos os gerencia).
-juce::String addTrack (Project&, const Source&, const juce::String& name);
-// Troca a origem: mexe no instrumento da faixa se só ela o usa (o plugin fica se continuar MIDI), senão cria outro
-// copiando efeitos e volume (e plugin e perfil, se MIDI); ouvir desliga; Source{} solta o instrumento e desarma.
-// O instrumento solto fica no projeto. false se não cabe outro instrumento (projeto intacto).
-bool setTrackSource (Project&, const juce::String& trackId, const Source&);
-// Ouvir do instrumento da faixa. false = nada mudou (ou faixa sem instrumento).
-bool setTrackMonitor (Project&, const juce::String& trackId, bool on);
 
 } // namespace bb::tl

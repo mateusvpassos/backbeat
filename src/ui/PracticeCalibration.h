@@ -8,7 +8,7 @@
 namespace bb
 {
 
-// Calibrar atraso (Rubato): 16 cliques a 600 ms pelo PracticeEngine (4 de entrada), o jogador toca junto na faixa
+// Calibrar atraso (Rubato): 16 cliques a 600 ms pelo PracticeEngine (4 de entrada), o jogador toca junto no instrumento
 // dele; os toques chegam com a posição da música (relógio de áudio) e practice::calibrate dá a mediana. O ajuste
 // gravado desconta a latência de saída (ela já entra no julgamento): −150..250 ms em pratica.offsetMs.
 class PracticeCalibration final : public juce::Component, private juce::Timer
@@ -32,8 +32,7 @@ private:
     void finish();
     void stopEngine();
     void close();
-    int playerSlot() const;
-    int playerChannel() const;   // provisório: canal de instrumento do motor da faixa do jogador (-1)
+    int playerChannel() const;   // canal de instrumento do motor do jogador (-1 = nenhum instrumento MIDI)
     juce::Rectangle<int> card() const;
 
     PracticeContext ctx;

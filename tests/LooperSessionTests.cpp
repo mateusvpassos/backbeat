@@ -2,6 +2,7 @@
 // (livre, sincronizado, compassos, contagem, esperar som), loop 2× armado na volta, overdub com desfazer/refazer,
 // aparar tocando, faixa de origem apagada e salvar/reabrir o projeto.
 
+#include "LegacySourceHelpers.h"
 #include "engine/AudioEngine.h"
 #include "looper/LayerFiles.h"
 #include "looper/LooperSession.h"
@@ -47,6 +48,7 @@ namespace
             editor.apply ("faixa", [this] (tl::Project& p)
             {
                 trackId = tl::addTrack (p, tl::inputSource (0), "Guitarra");
+                instrumentId = tl::findTrack (p, trackId)->instrumentId;
                 return true;
             });
             engine.setInstrumentInput (0, { tl::SourceKind::input, 0, -1, -1 });
@@ -81,7 +83,7 @@ namespace
         {
             s().setSync (false);
             const int i = s().addLoop();
-            s().setSource (i, trackId);
+            s().setSource (i, instrumentId);
             s().press (i);
             runUntilClock (length);
             s().press (i);
@@ -93,7 +95,7 @@ namespace
         AudioEngine engine;
         tl::ProjectEditor editor;
         std::unique_ptr<looper::LooperSession> session;
-        juce::String trackId;
+        juce::String trackId, instrumentId;
         std::function<float (int)> input = ramp;
         std::vector<float> outL;
         int rendered = 0;
@@ -122,9 +124,9 @@ public:
             const int i = rig.s().addLoop();
             expectEquals (i, 0);
             rig.s().press (i);
-            expect (rig.info (i).state == LoopState::empty, "sem faixa de origem não grava");
+            expect (rig.info (i).state == LoopState::empty, "sem instrumento de origem não grava");
 
-            rig.s().setSource (i, rig.trackId);
+            rig.s().setSource (i, rig.instrumentId);
             rig.s().press (i);
             expect (rig.info (i).state == LoopState::recording);
             rig.runUntilClock (48000);
@@ -147,7 +149,7 @@ public:
         {
             SessionRig rig;
             const int i = rig.s().addLoop();
-            rig.s().setSource (i, rig.trackId);
+            rig.s().setSource (i, rig.instrumentId);
             rig.s().press (i);
             rig.runUntilClock (bar * 13 / 10);   // 1,3 compasso -> 1
             rig.s().press (i);
@@ -157,7 +159,7 @@ public:
 
             SessionRig up;
             const int j = up.s().addLoop();
-            up.s().setSource (j, up.trackId);
+            up.s().setSource (j, up.instrumentId);
             up.s().press (j);
             up.runUntilClock (bar * 16 / 10);    // 1,6 compasso -> 2: espera chegar ao fim
             up.s().press (j);
@@ -174,7 +176,7 @@ public:
             SessionRig rig;
             rig.s().setBars (1);
             const int i = rig.s().addLoop();
-            rig.s().setSource (i, rig.trackId);
+            rig.s().setSource (i, rig.instrumentId);
             rig.s().press (i);
             rig.runUntilClock (bar - block);
             expect (rig.info (i).state == LoopState::recording);
@@ -189,7 +191,7 @@ public:
             rig.s().setCountIn (true);
             rig.s().setBars (1);
             const int i = rig.s().addLoop();
-            rig.s().setSource (i, rig.trackId);
+            rig.s().setSource (i, rig.instrumentId);
             rig.s().press (i);
             expect (rig.info (i).state == LoopState::armed);
             expectEquals (rig.info (i).recordStart, bar);
@@ -218,7 +220,7 @@ public:
             const int a = rig.recordFirst (48000);
             rig.run (30);
             const int b = rig.s().addLoop();
-            rig.s().setSource (b, rig.trackId);
+            rig.s().setSource (b, rig.instrumentId);
             rig.s().setMult (a, 2);
             expectEquals (rig.info (a).mult, 1, L"múltiplo só com o loop vazio");
             rig.s().setMult (b, 2);
@@ -276,7 +278,7 @@ public:
             rig.s().setSync (false);
             rig.s().setWaitForSound (true, -36.0f);
             const int i = rig.s().addLoop();
-            rig.s().setSource (i, rig.trackId);
+            rig.s().setSource (i, rig.instrumentId);
             rig.run (10);
             const int pressedAt = rig.rendered;   // o relógio parado (0) começa a andar no próximo bloco
             rig.s().press (i);
@@ -324,30 +326,30 @@ public:
             expect (mixMatches (rig.s().mixOf (i), ramp));
         }
 
-        beginTest (L"faixa de origem apagada com loop armado: volta a vazio; o outro segue tocando");
+        beginTest (L"instrumento de origem apagado com loop armado: volta a vazio; o outro segue tocando");
         {
             SessionRig rig;
             const int a = rig.recordFirst (48000);
             rig.run (5);
             const int b = rig.s().addLoop();
-            rig.s().setSource (b, rig.trackId);
+            rig.s().setSource (b, rig.instrumentId);
             rig.s().press (b);
             expect (rig.info (b).state == LoopState::armed);
-            const auto id = rig.trackId;
-            rig.editor.apply ("apagar", [id] (tl::Project& p) { return tl::removeTrack (p, id); });
+            const auto id = rig.instrumentId;
+            rig.editor.apply ("apagar", [id] (tl::Project& p) { return tl::removeInstrument (p, id); });
             rig.run (1);
             expect (rig.info (b).state == LoopState::empty);
             expect (rig.info (a).state == LoopState::playing);
             expect (rig.s().playing());
             rig.s().press (b);
-            expect (rig.info (b).state == LoopState::empty, "sem faixa não grava");
+            expect (rig.info (b).state == LoopState::empty, "sem instrumento não grava");
         }
 
         beginTest (L"parar descarta o primeiro loop gravando");
         {
             SessionRig rig;
             const int i = rig.s().addLoop();
-            rig.s().setSource (i, rig.trackId);
+            rig.s().setSource (i, rig.instrumentId);
             rig.s().press (i);
             rig.run (20);
             rig.s().togglePlay();
@@ -378,7 +380,7 @@ public:
                 expect (rig.s().undo());
                 rig.s().setGain (a, 1.1f);
                 const int b = rig.s().addLoop();
-                rig.s().setSource (b, rig.trackId);
+                rig.s().setSource (b, rig.instrumentId);
                 rig.s().setMult (b, 2);
                 rig.s().setGain (b, 0.5f);
                 rig.s().setMute (b, true);
@@ -412,7 +414,7 @@ public:
                 expectEquals (loops[k].id, saved[k].id);
                 expectEquals (loops[k].name, saved[k].name);
                 expect (loops[k].colour == saved[k].colour);
-                expectEquals (loops[k].sourceTrackId, saved[k].sourceTrackId);
+                expectEquals (loops[k].sourceInstrumentId, saved[k].sourceInstrumentId);
                 expectEquals (loops[k].mult, saved[k].mult);
                 expectWithinAbsoluteError (loops[k].gain, saved[k].gain, 1.0e-6f);
                 expect (loops[k].muted == saved[k].muted);
@@ -479,7 +481,7 @@ public:
             const int a = rig.recordFirst (48000);
             const int b = rig.s().addLoop();
             rig.s().rename (b, "Segundo");
-            rig.s().setSource (b, rig.trackId);
+            rig.s().setSource (b, rig.instrumentId);
             rig.s().setMult (b, 2);
             rig.s().press (b);
             rig.runUntilClock (192000 + block);
@@ -570,7 +572,7 @@ public:
             SessionRig rig;
             rig.s().setCountIn (true);
             const int i = rig.s().addLoop();
-            rig.s().setSource (i, rig.trackId);
+            rig.s().setSource (i, rig.instrumentId);
             rig.s().press (i);
             rig.run (20);
             rig.s().press (i);
@@ -638,7 +640,7 @@ public:
             rig.s().setSync (false);
             rig.s().setBars (1);
             const int i = rig.s().addLoop();
-            rig.s().setSource (i, rig.trackId);
+            rig.s().setSource (i, rig.instrumentId);
             rig.s().press (i);
             rig.run (199);
             rig.run (1, false);   // sem poll: o último pedaço sai da fila sem ninguém ver
@@ -668,7 +670,7 @@ public:
         {
             SessionRig rig;
             const int i = rig.s().addLoop();
-            rig.s().setSource (i, rig.trackId);
+            rig.s().setSource (i, rig.instrumentId);
             rig.s().press (i);
             expectEquals (rig.looper().getRecordSource(), 0);
             rig.editor.apply ("faixa", [] (tl::Project& p)
@@ -711,6 +713,8 @@ public:
             dir.deleteRecursively();
         }
 
+        legacySourceTest();
+
         beginTest (L"JSON: caminhos de camada fora de audio/looper são recusados");
         {
             juce::Array<juce::var> layers { "../fora.wav", "C:/x.wav", "looper/../y.wav", "looper/sub/z.wav",
@@ -724,6 +728,36 @@ public:
             expectEquals ((int) p.loops.size(), 1);
             expectEquals ((int) p.loops[0].layers.size(), 1);
             expectEquals (p.loops[0].layers[0], juce::String ("looper/ok-1.wav"));
+        }
+    }
+
+    // Fora do runTest: cada SessionRig carrega um AudioEngine inteiro, e o quadro de runTest já está perto do limite da pilha.
+    void legacySourceTest()
+    {
+        beginTest (L"origem de loop antiga (id de faixa) vira o instrumento da faixa; instrumento novo é salvo como tal");
+        {
+            SessionRig rig;
+            auto* loop = new juce::DynamicObject();
+            loop->setProperty ("id", "velho");
+            loop->setProperty ("faixa", rig.trackId);
+            auto* loop2 = new juce::DynamicObject();
+            loop2->setProperty ("id", "novo");
+            loop2->setProperty ("instrumento", "abc");
+            auto* root = new juce::DynamicObject();
+            root->setProperty ("loops", juce::Array<juce::var> { juce::var (loop), juce::var (loop2) });
+            const auto parsed = looper::fromVar (juce::var (root));
+            expectEquals (parsed.loops[0].legacySourceTrackId, rig.trackId);
+            expectEquals (parsed.loops[1].sourceInstrumentId, juce::String ("abc"));
+            expect (looper::toVar (parsed).toString().isNotEmpty());
+            const auto* written = looper::toVar (parsed)["loops"][0].getDynamicObject();
+            expect (written != nullptr && ! written->hasProperty ("faixa"), "a chave antiga não é gravada de volta");
+
+            rig.editor.setLooper (parsed);
+            rig.session.reset();
+            looper::LooperSession s (rig.engine, rig.editor);
+            s.load (juce::File());
+            expectEquals (s.loops()[0].sourceInstrumentId, rig.instrumentId);
+            expectEquals (s.loops()[1].sourceInstrumentId, juce::String ("abc"));   // instrumento inexistente: guardado até sumir da lista
         }
     }
 

@@ -1,3 +1,4 @@
+#include "LegacySourceHelpers.h"
 #include "ui/ShellModel.h"
 
 #include "looper/LooperSession.h"

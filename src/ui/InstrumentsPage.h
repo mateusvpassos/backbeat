@@ -61,6 +61,7 @@ public:
 
     juce::String selectedId() const;           // "" = sem instrumento; sem escolha válida, o primeiro
     void select (const juce::String& id);
+    void openAddMenu() { showAddMenu(); }      // "Novo instrumento..." da timeline
 
     // "Bata num pad": última nota, detalhe (→ peça, força, canal) e o último controle.
     void noteHit (const juce::String& title, const juce::String& detail);

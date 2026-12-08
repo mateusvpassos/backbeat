@@ -94,7 +94,8 @@ Prefs loadPrefs (const Settings& s)
     p.canFail = settingBool (s, "podeFalhar", p.canFail);
     const int bars = settingInt (s, "repetir", p.loopBars);
     p.loopBars = (bars == 2 || bars == 4 || bars == 8) ? bars : 0;
-    p.playerTrack = settingString (s, "faixa", p.playerTrack);
+    p.playerInstrument = settingString (s, "instrumento", p.playerInstrument);
+    p.legacyPlayerTrack = settingString (s, "faixa", p.legacyPlayerTrack);
     const auto partsVar = s.get (section, "partes");
     if (auto* o = partsVar.getDynamicObject())
         for (const auto& prop : o->getProperties())
@@ -121,7 +122,8 @@ void savePrefs (Settings& s, const Prefs& p)
     s.set (section, "esperar", p.wait);
     s.set (section, "podeFalhar", p.canFail);
     s.set (section, "repetir", p.loopBars);
-    s.set (section, "faixa", p.playerTrack);
+    s.set (section, "instrumento", p.playerInstrument);
+    s.set (section, "faixa", juce::String());   // chave antiga (id de faixa), já migrada
     auto* parts = new juce::DynamicObject();
     for (const auto& [key, value] : p.parts)
         parts->setProperty (key, value);

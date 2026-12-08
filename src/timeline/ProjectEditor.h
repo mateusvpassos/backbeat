@@ -30,8 +30,6 @@ public:
     bool renameInstrumentProfile (const juce::String& oldName, const juce::String& newName);
     // Entrada MIDI reencontrada pelo nome com outro identificador (sem desfazer e sem aviso, como o estado).
     bool setMidiInputId (const juce::String& instrumentId, const juce::String& identifier);
-    // ADAPTADOR PROVISÓRIO (o rack ainda é por faixa; Task 3 troca): estado do plugin do instrumento da faixa.
-    bool setTrackInstrumentState (const juce::String& trackId, const juce::String& stateBase64);
     bool undo();
     bool redo();
     bool canUndo() const { return history.canUndo(); }

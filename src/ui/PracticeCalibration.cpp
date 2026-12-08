@@ -1,5 +1,6 @@
 #include "ui/PracticeCalibration.h"
 
+#include "practice/PlayerInstrument.h"
 #include "practice/PracticePlay.h"
 #include "ui/Icons.h"
 #include "ui/PlayModel.h"
@@ -53,38 +54,32 @@ PracticeCalibration::~PracticeCalibration()
     stopEngine();
 }
 
-int PracticeCalibration::playerSlot() const
-{
-    const auto id = practice::loadPrefs (ctx.settings).playerTrack;
-    const auto& tracks = ctx.editor.project().tracks;
-    for (int i = 0; i < juce::jmin ((int) tracks.size(), tl::maxTracks); ++i)
-        if (tracks[(size_t) i].id == id
-            && tl::trackSource (ctx.editor.project(), tracks[(size_t) i]).kind == tl::SourceKind::instrument)
-            return i;
-    return -1;
-}
-
 int PracticeCalibration::playerChannel() const
 {
-    return tl::trackInstrumentIndex (ctx.editor.project(), playerSlot());
+    const auto& project = ctx.editor.project();
+    const auto id = practice::resolvePlayerInstrument (project, practice::loadPrefs (ctx.settings).playerInstrument);
+    for (int i = 0; i < juce::jmin ((int) project.instruments.size(), tl::maxInstruments); ++i)
+        if (id.isNotEmpty() && project.instruments[(size_t) i].id == id)
+            return i;
+    return -1;
 }
 
 void PracticeCalibration::start()
 {
     if (ctx.preview)
         return;
-    const int slot = playerSlot();
-    if (slot < 0)
+    const int channel = playerChannel();
+    if (channel < 0)
     {
-        status = L"Escolha a faixa do jogador na biblioteca: os toques chegam por ela.";
+        status = L"Não há instrumento MIDI no projeto: crie um na tela Instrumentos (Ctrl+2).";
         repaint();
         return;
     }
     const auto& project = ctx.editor.project();
-    const auto& t = project.tracks[(size_t) slot];
-    if ((! tl::trackMonitor (project, t) && ! t.armed) || tl::trackPluginPath (project, t).isEmpty() || ! ctx.rack.isLoaded (t.instrumentId))
+    const auto& inst = project.instruments[(size_t) channel];
+    if (const auto problem = practice::playerInstrumentProblem (project, inst.id, ctx.rack.isLoaded (inst.id)); problem.isNotEmpty())
     {
-        status = L"A faixa do jogador precisa estar ouvindo e com instrumento.";
+        status = problem;
         repaint();
         return;
     }
@@ -274,7 +269,7 @@ void PracticeCalibration::paint (juce::Graphics& g)
 
     g.setColour (theme::muted);
     g.setFont (theme::font (13.0f));
-    g.drawFittedText (L"Toque qualquer tecla ou pad da sua faixa junto com o clique. São 16 cliques; os 4 primeiros só para pegar o ritmo.",
+    g.drawFittedText (L"Toque qualquer tecla ou pad do seu instrumento junto com o clique. São 16 cliques; os 4 primeiros só para pegar o ritmo.",
                       c.getX() + 24, (int) dot.getBottom() + 14, c.getWidth() - 48, 36, juce::Justification::centred, 2);
     g.setColour (theme::text);
     g.setFont (theme::mono (14.0f));

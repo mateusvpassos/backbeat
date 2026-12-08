@@ -67,6 +67,25 @@ public:
         expect (keyboardRange (61, 3).second <= 127);
         expectEquals (noteName (60), juce::String ("C4"));
 
+        beginTest (L"modo inicial dos pads: Bateria para instrumento de bateria, senão Acordes");
+        {
+            tl::Instrument keys, drums, mapped, sons, other;
+            keys.input.kind = tl::InputKind::midi;
+            expect (initialPadMode (keys) == PadMode::acordes, "sem plugin: Acordes");
+            sons = keys;
+            sons.plugin.path = "builtin:sons";
+            expect (initialPadMode (sons) == PadMode::acordes, "Sons Backbeat: Acordes");
+            drums = keys;
+            drums.plugin.path = "builtin:bateria";
+            expect (initialPadMode (drums) == PadMode::bateria, "Bateria Backbeat: Bateria");
+            mapped = sons;
+            mapped.profile = "EDRUM";
+            expect (initialPadMode (mapped) == PadMode::bateria, "com perfil de mapeamento: Bateria");
+            other = keys;
+            other.plugin.path = "C:/Plugins/Serum.vst3";
+            expect (initialPadMode (other) == PadMode::acordes, "VST3 qualquer: Acordes");
+        }
+
         beginTest (L"pads do teclado MIDI: primeira batida liga ao próximo pad livre");
         {
             std::vector<int> learned;

@@ -15,8 +15,8 @@ struct LoopCardView
 {
     looper::LoopInfo info;
     int index = 0;
-    juce::StringArray sourceIds, sourceNames;   // faixas com origem ao vivo (pela ordem da timeline)
-    bool sourceMissing = false;                 // o loop aponta para uma faixa que sumiu
+    juce::StringArray sourceIds, sourceNames;   // instrumentos com entrada (pela ordem do projeto)
+    bool sourceMissing = false;                 // o loop aponta para um instrumento que sumiu
     bool countingIn = false;
     int countBeats = 0;
     double elapsed = 0.0;                       // segundos gravados (gravando/overdub)

@@ -285,7 +285,7 @@ SamplePos snapToBeat (SamplePos pos, double bpm, int sampleRate)
     return (SamplePos) std::llround (std::round ((double) pos / beat) * beat);
 }
 
-// ---- Adaptador provisório (ver Project.h) ----
+// ---- Origem no formato de motor/gravação (ver Project.h) ----
 
 Source instrumentSource (const juce::String& midiInput, const juce::String& midiInputName)
 {
@@ -376,30 +376,6 @@ InstrumentInput inputOf (const Source& s)
 const Instrument* trackInstrument (const Project& p, const Track& t) { return findInstrument (p, t.instrumentId); }
 Instrument* trackInstrument (Project& p, const Track& t)             { return findInstrument (p, t.instrumentId); }
 
-Source trackSource (const Project& p, const Track& t)
-{
-    const auto* i = trackInstrument (p, t);
-    return i != nullptr ? sourceOf (i->input) : Source{};
-}
-
-bool trackMonitor (const Project& p, const Track& t)
-{
-    const auto* i = trackInstrument (p, t);
-    return i != nullptr && i->monitor;
-}
-
-juce::String trackPluginPath (const Project& p, const Track& t)
-{
-    const auto* i = trackInstrument (p, t);
-    return i != nullptr && i->input.kind == InputKind::midi ? i->plugin.path : juce::String();
-}
-
-juce::String trackProfile (const Project& p, const Track& t)
-{
-    const auto* i = trackInstrument (p, t);
-    return i != nullptr && i->input.kind == InputKind::midi ? i->profile : juce::String();
-}
-
 int trackInstrumentIndex (const Project& p, const Track& t)
 {
     for (int i = 0; i < (int) p.instruments.size() && i < maxInstruments; ++i)
@@ -413,91 +389,27 @@ int trackInstrumentIndex (const Project& p, int trackIndex)
     return juce::isPositiveAndBelow (trackIndex, (int) p.tracks.size()) ? trackInstrumentIndex (p, p.tracks[(size_t) trackIndex]) : -1;
 }
 
-// Instrumento sem faixa é legítimo (a tela Instrumentos os cria e apaga): só o limite de 16 conta.
-namespace
+juce::String addTrack (Project& p, const juce::String& instrumentId, const juce::String& name)
 {
-    bool roomForInstrument (const Project& p) { return (int) p.instruments.size() < maxInstruments; }
-}
-
-juce::String addTrack (Project& p, const Source& source, const juce::String& name)
-{
-    if ((int) p.tracks.size() >= maxTracks)
+    if ((int) p.tracks.size() >= maxTracks || (instrumentId.isNotEmpty() && findInstrument (p, instrumentId) == nullptr))
         return {};
 
     Track t;
     t.id = newId();
     t.name = name;
-    if (source.kind != SourceKind::none)
-    {
-        if (! roomForInstrument (p))
-            return {};
-        t.instrumentId = addInstrument (p, inputOf (source), name);
-        jassert (t.instrumentId.isNotEmpty());
-    }
+    t.instrumentId = instrumentId;
     p.tracks.push_back (std::move (t));
     return p.tracks.back().id;
 }
 
-bool setTrackMonitor (Project& p, const juce::String& trackId, bool on)
-{
-    const auto* t = findTrack (p, trackId);
-    auto* i = t != nullptr ? trackInstrument (p, *t) : nullptr;
-    if (i == nullptr || ! sourceOf (i->input).canMonitor() || i->monitor == on)
-        return false;
-    i->monitor = on;
-    return true;
-}
-
-bool setTrackSource (Project& p, const juce::String& trackId, const Source& source)
+bool setTrackInstrument (Project& p, const juce::String& trackId, const juce::String& instrumentId)
 {
     auto* t = findTrack (p, trackId);
-    if (t == nullptr)
+    if (t == nullptr || t->instrumentId == instrumentId || (instrumentId.isNotEmpty() && findInstrument (p, instrumentId) == nullptr))
         return false;
-
-    if (source.kind == SourceKind::none)
-    {
-        t->instrumentId = {};
+    t->instrumentId = instrumentId;
+    if (instrumentId.isEmpty())
         t->armed = false;
-        return true;
-    }
-
-    const auto users = std::count_if (p.tracks.begin(), p.tracks.end(),
-                                      [&] (const Track& o) { return o.instrumentId.isNotEmpty() && o.instrumentId == t->instrumentId; });
-    if (auto* i = trackInstrument (p, *t); i != nullptr && users == 1)
-    {
-        const auto input = inputOf (source);
-        if (input.kind != InputKind::midi)   // só entrada MIDI toca plugin de instrumento e usa perfil
-        {
-            i->plugin = {};
-            i->profile = {};
-        }
-        i->input = input;
-        i->monitor = false;
-        return true;
-    }
-
-    // Instrumento compartilhado (ou nenhum): um novo só para esta faixa, levando a cadeia e o volume do antigo
-    // (plugin e perfil só se continuar MIDI).
-    if (! roomForInstrument (p))
-        return false;
-    const auto trackName = t->name;
-    const auto* shared = trackInstrument (p, *t);
-    const auto old = shared != nullptr ? std::optional<Instrument> (*shared) : std::nullopt;
-    const auto id = addInstrument (p, inputOf (source), trackName);
-    auto* added = findInstrument (p, id);
-    if (added == nullptr)
-        return false;
-    if (old.has_value())
-    {
-        added->effects = old->effects;
-        added->gainDb = old->gainDb;
-        if (added->input.kind == InputKind::midi)
-        {
-            added->plugin = old->plugin;
-            added->profile = old->profile;
-        }
-    }
-    findTrack (p, trackId)->instrumentId = id;
     return true;
 }
 

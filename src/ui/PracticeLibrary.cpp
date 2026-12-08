@@ -1,5 +1,6 @@
 #include "ui/PracticeLibrary.h"
 
+#include "practice/PlayerInstrument.h"
 #include "ui/Icons.h"
 #include "ui/Theme.h"
 
@@ -312,17 +313,17 @@ PracticeLibrary::PracticeLibrary (PracticeContext context)
     failToggle.setTooltip (L"Errar demais esvazia a plateia e acaba a música");
     failToggle.onClick = [this] { prefs.canFail = failToggle.getToggleState(); commitPrefs(); };
 
-    trackCombo.setTooltip (L"Faixa de instrumento em que você toca: o som, a entrada MIDI e o \"ouvir\" são dela");
-    trackCombo.onChange = [this]
+    instrCombo.setTooltip (L"Instrumento MIDI em que você toca: o som e a entrada MIDI são dele");
+    instrCombo.onChange = [this]
     {
         if (updating)
             return;
-        const int i = trackCombo.getSelectedId() - 1;
-        if (juce::isPositiveAndBelow (i, trackIds.size()))
+        const int i = instrCombo.getSelectedId() - 1;
+        if (juce::isPositiveAndBelow (i, instrIds.size()))
         {
-            prefs.playerTrack = trackIds[i];
+            prefs.playerInstrument = instrIds[i];
             commitPrefs();
-            refreshTracks();
+            refreshInstruments();
         }
     };
     warnLabel.setFont (theme::font (12.0f));
@@ -330,14 +331,18 @@ PracticeLibrary::PracticeLibrary (PracticeContext context)
     warnLabel.setJustificationType (juce::Justification::centredLeft);
     warnLabel.setMinimumHorizontalScale (1.0f);
     warnLabel.setInterceptsMouseClicks (false, false);
-    createTrackButton.getProperties().set ("icon", "plus");
-    createTrackButton.onClick = [this] { if (ctx.createTrack) ctx.createTrack(); refreshTracks(); };
+    createInstrButton.getProperties().set ("icon", "plus");
+    createInstrButton.onClick = [this] { if (ctx.createInstrument) ctx.createInstrument(); refreshInstruments(); };
     listenButton.getProperties().set ("icon", "headphones");
     listenButton.onClick = [this]
     {
-        const auto id = warnTrackId;
-        ctx.editor.apply (L"Ouvir", [id] (tl::Project& p) { return tl::setTrackMonitor (p, id, true); });
-        refreshTracks();
+        const auto id = warnInstrId;
+        ctx.editor.apply (L"Ouvir", [id] (tl::Project& p)
+        {
+            auto* i = tl::findInstrument (p, id);
+            return i != nullptr && ! i->monitor && (i->monitor = true);
+        });
+        refreshInstruments();
     };
 
     calibrateButton.getProperties().set ("icon", "metronome");
@@ -351,8 +356,8 @@ PracticeLibrary::PracticeLibrary (PracticeContext context)
     playButton.onClick = [this] { play(); };
 
     for (juce::Component* c : std::initializer_list<juce::Component*> {
-             &importButton, &folderButton, &deleteButton, &partCombo, &kitCombo, &loopCombo, &trackCombo, &bandToggle,
-             &waitToggle, &failToggle, &bandVolumeSlider, &createTrackButton, &listenButton, &calibrateButton,
+             &importButton, &folderButton, &deleteButton, &partCombo, &kitCombo, &loopCombo, &instrCombo, &bandToggle,
+             &waitToggle, &failToggle, &bandVolumeSlider, &createInstrButton, &listenButton, &calibrateButton,
              &rangeButton, &playButton, modeSeg.get(), speedSeg.get(), filterSeg.get(), list.get(), songMap.get(),
              diffCards[0].get(), diffCards[1].get(), diffCards[2].get(), diffCards[3].get(), &viewport })
         styleControl (*c);
@@ -360,7 +365,7 @@ PracticeLibrary::PracticeLibrary (PracticeContext context)
 
     for (juce::Component* c : std::initializer_list<juce::Component*> {
              &modeLabel, modeSeg.get(), &partLabel, &partCombo, diffCards[0].get(), diffCards[1].get(), diffCards[2].get(),
-             diffCards[3].get(), &mapLabel, &startLabel, songMap.get(), &trackCombo, &bandToggle, &bandVolumeLabel, &bandVolumeSlider, &bandVolumeValue, &kitLabel, &kitCombo,
+             diffCards[3].get(), &mapLabel, &startLabel, songMap.get(), &instrCombo, &bandToggle, &bandVolumeLabel, &bandVolumeSlider, &bandVolumeValue, &kitLabel, &kitCombo,
              &speedLabel, speedSeg.get(), &waitToggle, &loopLabel, &loopCombo, &failToggle })
         body->addAndMakeVisible (*c);
     body->paintFn = [this] (juce::Graphics& g) { paintBody (g); };
@@ -370,7 +375,7 @@ PracticeLibrary::PracticeLibrary (PracticeContext context)
 
     for (juce::Component* c : std::initializer_list<juce::Component*> {
              &searchBox, filterSeg.get(), list.get(), &importButton, &folderButton, &deleteButton, &viewport,
-             &calibrateButton, &rangeButton, &playButton, &warnLabel, &createTrackButton, &listenButton })
+             &calibrateButton, &rangeButton, &playButton, &warnLabel, &createInstrButton, &listenButton })
         addAndMakeVisible (*c);
 
     setWantsKeyboardFocus (false);
@@ -382,7 +387,7 @@ PracticeLibrary::PracticeLibrary (PracticeContext context)
     if (const auto* s = current())
         prefs.mode = modeFor (*s);
     rebuildRows();
-    refreshTracks();
+    refreshInstruments();
     updateDetail();
 }
 
@@ -400,16 +405,15 @@ const practice::Song* PracticeLibrary::current() const
     return ctx.store.find (prefs.songId);
 }
 
-std::vector<PracticeLibrary::TrackItem> PracticeLibrary::instrumentTracks() const
+std::vector<PracticeLibrary::InstItem> PracticeLibrary::midiInstruments() const
 {
-    std::vector<TrackItem> items;
-    const auto& tracks = ctx.editor.project().tracks;
-    for (int i = 0; i < juce::jmin ((int) tracks.size(), tl::maxTracks); ++i)
+    std::vector<InstItem> items;
+    const auto& instruments = ctx.editor.project().instruments;
+    for (int i = 0; i < juce::jmin ((int) instruments.size(), tl::maxInstruments); ++i)
     {
-        const auto& t = tracks[(size_t) i];
-        const auto& project = ctx.editor.project();
-        if (tl::trackSource (project, t).kind == tl::SourceKind::instrument)
-            items.push_back ({ t.id, t.name, tl::trackPluginPath (project, t), i, tl::trackMonitor (project, t) });
+        const auto& inst = instruments[(size_t) i];
+        if (inst.input.kind == tl::InputKind::midi)
+            items.push_back ({ inst.id, inst.name, inst.plugin.path, i, inst.monitor });
     }
     return items;
 }
@@ -467,7 +471,7 @@ int PracticeLibrary::starsOf (const practice::Song& s)
 bool PracticeLibrary::canPlay() const
 {
     const auto* song = current();
-    return song != nullptr && hasTracks && partFor (*song, modeFor (*song)) >= 0;
+    return song != nullptr && hasInstruments && partFor (*song, modeFor (*song)) >= 0;
 }
 
 void PracticeLibrary::commitPrefs()
@@ -580,9 +584,9 @@ void PracticeLibrary::play()
     const auto* s = current();
     if (s == nullptr)
         return;
-    if (! hasTracks)
+    if (! hasInstruments)
     {
-        ctx.setStatus (L"Crie uma faixa de instrumento: é nela que você toca.", true);
+        ctx.setStatus (L"Crie um instrumento MIDI na tela Instrumentos: é nele que você toca.", true);
         return;
     }
     const auto mode = modeFor (*s);
@@ -603,7 +607,7 @@ void PracticeLibrary::play()
     launch.mode = mode;
     launch.diff = prefs.diff;
     launch.part = part;
-    launch.playerTrackId = prefs.playerTrack;
+    launch.playerInstrumentId = prefs.playerInstrument;
     launch.range = prefs.range;
     launch.speed = prefs.speed;
     launch.wait = prefs.wait;
@@ -689,7 +693,7 @@ void PracticeLibrary::reloadPrefs()
     charts.clear();   // a extensão do teclado pode ter mudado
     filterSeg->setSelected (prefs.filter == "keys" ? 1 : prefs.filter == "pads" ? 2 : 0);
     rebuildRows();
-    refreshTracks();
+    refreshInstruments();
     updateDetail();
 }
 
@@ -799,24 +803,33 @@ void PracticeLibrary::updatePlayState()
     playButton.setEnabled (ok);
     juce::String tip = "Enter";
     if (! ok)
-        tip = ! hasTracks ? juce::String (L"Jogar está desligado: não há faixa de instrumento. Use \"Criar faixa de instrumento\".")
+        tip = ! hasInstruments ? juce::String (L"Jogar está desligado: não há instrumento MIDI. Use \"Criar instrumento\".")
                           : juce::String (L"Jogar está desligado: essa música não tem parte para esse modo.");
     playButton.setTooltip (tip);
 }
 
-void PracticeLibrary::refreshTracks()
+void PracticeLibrary::refreshInstruments()
 {
-    const auto items = instrumentTracks();
-    hasTracks = ! items.empty();
+    const auto items = midiInstruments();
+    hasInstruments = ! items.empty();
 
-    const TrackItem* chosen = nullptr;
-    for (const auto& t : items)
-        if (t.id == prefs.playerTrack)
-            chosen = &t;
-    if (chosen == nullptr && hasTracks)
+    // Escolha antiga por faixa (versões anteriores): vira o instrumento da faixa, uma vez.
+    if (prefs.legacyPlayerTrack.isNotEmpty() && ! ctx.editor.project().tracks.empty())
     {
-        chosen = &items.front();
-        prefs.playerTrack = chosen->id;
+        if (const auto* t = tl::findTrack (ctx.editor.project(), prefs.legacyPlayerTrack); t != nullptr && prefs.playerInstrument.isEmpty())
+            prefs.playerInstrument = t->instrumentId;
+        prefs.legacyPlayerTrack = {};
+        commitPrefs();
+    }
+
+    const InstItem* chosen = nullptr;
+    if (const auto id = practice::resolvePlayerInstrument (ctx.editor.project(), prefs.playerInstrument); id.isNotEmpty())
+        for (const auto& t : items)
+            if (t.id == id)
+                chosen = &t;
+    if (chosen != nullptr && chosen->id != prefs.playerInstrument)
+    {
+        prefs.playerInstrument = chosen->id;
         commitPrefs();
     }
 
@@ -824,45 +837,45 @@ void PracticeLibrary::refreshTracks()
     juce::String signature;
     for (const auto& t : items)
         signature << t.id << '|' << t.name << ';';
-    if (signature != trackSignature)
+    if (signature != instrSignature)
     {
-        trackSignature = signature;
-        trackCombo.clear (juce::dontSendNotification);
-        trackIds.clear();
+        instrSignature = signature;
+        instrCombo.clear (juce::dontSendNotification);
+        instrIds.clear();
         for (const auto& t : items)
         {
-            trackIds.add (t.id);
-            trackCombo.addItem (t.name, trackIds.size());
+            instrIds.add (t.id);
+            instrCombo.addItem (t.name, instrIds.size());
         }
     }
-    trackCombo.setSelectedId (chosen != nullptr ? trackIds.indexOf (chosen->id) + 1 : 0, juce::dontSendNotification);
+    instrCombo.setSelectedId (chosen != nullptr ? instrIds.indexOf (chosen->id) + 1 : 0, juce::dontSendNotification);
 
     juce::String text;
     const bool wasCreate = showCreate, wasListen = showListen;
     showCreate = showListen = false;
-    warnTrackId = {};
-    if (! hasTracks)
+    warnInstrId = {};
+    if (! hasInstruments)
     {
-        text = L"Nenhuma faixa de instrumento no projeto. Você toca numa faixa: crie uma para jogar.";
+        text = L"Nenhum instrumento MIDI no projeto. Você toca num instrumento: crie um para jogar.";
         showCreate = true;
     }
-    else if (! chosen->listening)
-    {
-        text = L"\"Ouvir\" desligado: o jogo só capta as notas de uma faixa que está ouvindo.";
-        showListen = true;
-        warnTrackId = chosen->id;
-    }
     else if (chosen->path.isEmpty())
-        text = L"A faixa não tem instrumento: escolha um na faixa para o jogo captar as notas.";
-    else if (! ctx.preview && ! ctx.rack.isLoaded (ctx.editor.project().tracks[(size_t) chosen->slot].instrumentId))
-        text = L"O instrumento da faixa ainda não carregou.";
+        text = L"O instrumento não tem plugin: escolha um na tela Instrumentos (Ctrl+2) para o jogo captar as notas.";
+    else if (! ctx.preview && ! ctx.rack.isLoaded (chosen->id))
+        text = L"O plugin do instrumento ainda não carregou.";
+    else if (const auto hint = practice::playerHearHint (ctx.editor.project(), chosen->id); hint.isNotEmpty())
+    {
+        text = hint;   // dica gentil: o jogo roda do mesmo jeito
+        showListen = true;
+        warnInstrId = chosen->id;
+    }
 
     const bool changed = text != warnLabel.getText() || wasCreate != showCreate || wasListen != showListen
-                         || trackCombo.isVisible() != hasTracks;
+                         || instrCombo.isVisible() != hasInstruments;
     warnLabel.setText (text, juce::dontSendNotification);
     warnLabel.setVisible (text.isNotEmpty());
-    trackCombo.setVisible (hasTracks);
-    createTrackButton.setVisible (showCreate);
+    instrCombo.setVisible (hasInstruments);
+    createInstrButton.setVisible (showCreate);
     listenButton.setVisible (showListen);
     updatePlayState();
     if (changed)
@@ -874,13 +887,13 @@ void PracticeLibrary::refreshTracks()
 
 void PracticeLibrary::refresh()
 {
-    refreshTracks();
+    refreshInstruments();
     list->repaint();   // estrelas mudam ao voltar de uma partida
 }
 
 void PracticeLibrary::timerCallback()
 {
-    refreshTracks();
+    refreshInstruments();
 }
 
 void PracticeLibrary::visibilityChanged()
@@ -965,7 +978,7 @@ void PracticeLibrary::resized()
         {
             auto row = buttons.removeFromTop (warnRowHeight).withTrimmedTop (8);
             const int bw = showCreate ? 210 : 130;
-            auto& fix = showCreate ? createTrackButton : listenButton;
+            auto& fix = showCreate ? createInstrButton : listenButton;
             fix.setBounds (row.removeFromRight (bw).withSizeKeepingCentre (bw, 30));
             row.removeFromRight (10);
             warnLabel.setBounds (row);
@@ -1019,18 +1032,18 @@ int PracticeLibrary::layoutBody (int width)
     const int innerW = colW - 2 * boxPad;
     int yl = y, yr = y;
 
-    {   // Faixa do jogador
+    {   // Instrumento do jogador
         const int bx = x0;
         int by = yl + boxPad + 24;
-        if (hasTracks)
+        if (hasInstruments)
         {
-            trackCombo.setBounds (bx + boxPad, by, innerW, rowH);
+            instrCombo.setBounds (bx + boxPad, by, innerW, rowH);
             by += rowH + 8;
         }
-        if (! hasTracks)
-            by += 28;   // texto "Nenhuma faixa..." desenhado no paintBody
+        if (! hasInstruments)
+            by += 28;   // texto "Nenhum instrumento..." desenhado no paintBody
         const int h = by - yl + boxPad - 8;
-        boxes.push_back ({ { bx, yl, colW, h }, L"Faixa do jogador" });
+        boxes.push_back ({ { bx, yl, colW, h }, L"Instrumento do jogador" });
         yl += h + 12;
     }
     {   // Banda
@@ -1097,11 +1110,11 @@ void PracticeLibrary::paintBody (juce::Graphics& g)
             g.setFont (theme::font (11.0f));
             g.drawText (L"(" + practiceNote + L")", practiceNoteArea, juce::Justification::centredLeft, true);
         }
-        if (b.title == "Faixa do jogador" && ! hasTracks)
+        if (b.title == "Instrumento do jogador" && ! hasInstruments)
         {
             g.setColour (theme::muted);
             g.setFont (theme::font (12.5f));
-            g.drawText (L"Nenhuma faixa de instrumento no projeto.", b.r.getX() + boxPad, b.r.getY() + boxPad + 24, b.r.getWidth() - 2 * boxPad, 20,
+            g.drawText (L"Nenhum instrumento MIDI no projeto.", b.r.getX() + boxPad, b.r.getY() + boxPad + 24, b.r.getWidth() - 2 * boxPad, 20,
                         juce::Justification::centredLeft, true);
         }
     }

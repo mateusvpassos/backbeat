@@ -24,7 +24,7 @@ juce::var toVar (const LooperProject& p)
         o->setProperty ("id", l.id);
         o->setProperty ("nome", l.name);
         o->setProperty ("cor", juce::String::toHexString ((juce::int64) l.colour));
-        o->setProperty ("faixa", l.sourceTrackId);
+        o->setProperty ("instrumento", l.sourceInstrumentId);
         o->setProperty ("multiplo", l.mult);
         o->setProperty ("volume", (double) l.gain);
         o->setProperty ("mudo", l.muted);
@@ -58,7 +58,8 @@ LooperProject fromVar (const juce::var& v)
             l.name = lv.getProperty ("nome", {}).toString();
             const auto cor = lv.getProperty ("cor", {}).toString();
             l.colour = cor.isNotEmpty() ? (std::uint32_t) cor.getHexValue64() : loopColour ((int) p.loops.size());
-            l.sourceTrackId = lv.getProperty ("faixa", {}).toString();
+            l.sourceInstrumentId = lv.getProperty ("instrumento", {}).toString();
+            l.legacySourceTrackId = lv.getProperty ("faixa", {}).toString();
             const int m = (int) lv.getProperty ("multiplo", 1);
             l.mult = (m == 2 || m == 4 || m == 8) ? m : 1;
             l.gain = juce::jlimit (0.0f, 1.2f, (float) (double) lv.getProperty ("volume", 0.9));

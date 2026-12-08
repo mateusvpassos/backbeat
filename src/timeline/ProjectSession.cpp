@@ -19,6 +19,15 @@ namespace
     const char* const takeExtras[] { "bateria.mid", "sessao.json" };
 
     // Take antigo traz a origem sem dispositivo MIDI: instrumento casa por tipo.
+    // Faixa nova com um instrumento novo para a origem do take antigo; "" se não cabe (faixas ou instrumentos).
+    juce::String addTrackForSource (Project& p, const Source& source)
+    {
+        if ((int) p.tracks.size() >= maxTracks || (int) p.instruments.size() >= maxInstruments)
+            return {};
+        const auto name = sourceDefaultName (source);
+        return addTrack (p, addInstrument (p, inputOf (source), name), name);
+    }
+
     bool sameOrigin (const Source& track, const Source& file)
     {
         return track.kind == SourceKind::instrument ? file.kind == SourceKind::instrument : track == file;
@@ -177,14 +186,14 @@ bool ProjectSession::placeTakeFiles (const juce::String& actionName, const TakeF
             const auto& source = nc.key;
             juce::String trackId;
             for (const auto& t : p.tracks)
-                if (t.armed && sameOrigin (trackSource (p, t), source))
+                if (const auto* inst = trackInstrument (p, t); t.armed && inst != nullptr && sameOrigin (sourceOf (inst->input), source))
                 {
                     trackId = t.id;
                     break;
                 }
             if (trackId.isEmpty())
             {
-                trackId = addTrack (p, source, sourceDefaultName (source));
+                trackId = addTrackForSource (p, source);
                 if (trackId.isEmpty())
                 {
                     ++dropped;    // 16 faixas: sem lugar para este arquivo
@@ -220,7 +229,7 @@ int ProjectSession::addRecordedTake (const Recorder::Take& take)
                 // A faixa foi apagada durante a gravação: faixa nova sem origem, com o nome do arquivo.
                 // (caminho relativo "take-N/x.wav": o nome sai do texto, juce::File exige caminho absoluto)
                 const auto fileName = nc.clip.file.fromLastOccurrenceOf ("/", false, false);
-                trackId = addTrack (p, Source{}, fileName.upToLastOccurrenceOf (".", false, false));
+                trackId = addTrack (p, juce::String(), fileName.upToLastOccurrenceOf (".", false, false));
                 if (trackId.isEmpty())
                 {
                     ++dropped;    // 16 faixas: sem lugar para este arquivo
