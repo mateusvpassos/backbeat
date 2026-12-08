@@ -282,6 +282,8 @@ InstrumentCardView InstrumentsPage::makeView (const tl::Instrument& inst, int in
     v.monitor = inst.monitor;
     v.canMonitor = source.canMonitor();
     v.selected = inst.id == selectedId();
+    v.canMoveUp = index > 0;
+    v.canMoveDown = index + 1 < (int) ctx.editor.project().instruments.size();
     v.structureLocked = ctx.transportIdle && ! ctx.transportIdle();
     v.profileLocked = ctx.recordingLocked && ctx.recordingLocked();
     return v;
@@ -301,6 +303,8 @@ void InstrumentsPage::rebuildCards()
         c->onSelect       = [this, idOf] { select (idOf()); };
         c->onRename       = [this, idOf] (const juce::String& name) { renameInstrument (idOf(), name); };
         c->onRemove       = [this, idOf] { askRemove (idOf()); };
+        c->onMoveUp       = [this, idOf] { moveInstrument (idOf(), -1); };
+        c->onMoveDown     = [this, idOf] { moveInstrument (idOf(), +1); };
         c->onInputMenu    = [this, idOf] (juce::Component& t) { showInputMenu (idOf(), t); };
         c->onPluginMenu   = [this, idOf] (juce::Component& t) { showPluginMenu (idOf(), t); };
         c->onOpenPlugin   = [this, idOf] { ctx.rack.openWindow (idOf()); };
@@ -644,9 +648,12 @@ void InstrumentsPage::addInstrument (const tl::InstrumentInput& in)
     if (! requireIdle (L"adicionar um instrumento") || ! ctx.ensureProject || ! ctx.ensureProject())
         return;
     juce::String id;
-    const bool ok = ctx.editor.apply (L"Novo instrumento", [&] (tl::Project& p)
+    const auto trackId = ctx.takeTrackForNew ? ctx.takeTrackForNew() : juce::String();
+    const bool ok = ctx.editor.apply (L"Novo instrumento", [&] (tl::Project& p)   // criar e atribuir à faixa: um passo só
     {
         id = tl::addInstrument (p, in, uniqueInstrumentName (p, tl::instrumentDefaultName (in)));
+        if (id.isNotEmpty() && trackId.isNotEmpty())
+            tl::setTrackInstrument (p, trackId, id);
         return id.isNotEmpty();
     });
     if (! ok)
@@ -656,8 +663,6 @@ void InstrumentsPage::addInstrument (const tl::InstrumentInput& in)
         return;
     }
     ctx.editor.dispatchPendingMessages();   // abre a entrada agora
-    if (ctx.added)
-        ctx.added (id);
     select (id);
     if (ctx.setStatus)
         ctx.setStatus (in.kind == tl::InputKind::midi ? L"Instrumento criado: escolha o instrumento (plugin) e ligue Ouvir."
@@ -671,7 +676,7 @@ void InstrumentsPage::askRemove (const juce::String& id)
     const auto* inst = find (id);
     if (inst == nullptr)
         return;
-    const auto users = instrumentUsers (ctx.editor.project(), id);
+    const auto users = instrumentUsers (ctx.editor.project(), id, ctx.loopUsers ? ctx.loopUsers (id) : juce::StringArray());
     if (users.isEmpty())   // nada usa: sai direto (Ctrl+Z volta)
     {
         removeInstrument (id);
@@ -703,6 +708,29 @@ void InstrumentsPage::removeInstrument (const juce::String& id)
             ctx.selected (selectedId());
     }
     refresh();
+}
+
+void InstrumentsPage::moveInstrument (const juce::String& id, int delta)
+{
+    if (! requireIdle (L"mudar a ordem dos instrumentos"))
+        return;
+    ctx.rack.captureStates (ctx.editor);
+    if (ctx.editor.apply (L"Mover instrumento", [&] (tl::Project& p)
+    {
+        int from = -1;
+        for (int i = 0; i < (int) p.instruments.size(); ++i)
+            if (p.instruments[(size_t) i].id == id)
+                from = i;
+        const int to = from + delta;
+        if (from < 0 || ! juce::isPositiveAndBelow (to, (int) p.instruments.size()))
+            return false;
+        std::swap (p.instruments[(size_t) from], p.instruments[(size_t) to]);
+        return true;
+    }))
+    {
+        ctx.editor.dispatchPendingMessages();
+        refresh();
+    }
 }
 
 void InstrumentsPage::renameInstrument (const juce::String& id, const juce::String& name)
@@ -1235,7 +1263,7 @@ void InstrumentsPage::toggleEffect (const juce::String& id, int index)
     if (ctx.recordingLocked && ctx.recordingLocked())   // o rack congela a cadeia só ao gravar
     {
         if (ctx.setStatus)
-            ctx.setStatus (L"Pare a gravação para ligar ou desligar efeitos.", true);
+            ctx.setStatus (L"Pare a gravação (ou o take do looper) para ligar ou desligar efeitos.", true);
         return;
     }
     const auto* inst = find (id);

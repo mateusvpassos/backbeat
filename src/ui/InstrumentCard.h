@@ -36,6 +36,7 @@ struct InstrumentCardView
     bool structureLocked = false;           // tocando ou gravando: entrada, instrumento e efeitos travados
     bool profileLocked = false;             // gravando: perfil travado
     bool canAddEffect = true;
+    bool canMoveUp = false, canMoveDown = false;   // posição na lista (muda o canal do motor)
 };
 
 // Cartão de um instrumento: nome, entrada, instrumento, perfil, efeitos, volume, ouvir e medidor.
@@ -58,7 +59,7 @@ public:
     void resized() override;
     void mouseDown (const juce::MouseEvent&) override;
 
-    std::function<void()> onSelect, onOpenPlugin, onMapping, onMonitor, onRemove, onGainCommit;
+    std::function<void()> onSelect, onOpenPlugin, onMapping, onMonitor, onRemove, onGainCommit, onMoveUp, onMoveDown;
     std::function<void (juce::Component&)> onInputMenu, onPluginMenu, onProfileMenu, onAddEffect;
     std::function<void (const juce::String&)> onRename;
     std::function<void (double)> onGainPreview;
@@ -72,7 +73,7 @@ private:
 
     InstrumentCardView view;
     juce::Label nameLabel, inputLabel, pluginLabel, profileLabel, effectsLabel, volumeLabel, noEffectsLabel, audioHint;
-    juce::TextButton inputButton, pluginButton, openButton, profileButton, mappingButton, addEffectButton, monitorButton, removeButton;
+    juce::TextButton inputButton, pluginButton, openButton, profileButton, mappingButton, addEffectButton, monitorButton, removeButton, upButton, downButton;
     juce::Slider volumeSlider;
     LevelMeter meter;
     std::vector<std::unique_ptr<EffectRow>> rows;

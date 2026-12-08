@@ -45,7 +45,7 @@ juce::String inputCaption (const tl::InstrumentInput&, const juce::StringArray& 
 // Nome livre para um instrumento novo: "Teclado", "Teclado 2", "Teclado 3"... (sem diferenciar maiúsculas).
 juce::String uniqueInstrumentName (const tl::Project&, const juce::String& wanted);
 // Nomes das faixas que usam o instrumento (as sem nome aparecem como "Faixa N") e o texto da confirmação de remover.
-juce::StringArray instrumentUsers (const tl::Project&, const juce::String& instrumentId);
+juce::StringArray instrumentUsers (const tl::Project&, const juce::String& instrumentId, const juce::StringArray& loopNames = {});   // faixas e loops
 juce::String removeInstrumentMessage (const juce::String& name, const juce::StringArray& users);
 juce::String instrumentCountText (int count);   // "Nenhum instrumento", "1 instrumento", "3 instrumentos"
 

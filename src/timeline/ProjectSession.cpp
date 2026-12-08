@@ -20,17 +20,23 @@ namespace
 
     // Take antigo traz a origem sem dispositivo MIDI: instrumento casa por tipo.
     // Faixa nova com um instrumento novo para a origem do take antigo; "" se não cabe (faixas ou instrumentos).
-    juce::String addTrackForSource (Project& p, const Source& source)
-    {
-        if ((int) p.tracks.size() >= maxTracks || (int) p.instruments.size() >= maxInstruments)
-            return {};
-        const auto name = sourceDefaultName (source);
-        return addTrack (p, addInstrument (p, inputOf (source), name), name);
-    }
-
     bool sameOrigin (const Source& track, const Source& file)
     {
         return track.kind == SourceKind::instrument ? file.kind == SourceKind::instrument : track == file;
+    }
+
+    // Reaproveita um instrumento da mesma origem; só cria um novo se não há.
+    juce::String addTrackForSource (Project& p, const Source& source)
+    {
+        if ((int) p.tracks.size() >= maxTracks)
+            return {};
+        const auto name = sourceDefaultName (source);
+        for (const auto& inst : p.instruments)
+            if (sameOrigin (sourceOf (inst.input), source))
+                return addTrack (p, inst.id, name);
+        if ((int) p.instruments.size() >= maxInstruments)
+            return {};
+        return addTrack (p, addInstrument (p, inputOf (source), name), name);
     }
 
     struct WavInfo { SamplePos length = 0; double sampleRate = 0; };

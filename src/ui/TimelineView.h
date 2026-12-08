@@ -40,6 +40,7 @@ public:
 
     // "Novo instrumento..." no menu de instrumento do cabeçalho: o app leva à tela Instrumentos (trackId = a faixa).
     std::function<void (const juce::String& trackId)> onNewInstrument;
+    std::function<juce::String (const tl::Instrument&)> instrumentNote;      // aviso neutro (ex.: carregando)
     std::function<juce::String (const tl::Instrument&)> instrumentProblem;   // texto do problema (vazio = usável): nome em vermelho + dica
     // Volume arrastado no cabeçalho: só o motor (o projeto muda ao soltar, com desfazer).
     std::function<void (int trackIndex, double gainDb)> onGainPreview;

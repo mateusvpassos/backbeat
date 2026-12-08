@@ -228,11 +228,14 @@ public:
             expect (! setTrackInstrument (p, t, "nao-existe") && ! setTrackInstrument (p, "nao-existe", b));
             expect (setTrackInstrument (p, t, {}) && findTrack (p, t)->instrumentId.isEmpty() && ! findTrack (p, t)->armed,
                     "sem instrumento: desarma");
+            const auto none = addInstrument (p, InstrumentInput{}, "Nada");
+            findTrack (p, t)->armed = true;
+            expect (setTrackInstrument (p, t, none) && ! findTrack (p, t)->armed, "entrada nenhuma: desarma");
 
             for (int i = 2; i < maxTracks; ++i)
                 expect (addTrack (p, a, "x").isNotEmpty());
             expect (addTrack (p, a, "x").isEmpty(), "limite de 16 faixas");
-            expectEquals ((int) p.instruments.size(), 2, "faixas não criam instrumentos");
+            expectEquals ((int) p.instruments.size(), 3, "faixas não criam instrumentos");
         }
 
         beginTest ("JSON v4 ida e volta: 3 instrumentos e faixas apontando");

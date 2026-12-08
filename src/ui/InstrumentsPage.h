@@ -38,7 +38,8 @@ struct InstrumentsContext
     std::function<void (const juce::StringArray&)> setExtraPluginFolders;
     std::function<void()> addPluginFolder;
     std::function<void (std::function<void (const juce::String& exe)>)> askApp;   // pergunta o .exe de um programa
-    std::function<void (const juce::String& id)> added;         // instrumento criado pela tela (a timeline o atribui à faixa)
+    std::function<juce::String()> takeTrackForNew;                  // faixa que recebe o instrumento novo (pedido da timeline); esvazia o pedido
+    std::function<juce::StringArray (const juce::String& id)> loopUsers;   // nomes dos loops que usam o instrumento
     std::function<void (const juce::String& id)> selected;      // o instrumento escolhido mudou (mapeamento, "testar")
     std::function<void (const juce::String& id, const juce::String& profile)> setProfile;
     std::function<void (const juce::String& id)> openMapping;
@@ -99,6 +100,7 @@ private:
     void addInstrument (const tl::InstrumentInput&);
     void askRemove (const juce::String& id);
     void removeInstrument (const juce::String& id);
+    void moveInstrument (const juce::String& id, int delta);   // -1 sobe, +1 desce (muda o canal do motor)
     void renameInstrument (const juce::String& id, const juce::String& name);
     void setInput (const juce::String& id, const tl::InstrumentInput&);
     void commitGain (const juce::String& id, double db);

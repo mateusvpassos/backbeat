@@ -45,7 +45,7 @@ public:
     void handleKeyStateChanged();
     void handleController (int device, int cc, int value);   // CC70-77 do dispositivo do instrumento -> knobs (qualquer tela)
     void handleMidiPad (int device, int channel, int note, int velocity);   // canal 10 do teclado MIDI -> pads (tela aberta)
-    void releaseAll();                                 // solta notas, pads e sustain (trocou de faixa ou saiu da tela)
+    void releaseAll();                                 // solta notas, pads e sustain (trocou de instrumento ou saiu da tela)
 
     void paint (juce::Graphics&) override;
     void resized() override;
@@ -103,7 +103,7 @@ private:
     void updatePads();
     void updateKeyboardRange();
     void layoutPadControls();
-    int padsMidiDevice() const;          // dispositivo cujo canal 10 vira pads (o da faixa; sem ele, o da faixa dos pads); -1 = nenhum
+    int padsMidiDevice() const;          // dispositivo cujo canal 10 vira pads (o do instrumento; sem ele, o do instrumento dos pads); -1 = nenhum
     void updatePadsMidiMask();           // slots desse dispositivo ignoram as notas do canal 10 enquanto os pads as recebem
     void updatePadsMidiButtons();
     void ensureCommitTimer();            // salvar knobs mexidos pelo MIDI com a tela fechada
@@ -128,7 +128,7 @@ private:
     juce::ComboBox instrCombo;
     juce::TextButton createInstrButton { "Criar instrumento" }, listenButton { "Ligar ouvir" };
     juce::StringArray instrComboIds, padInstrIds;
-    juce::String instrSignature, listenInstrId;   // listenInstrId: faixa que o botao "Ligar ouvir" liga
+    juce::String instrSignature, listenInstrId;   // listenInstrId: instrumento que o botao "Ligar ouvir" liga
 
     // Sons
     std::unique_ptr<SoundList> sounds;

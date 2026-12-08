@@ -217,6 +217,32 @@ public:
             expect (engine.getInstrumentPlugin (0) == nullptr);
         }
 
+        beginTest ("trocar a ordem dos instrumentos: os plugins trocam de canal sem recarregar");
+        {
+            AudioEngine engine;
+            ProfileManager profiles (data);
+            Counters c;
+            InstrumentRack rack (engine, profiles, fakeFactory (c));
+            Project p;
+            const auto a = addTrack (p, instrumentSource ("pc"), "A");
+            const auto b = addTrack (p, instrumentSource ("pc"), "B");
+            instOf (p, a).plugin.path = pluginPath ("A.vst3");
+            instOf (p, b).plugin.path = pluginPath ("B.vst3");
+            rack.sync (p);
+            rack.loadAllPending();
+            auto* pluginA = engine.getInstrumentPlugin (0);
+            auto* pluginB = engine.getInstrumentPlugin (1);
+            expect (pluginA != nullptr && pluginB != nullptr && pluginA != pluginB);
+
+            std::swap (p.instruments[0], p.instruments[1]);
+            rack.sync (p);
+            rack.loadAllPending();
+            expectEquals (c.created, 2, "nada recarrega");
+            expectEquals (c.destroyed, 0);
+            expect (engine.getInstrumentPlugin (0) == pluginB);
+            expect (engine.getInstrumentPlugin (1) == pluginA);
+        }
+
         beginTest ("falha ao abrir: erro por slot e sem nova tentativa para o mesmo caminho");
         {
             AudioEngine engine;

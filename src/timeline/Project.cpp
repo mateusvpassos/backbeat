@@ -408,7 +408,8 @@ bool setTrackInstrument (Project& p, const juce::String& trackId, const juce::St
     if (t == nullptr || t->instrumentId == instrumentId || (instrumentId.isNotEmpty() && findInstrument (p, instrumentId) == nullptr))
         return false;
     t->instrumentId = instrumentId;
-    if (instrumentId.isEmpty())
+    const auto* inst = findInstrument (p, instrumentId);
+    if (inst == nullptr || inst->input.kind == InputKind::none)   // nada a gravar: desarma
         t->armed = false;
     return true;
 }

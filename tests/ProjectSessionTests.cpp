@@ -230,6 +230,12 @@ public:
             testing::writeConstantWav (otherRate.getChildFile ("bateria.wav"), 2, 900, 0.1f, 0.1f, 44100);
             juce::String error3;
             expect (! session.importOldTakeFolder (otherRate, error3), "taxa diferente: recusa");
+
+            // Importar de novo uma pasta com a mesma origem reaproveita os instrumentos (sem duplicar).
+            editor.apply ("desarmar", [] (Project& q) { for (auto& t : q.tracks) t.armed = false; return true; });
+            session.importOldTakeFolder (old, error);
+            expectEquals ((int) editor.project().instruments.size(), 2, "um instrumento por origem");
+            expectEquals ((int) editor.project().tracks.size(), 4);
         }
 
         beginTest (L"copyOldTake (sem modelo) + placeCopiedTake, e o limite de 16 faixas é avisado");

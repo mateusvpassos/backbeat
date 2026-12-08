@@ -94,7 +94,7 @@ InstrumentCard::InstrumentCard()
     theme::caption (noEffectsLabel, L"Nenhum efeito");
     noEffectsLabel.setFont (theme::font (12.0f));
     noEffectsLabel.setColour (juce::Label::textColourId, theme::dim);
-    theme::caption (audioHint, L"Entrada de áudio: só efeitos.");
+    theme::caption (audioHint, L"Entrada de áudio ou programa: só efeitos.");
     audioHint.setFont (theme::font (12.0f));
     audioHint.setColour (juce::Label::textColourId, theme::dim);
 
@@ -114,6 +114,8 @@ InstrumentCard::InstrumentCard()
     monitorButton.setClickingTogglesState (false);
     monitorButton.getProperties().set ("onColour", (juce::int64) theme::ok.getARGB());
     setup (removeButton, "trash", L"Remover o instrumento", true);
+    setup (upButton, "arrow-up", L"Subir o instrumento na lista", true);
+    setup (downButton, "arrow-down", L"Descer o instrumento na lista", true);
 
     inputButton.onClick   = [this] { if (onInputMenu) onInputMenu (inputButton); };
     pluginButton.onClick  = [this] { if (onPluginMenu) onPluginMenu (pluginButton); };
@@ -123,6 +125,8 @@ InstrumentCard::InstrumentCard()
     addEffectButton.onClick = [this] { if (onAddEffect) onAddEffect (addEffectButton); };
     monitorButton.onClick = [this] { if (onMonitor) onMonitor(); };
     removeButton.onClick  = [this] { if (onRemove) onRemove(); };
+    upButton.onClick      = [this] { if (onMoveUp) onMoveUp(); };
+    downButton.onClick    = [this] { if (onMoveDown) onMoveDown(); };
 
     volumeSlider.setSliderStyle (juce::Slider::LinearHorizontal);
     volumeSlider.setRange (-60.0, 6.0, 0.1);
@@ -145,7 +149,7 @@ InstrumentCard::InstrumentCard()
     for (auto* c : std::initializer_list<juce::Component*> {
              &nameLabel, &inputLabel, &pluginLabel, &profileLabel, &effectsLabel, &volumeLabel, &noEffectsLabel, &audioHint,
              &inputButton, &pluginButton, &openButton, &profileButton, &mappingButton, &addEffectButton, &monitorButton,
-             &removeButton, &volumeSlider, &meter })
+             &removeButton, &upButton, &downButton, &volumeSlider, &meter })
     {
         addAndMakeVisible (c);
         c->addMouseListener (this, false);   // clicar em qualquer parte do cartão o seleciona
@@ -219,7 +223,7 @@ void InstrumentCard::update (const InstrumentCardView& v)
         const auto& fx = v.effects[(size_t) i];
         row.power.setToggleState (! fx.bypass, juce::dontSendNotification);
         row.power.setEnabled (! v.profileLocked);   // só gravando: tocando o bypass vale na hora
-        row.power.setTooltip (v.profileLocked ? juce::String (L"Pare a gravação para ligar ou desligar") : fx.bypass ? juce::String (L"Efeito desligado: clique para ligar")
+        row.power.setTooltip (v.profileLocked ? juce::String (L"Pare a gravação ou o take do looper para ligar ou desligar") : fx.bypass ? juce::String (L"Efeito desligado: clique para ligar")
                                                            : juce::String (L"Efeito ligado: clique para desligar"));
         setText (row.name, fx.name);
         setTextColour (row.name, fx.error, fx.bypass);
@@ -239,6 +243,8 @@ void InstrumentCard::update (const InstrumentCardView& v)
         volumeSlider.setValue (v.gainDb, juce::dontSendNotification);
     monitorButton.setToggleState (v.monitor, juce::dontSendNotification);
     monitorButton.setEnabled (v.canMonitor);
+    upButton.setEnabled (! locked && v.canMoveUp);
+    downButton.setEnabled (! locked && v.canMoveDown);
     removeButton.setEnabled (! locked);
     removeButton.setTooltip (locked ? lockTip : juce::String (L"Remover o instrumento"));
 
@@ -288,6 +294,8 @@ void InstrumentCard::layoutRows()
     // cabeçalho: nome (começa depois do ponto) e remover
     auto head = area.withTrimmedTop (headY).removeFromTop (headH);
     removeButton.setBounds (head.removeFromRight (30));
+    downButton.setBounds (head.removeFromRight (30));
+    upButton.setBounds (head.removeFromRight (30));
     head.removeFromLeft (16);
     nameLabel.setBounds (head.removeFromLeft (juce::jmin (head.getWidth(), 420)));
 

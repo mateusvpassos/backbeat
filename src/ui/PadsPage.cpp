@@ -163,7 +163,7 @@ PadsPage::PadsPage (MappingContext& c) : ctx (c)
     theme::caption (minLabel, juce::String::fromUTF8 ("Mínimo"));
     theme::header (hihatHeader, "Pedal do chimbal");
     theme::caption (ccLabel, "CC");
-    theme::caption (rangeLabel, "Faixa do pedal");
+    theme::caption (rangeLabel, "Intervalo do pedal");
     theme::caption (hihatLiveLabel, juce::String::fromUTF8 ("mexa o pedal para ver o valor"));
 
     unmappedCombo.addItem ("Tocar como chegam", 1);
@@ -522,7 +522,7 @@ void PadsPage::resized()
         invertToggle.setBounds (r1.removeFromLeft (90));
         calibrateButton.setBounds (r1.removeFromRight (190));
         auto r2 = right.removeFromTop (30);
-        rangeLabel.setBounds (r2.removeFromLeft (100));
+        rangeLabel.setBounds (r2.removeFromLeft (120));
         rangeSlider.setBounds (r2);
         hihatLiveLabel.setBounds (right.removeFromTop (22));
     }

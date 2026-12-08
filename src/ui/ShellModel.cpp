@@ -200,12 +200,13 @@ juce::String uniqueInstrumentName (const tl::Project& p, const juce::String& wan
     return name;
 }
 
-juce::StringArray instrumentUsers (const tl::Project& p, const juce::String& instrumentId)
+juce::StringArray instrumentUsers (const tl::Project& p, const juce::String& instrumentId, const juce::StringArray& loopNames)
 {
     juce::StringArray users;
     for (int i = 0; i < (int) p.tracks.size(); ++i)
         if (instrumentId.isNotEmpty() && p.tracks[(size_t) i].instrumentId == instrumentId)
             users.add (p.tracks[(size_t) i].name.isNotEmpty() ? p.tracks[(size_t) i].name : L"Faixa " + juce::String (i + 1));
+    users.addArray (loopNames);
     return users;
 }
 
@@ -214,7 +215,7 @@ juce::String removeInstrumentMessage (const juce::String& name, const juce::Stri
     if (users.isEmpty())
         return L"Remover o instrumento \"" + name + L"\"? Dá para desfazer com Ctrl+Z.";
     return L"\"" + name + L"\" é usado por: " + users.joinIntoString (", ")
-         + L". As faixas ficam sem instrumento (e desarmadas). Dá para desfazer com Ctrl+Z.";
+         + L". As faixas/loops ficam sem instrumento (faixas também desarmadas). Dá para desfazer com Ctrl+Z.";
 }
 
 juce::String instrumentCountText (int count)

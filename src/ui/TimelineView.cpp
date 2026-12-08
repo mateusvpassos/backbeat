@@ -123,7 +123,9 @@ public:
             source.getProperties().set ("textColour", (juce::int64) theme::danger.getARGB());
         else
             source.getProperties().remove ("textColour");
+        const auto note = instrument != nullptr && owner.instrumentNote ? owner.instrumentNote (*instrument) : juce::String();
         source.setTooltip (problem.isNotEmpty() ? problem
+                         : note.isNotEmpty() ? note
                          : locked ? juce::String (L"Pare a reprodução ou a gravação para trocar o instrumento")
                                   : juce::String (L"Instrumento que esta faixa grava (a entrada e os plugins ficam na tela Instrumentos)"));
         editLocked = locked;

@@ -109,6 +109,8 @@ public:
             expect (instrumentUsers (p, {}).isEmpty());
             expect (removeInstrumentMessage ("Teclado", users).contains (juce::String ("T1, Faixa 2")));
             expect (! removeInstrumentMessage ("Teclado", {}).contains (juce::String ("usado")));
+            expectEquals (instrumentUsers (p, a, { "Loop 1" }).joinIntoString ("|"), juce::String (L"T1|Faixa 2|Loop 1"));
+            expect (removeInstrumentMessage ("Teclado", { "Loop 1" }).contains (juce::String ("Loop 1")));
             expectEquals (instrumentCountText (0), juce::String (L"Nenhum instrumento"));
             expectEquals (instrumentCountText (1), juce::String (L"1 instrumento"));
             expectEquals (instrumentCountText (3), juce::String (L"3 instrumentos"));

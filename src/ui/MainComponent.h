@@ -111,7 +111,9 @@ private:
     void onInstrumentSelected (const juce::String& id); // escolha na tela Instrumentos (salva em instrumentos.selecionado)
     void setInstrumentProfile (const juce::String& id, const juce::String& profile);   // perfil do instrumento (sem desfazer)
     juce::String instrumentProblem (const tl::Instrument&) const;
+    juce::String instrumentNote (const tl::Instrument&) const;
     void showNewInstrument (const juce::String& forTrackId = {});   // "Novo instrumento...": tela Instrumentos com o menu de adicionar; o novo vai para a faixa
+    std::vector<juce::String> channelInstrumentIds;   // instrumento de cada canal na última sincronização
     juce::String newInstrumentForTrack;     // faixa que recebe o instrumento criado pela tela Instrumentos
     void createPlayInstrument();            // botão das telas Tocar/Praticar: instrumento novo com Sons Backbeat, ouvindo
     void refreshProfileNames();             // relê os perfis do disco (Atualizar e ao mostrar a tela Instrumentos)

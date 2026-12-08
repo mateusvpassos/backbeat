@@ -169,6 +169,7 @@ MainComponent::MainComponent (bool previewOnly)
     timeline->onFilesDropped  = [this] (const juce::StringArray& files) { importAudio (files); };
     timeline->onNewInstrument = [this] (const juce::String& trackId) { showNewInstrument (trackId); };
     timeline->instrumentProblem = [this] (const tl::Instrument& inst) { return instrumentProblem (inst); };
+    timeline->instrumentNote = [this] (const tl::Instrument& inst) { return instrumentNote (inst); };
     timeline->onGainPreview   = [this] (int index, double db)
     {
         if (juce::isPositiveAndBelow (index, tl::maxTracks))
@@ -241,7 +242,15 @@ MainComponent::MainComponent (bool previewOnly)
                                             settings.get ("instrumentos", "selecionado").toString() };
     instrumentsContext.setStatus = [this] (const juce::String& text, bool isError) { setStatus (text, isError); };
     instrumentsContext.transportIdle = [this] { return transportIdle(); };
-    instrumentsContext.recordingLocked = [this] { return tempoLocked(); };
+    instrumentsContext.recordingLocked = [this]   // gravando, ou um take do looper em andamento (a latência dos efeitos não muda no meio)
+    {
+        if (tempoLocked())
+            return true;
+        for (const auto& l : looperSession.loops())
+            if (l.state == looper::LoopState::armed || l.state == looper::LoopState::recording || l.state == looper::LoopState::overdub)
+                return true;
+        return false;
+    };
     instrumentsContext.ensureProject = [this] { return ensureProject(); };
     instrumentsContext.inputNames = [this] { return inputChannelNames(); };
     instrumentsContext.profileNames = [this] { return profileNames; };
@@ -259,11 +268,14 @@ MainComponent::MainComponent (bool previewOnly)
     {
         askOtherApp ([onChosen] (const tl::Source& s) { onChosen (s.appExe); });
     };
-    instrumentsContext.added = [this] (const juce::String& id)
+    instrumentsContext.takeTrackForNew = [this] { return std::exchange (newInstrumentForTrack, juce::String()); };
+    instrumentsContext.loopUsers = [this] (const juce::String& id)
     {
-        const auto trackId = std::exchange (newInstrumentForTrack, juce::String());
-        if (trackId.isNotEmpty() && transportIdle())
-            projectEditor.apply (L"Trocar instrumento", [&] (tl::Project& p) { return tl::setTrackInstrument (p, trackId, id); });
+        juce::StringArray names;
+        for (const auto& l : looperSession.loops())
+            if (l.sourceInstrumentId == id)
+                names.add (l.name);
+        return names;
     };
     instrumentsContext.selected = [this] (const juce::String& id) { onInstrumentSelected (id); };
     instrumentsContext.setProfile = [this] (const juce::String& id, const juce::String& name) { setInstrumentProfile (id, name); };
@@ -654,8 +666,6 @@ juce::String MainComponent::instrumentProblem (const tl::Instrument& inst) const
                 const auto error = rack.loadError (inst.id);
                 if (error.isNotEmpty())
                     return L"Plugin com erro: " + error;
-                if (! rack.isLoaded (inst.id))
-                    return L"Plugin não carregado: " + pluginDisplayName (inst.plugin.path);
             }
             if (inst.input.midiInput.isNotEmpty() && inst.input.midiInput != "pc" && ! midiRouter.isOpen (inst.input.midiInput))
                 return L"Dispositivo MIDI desconectado (ligue e clique em Atualizar na tela Instrumentos)";
@@ -668,6 +678,15 @@ juce::String MainComponent::instrumentProblem (const tl::Instrument& inst) const
                        ? juce::String() : juce::String (L"Canal de entrada indisponível no dispositivo atual (Configurações de áudio)");
         case tl::InputKind::none: break;
     }
+    return {};
+}
+
+// Aviso neutro (não é problema): o plugin ainda está carregando.
+juce::String MainComponent::instrumentNote (const tl::Instrument& inst) const
+{
+    if (! preview && inst.input.kind == tl::InputKind::midi && inst.plugin.path.isNotEmpty()
+        && rack.loadError (inst.id).isEmpty() && ! rack.isLoaded (inst.id))
+        return L"Carregando " + pluginDisplayName (inst.plugin.path) + "...";
     return {};
 }
 
@@ -1884,7 +1903,7 @@ void MainComponent::seekTo (tl::SamplePos pos)
 
 void MainComponent::askOtherApp (std::function<void (const tl::Source&)> onChosen)
 {
-    auto* w = new juce::AlertWindow (L"Outro programa", L"Nome do executável que a faixa vai capturar (ex.: spotify.exe).",
+    auto* w = new juce::AlertWindow (L"Outro programa", L"Nome do executável que o instrumento vai capturar (ex.: spotify.exe).",
                                      juce::MessageBoxIconType::NoIcon);
     w->addTextEditor ("exe", {}, L"Programa");
     w->addButton ("OK", 1, juce::KeyPress (juce::KeyPress::returnKey));
@@ -1957,6 +1976,24 @@ void MainComponent::syncEngineTracks()
         appCaptures.setWanted (wanted);
     }
 
+    // Canal que passou a ser de outro instrumento (trocar a ordem, apagar): silencia antes de o rack mover os plugins,
+    // para a entrada de um instrumento nunca passar pelo plugin do outro.
+    if (! preview)
+    {
+        channelInstrumentIds.resize ((size_t) tl::maxInstruments);
+        for (int c = 0; c < tl::maxInstruments; ++c)
+        {
+            const auto id = c < (int) p.instruments.size() ? p.instruments[(size_t) c].id : juce::String();
+            if (id != channelInstrumentIds[(size_t) c])
+            {
+                engine.setInstrumentInput (c, {});
+                engine.setInstrumentMonitor (c, false);
+                channelInstrumentIds[(size_t) c] = id;
+            }
+        }
+        rack.sync (p);   // carrega/descarrega/move os plugins conforme os instrumentos (nunca na prévia)
+    }
+
     // Canais de instrumento (canal c = instrumento c): entrada ao vivo, volume e "ouvir" (o som ao vivo).
     for (int c = 0; c < tl::maxInstruments; ++c)
     {
@@ -2013,8 +2050,6 @@ void MainComponent::syncEngineTracks()
     if (! preview)
         appCaptures.startNew();
 
-    if (! preview)
-        rack.sync (p);   // carrega/descarrega/move os plugins conforme os instrumentos (nunca na prévia)
     syncEditedInstrument();
     applyInstrumentRouting();
 }
