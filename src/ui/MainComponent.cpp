@@ -253,6 +253,15 @@ MainComponent::MainComponent (bool previewOnly)
     };
     instrumentsContext.ensureProject = [this] { return ensureProject(); };
     instrumentsContext.inputNames = [this] { return inputChannelNames(); };
+    instrumentsContext.inputDeviceName = [this]
+    {
+        auto* device = deviceManager.getCurrentAudioDevice();
+        if (device == nullptr)
+            return juce::String();
+        const auto name = deviceManager.getAudioDeviceSetup().inputDeviceName;
+        return name.isNotEmpty() ? name : device->getName();   // ASIO: entrada e saída são o mesmo dispositivo
+    };
+    instrumentsContext.showAudioSettings = [this] { showAudioSettings(); };
     instrumentsContext.profileNames = [this] { return profileNames; };
     instrumentsContext.midiDevices = [this]
     {

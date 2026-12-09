@@ -60,7 +60,7 @@ void InstrumentRack::sync (const tl::Project& project)
         auto& w = next[(size_t) c];
         w.instrumentId = inst.id;
         w.name = inst.name;
-        w.profile = inst.profile;
+        w.profile = tl::usesProfile (inst) ? inst.profile : juce::String();
         if (inst.input.kind == tl::InputKind::midi)   // plugin de instrumento só com entrada MIDI
             w.units[0] = { inst.plugin.path, inst.plugin.stateBase64, false };
         for (int i = 0; i < juce::jmin ((int) inst.effects.size(), tl::maxEffects); ++i)

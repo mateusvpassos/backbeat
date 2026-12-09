@@ -512,6 +512,11 @@ public:
             expect (! isDrumInstrument (i));
             i.profile = "Nexus";
             expect (isDrumInstrument (i), "perfil de mapeamento = bateria");
+            expect (usesProfile (i));
+            i.plugin.path = "builtin:sons";
+            expect (! isDrumInstrument (i), "Sons Backbeat com perfil antigo continua melódico");
+            expect (! usesProfile (i));
+            i.plugin.path = "C:/VST3/Pianoteq.vst3";
 
             InstrumentInput in;
             in.kind = InputKind::midi;

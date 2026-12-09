@@ -94,9 +94,16 @@ juce::String instrumentDefaultName (const InstrumentInput& in, const PluginRef& 
     return L"Instrumento";
 }
 
+bool usesProfile (const Instrument& i)
+{
+    return i.plugin.path != builtin::sons;
+}
+
 bool isDrumInstrument (const Instrument& i)
 {
     const auto& path = i.plugin.path;
+    if (! usesProfile (i))
+        return false;
     if (path == builtin::bateria || i.profile.isNotEmpty())
         return true;
     return path.isNotEmpty() && ! path.startsWith ("builtin:") && PluginHost::isSsd5 (juce::File (path));

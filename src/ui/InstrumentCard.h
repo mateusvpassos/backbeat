@@ -30,6 +30,7 @@ struct InstrumentCardView
     std::vector<Effect> effects;
     juce::String profileText;
     bool profileMissing = false, canMap = false;
+    bool showProfile = false;               // perfil e mapeamento (não para instrumento melódico)
     float gainDb = 0.0f;
     bool monitor = false, canMonitor = false;
     bool selected = false;

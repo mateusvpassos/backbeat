@@ -98,6 +98,8 @@ Instrument* findInstrument (Project&, const juce::String& id);
 juce::String instrumentDefaultName (const InstrumentInput&, const PluginRef& = {});
 // Bateria Backbeat, SSD5 (pelo nome do .vst3) ou com perfil de mapeamento.
 bool isDrumInstrument (const Instrument&);
+// Perfil de mapeamento vale para o instrumento? (Sons Backbeat é melódico: nunca mapeia notas.)
+bool usesProfile (const Instrument&);
 
 Track* findTrack (Project&, const juce::String& trackId);
 Clip* findClip (Project&, const juce::String& clipId, Track** owner = nullptr);

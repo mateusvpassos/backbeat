@@ -30,6 +30,8 @@ struct InstrumentsContext
     std::function<bool()> recordingLocked;                      // gravando (perfil e mapeamento travados)
     std::function<bool()> ensureProject;                        // cria o projeto se ainda não há (false = falhou)
     std::function<juce::StringArray()> inputNames;              // canais de entrada do dispositivo ("" = inativo)
+    std::function<juce::String()> inputDeviceName;              // dispositivo de entrada atual (microfone, interface)
+    std::function<void()> showAudioSettings;                    // diálogo da engrenagem (escolher a entrada)
     std::function<juce::StringArray()> profileNames;            // perfis (cache do app: relê o disco só quando mudam)
     std::function<juce::Array<juce::MidiDeviceInfo>()> midiDevices;   // lista nova (também guardada pelo app)
     std::function<bool (const juce::String& midiId)> midiOpen;

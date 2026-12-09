@@ -80,7 +80,9 @@ public:
             expect (initialPadMode (drums) == PadMode::bateria, "Bateria Backbeat: Bateria");
             mapped = sons;
             mapped.profile = "EDRUM";
-            expect (initialPadMode (mapped) == PadMode::bateria, "com perfil de mapeamento: Bateria");
+            expect (initialPadMode (mapped) == PadMode::acordes, "Sons Backbeat ignora perfil: Acordes");
+            mapped.plugin.path = "C:/VST3/Drums.vst3";
+            expect (initialPadMode (mapped) == PadMode::bateria, "VST3 com perfil de mapeamento: Bateria");
             other = keys;
             other.plugin.path = "C:/Plugins/Serum.vst3";
             expect (initialPadMode (other) == PadMode::acordes, "VST3 qualquer: Acordes");

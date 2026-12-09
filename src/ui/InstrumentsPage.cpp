@@ -19,7 +19,7 @@ namespace
     constexpr int toolbarH = 52, cardGap = 12, drumH = 118;
 
     // Ids dos menus. Entrada: MIDI / interface / programa. Instrumento e efeito: acima, em faixas separadas.
-    enum { midiPc = 1, midiBase = 100, monoBase = 200, pairBase = 300, appBase = 400, otherApp = 499 };
+    enum { midiPc = 1, midiBase = 100, monoBase = 200, pairBase = 300, appBase = 400, audioSetup = 498, otherApp = 499 };
     enum { pluginNone = 28001, pluginFile = 28002, folderAdd = 28003, kitBase = 29000, vstBase = 40000, folderRemoveBase = 60000 };
 
     const wchar_t* const kitLabels[] { L"Acústico", L"Eletrônico", L"808", L"Lo-fi" };
@@ -30,7 +30,7 @@ namespace
 
     // Submenus de entrada (MIDI, interface, programa), os mesmos no "Adicionar instrumento" e no botão de entrada.
     void addInputItems (juce::PopupMenu& menu, const tl::InstrumentInput* current, const juce::Array<juce::MidiDeviceInfo>& devices,
-                        const juce::StringArray& names, const juce::StringArray& apps)
+                        const juce::StringArray& names, const juce::StringArray& apps, const juce::String& audioDevice)
     {
         const bool midiCurrent = current != nullptr && current->kind == tl::InputKind::midi;
         juce::PopupMenu midi;
@@ -50,6 +50,8 @@ namespace
 
         const bool audioCurrent = current != nullptr && current->kind == tl::InputKind::audio;
         juce::PopupMenu inputs;
+        if (audioDevice.isNotEmpty())
+            inputs.addSectionHeader (audioDevice);
         for (int c = 0; c < juce::jmin (names.size(), pairBase - monoBase); ++c)
             if (names[c].isNotEmpty())
                 inputs.addItem (monoBase + c, L"Entrada " + juce::String (c + 1) + " · " + names[c], true,
@@ -66,7 +68,10 @@ namespace
             }
         if (inputs.getNumItems() == 0)
             inputs.addItem (-1, L"Nenhum canal de entrada ativo", false);
-        menu.addSubMenu (L"Entrada da interface", inputs);
+        // Microfone ou interface: o dispositivo de entrada é um só e se escolhe nas configurações de áudio.
+        inputs.addSeparator();
+        inputs.addItem (audioSetup, L"Escolher microfone ou interface...");
+        menu.addSubMenu (L"Entrada de áudio (microfone, interface)", inputs);
 
         juce::PopupMenu programs;
         for (int i = 0; i < juce::jmin (apps.size(), otherApp - appBase); ++i)
@@ -255,6 +260,7 @@ InstrumentCardView InstrumentsPage::makeView (const tl::Instrument& inst, int in
         if (kind == InstrumentRack::PluginKind::effect)
             v.pluginTip = (v.pluginTip.isNotEmpty() ? v.pluginTip + "\n" : juce::String()) + L"Esse plugin é de efeito: um instrumento costuma ser outro.";
 
+        v.showProfile = tl::usesProfile (inst);
         const auto profileNames = ctx.profileNames ? ctx.profileNames() : juce::StringArray();
         v.profileMissing = inst.profile.isNotEmpty() && ! profileNames.contains (inst.profile);
         v.profileText = inst.profile.isEmpty() ? juce::String (L"Nenhum (notas como chegam)")
@@ -577,7 +583,8 @@ void InstrumentsPage::showAddMenu()
     choice.devices = ctx.midiDevices ? ctx.midiDevices() : juce::Array<juce::MidiDeviceInfo>();
     choice.apps = listRunningApps();
     juce::PopupMenu menu;
-    addInputItems (menu, nullptr, choice.devices, ctx.inputNames ? ctx.inputNames() : juce::StringArray(), choice.apps);
+    addInputItems (menu, nullptr, choice.devices, ctx.inputNames ? ctx.inputNames() : juce::StringArray(), choice.apps,
+                   ctx.inputDeviceName ? ctx.inputDeviceName() : juce::String());
 
     juce::Component::SafePointer<InstrumentsPage> safe (this);
     menu.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (&addButton), [safe, choice] (int id)
@@ -623,6 +630,12 @@ void InstrumentsPage::chooseInput (const InputChoice& c, std::function<void (con
             return;
         in.kind = tl::InputKind::app;
         in.appExe = c.apps[c.id - appBase];
+    }
+    else if (c.id == audioSetup)
+    {
+        if (ctx.showAudioSettings)
+            ctx.showAudioSettings();
+        return;
     }
     else if (c.id == otherApp)
     {
@@ -842,7 +855,8 @@ void InstrumentsPage::showInputMenu (const juce::String& id, juce::Component& ta
         choice.apps.addIfNotAlreadyThere (inst->input.appExe);
     juce::PopupMenu menu;
     const auto current = inst->input;
-    addInputItems (menu, &current, choice.devices, ctx.inputNames ? ctx.inputNames() : juce::StringArray(), choice.apps);
+    addInputItems (menu, &current, choice.devices, ctx.inputNames ? ctx.inputNames() : juce::StringArray(), choice.apps,
+                   ctx.inputDeviceName ? ctx.inputDeviceName() : juce::String());
 
     juce::Component::SafePointer<InstrumentsPage> safe (this);
     menu.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (&target), [safe, choice, id] (int result)

@@ -38,6 +38,7 @@ Mudanças de cada versão do Backbeat. Formato baseado em [Keep a Changelog](htt
 - Ainda não: looper MIDI do Overtone, cenas, step sequencer, piano roll, editor de sons, arpejador, trava de escala, clock MIDI e efeitos nos clipes das faixas.
 
 ### Alterado
+- Menu de entrada: "Entrada de áudio (microfone, interface)" mostra o dispositivo de entrada atual e tem **Escolher microfone ou interface...**, que abre as configurações de áudio.
 - Nada soa sem um instrumento configurado (só o metrônomo): projeto novo começa sem instrumentos e todo instrumento novo nasce com Ouvir desligado. Sai o barramento da bateria e o plugin único: a bateria virou um instrumento como outro qualquer.
 - `projeto.json` passa para a versão 4 (chave `instrumentos` com entrada, plugin, estado, efeitos, perfil, volume e ouvir; a faixa só aponta o instrumento). Projetos v1, v2 e v3 migram na leitura: cada faixa com origem vira um instrumento (a bateria antiga, com o plugin, estado, entrada e perfil das configurações e ouvir ligado) e uma faixa que o usa; origens idênticas compartilham o instrumento, e o ouvir e o volume da faixa vão para ele. `bateria.mid` dá lugar a `<nome da faixa>.mid`; sai `bateria.volumeDb`.
 - Configurações antigas migram sozinhas: `ui.modo` "bateria" abre a tela Instrumentos; `tocar.faixa/faixaPads` e `pratica.faixa` viram o instrumento da faixa (`tocar.instrumento/instrumentoPads`, `pratica.instrumento`); a chave `faixa` dos loops do `projeto.json` vira `instrumento`. `plugin.caminho/estados`, `midi.entrada` e `midi.perfil` só são lidos para migrar.
@@ -51,6 +52,7 @@ Mudanças de cada versão do Backbeat. Formato baseado em [Keep a Changelog](htt
 - Interface sem nomes do equipamento do autor (Behringer, EDRUM, Songsterr); a primeira execução sem o SSD5 pede para escolher um VST3.
 
 ### Corrigido
+- Instrumento com Sons Backbeat (melódico) não é mais tratado como bateria por ter um perfil de mapeamento antigo: perfil e Mapeamento somem do cartão, as notas chegam sem mapear e a área de pads de bateria não aparece.
 - O menu **Faixa** não cria mais a pasta do projeto se for fechado sem escolher; a tela Tocar sem instrumento abre os pads em Acordes e esconde o seletor de instrumento dos pads, e o aviso de Ouvir desligado acompanha o modo inicial dos pads.
 - As mensagens de exportar e de gravação salva usam vírgula decimal nos segundos e nos dB, como o resto do app.
 

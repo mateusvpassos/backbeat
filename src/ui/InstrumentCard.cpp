@@ -188,9 +188,9 @@ void InstrumentCard::update (const InstrumentCardView& v)
     pluginLabel.setVisible (v.midi);
     pluginButton.setVisible (v.midi);
     openButton.setVisible (v.midi);
-    profileLabel.setVisible (v.midi);
-    profileButton.setVisible (v.midi);
-    mappingButton.setVisible (v.midi);
+    profileLabel.setVisible (v.midi && v.showProfile);
+    profileButton.setVisible (v.midi && v.showProfile);
+    mappingButton.setVisible (v.midi && v.showProfile);
     audioHint.setVisible (! v.midi);
     if (v.midi)
     {
