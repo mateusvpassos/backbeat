@@ -24,6 +24,7 @@ struct Peaks
 };
 
 Peaks computePeaks (juce::AudioFormatReader&);
+float peakInRange (const Peaks&, SamplePos offset, SamplePos length);   // pico absoluto do trecho (blocos inteiros)
 
 // Thread de mensagens. O calculo roda numa ThreadPool de 1 thread.
 class PeakCache

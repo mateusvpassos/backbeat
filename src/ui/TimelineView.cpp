@@ -2,6 +2,8 @@
 
 #include "ui/Icons.h"
 #include "ui/LevelMeter.h"
+#include "ui/PanControl.h"
+#include "timeline/ClipEnvelope.h"
 #include "ui/Theme.h"
 #include "ui/TimelineScroll.h"
 
@@ -90,6 +92,13 @@ public:
         };
         volume.onDragEnd = [this] { owner.setTrackGain (trackId, volume.getValue()); };
 
+        pan.onPreview = [this] (float p)
+        {
+            if (owner.onPanPreview)
+                owner.onPanPreview (owner.trackIndexOf (trackId), p);
+        };
+        pan.onCommit = [this] (float p) { owner.setTrackPan (trackId, p); };
+
         arm.onClick     = [this] { owner.toggleArm (trackId); };
         mute.onClick    = [this] { owner.toggleMute (trackId); };
         solo.onClick    = [this] { owner.toggleSolo (trackId); };
@@ -97,7 +106,7 @@ public:
         source.onClick  = [this] { showInstrumentMenu(); };
 
         for (auto* c : std::initializer_list<juce::Component*> { &name, &arm, &mute, &solo, &more, &source,
-                                                                 &volume, &meter })
+                                                                 &volume, &pan, &meter })
             addAndMakeVisible (c);
     }
 
@@ -133,6 +142,7 @@ public:
 
         if (! volume.isMouseButtonDown())
             volume.setValue (t.gainDb, juce::dontSendNotification);
+        pan.setPan (t.pan);
         meter.setBarColour (colour);
         resized();
         repaint();
@@ -179,8 +189,10 @@ public:
 
         r.removeFromTop (6);
         auto row = r.removeFromTop (16);
-        volume.setBounds (row.removeFromLeft (124));
-        row.removeFromLeft (12);
+        volume.setBounds (row.removeFromLeft (112));
+        row.removeFromLeft (8);
+        pan.setBounds (row.removeFromLeft (44));
+        row.removeFromLeft (10);
         meter.setBounds (row.withSizeKeepingCentre (row.getWidth(), 6));
     }
 
@@ -256,6 +268,7 @@ private:
     juce::Label name;
     juce::TextButton arm, mute { "M" }, solo { "S" }, more, source;
     juce::Slider volume;
+    PanControl pan;
     LevelMeter meter;
 };
 
@@ -505,6 +518,15 @@ void TimelineView::setTrackGain (const juce::String& trackId, double gainDb)
             return false;
         t->gainDb = db;
         return true;
+    });
+}
+
+void TimelineView::setTrackPan (const juce::String& trackId, float pan)
+{
+    editor.apply (L"Pan da faixa", [&] (tl::Project& p)
+    {
+        auto* t = tl::findTrack (p, trackId);
+        return t != nullptr && t->pan != pan && (t->pan = pan, true);
     });
 }
 
@@ -851,7 +873,10 @@ void TimelineView::paintClip (juce::Graphics& g, const tl::Clip& c, juce::Colour
                                                (float) labelHeight - 2.0f);
     g.setFont (theme::font (10.5f, theme::Weight::medium));
     g.setColour (c.missing ? theme::danger.brighter (0.3f) : colour.brighter (0.15f));
-    g.drawText (clipDisplayName (c), label, juce::Justification::centredLeft, true);
+    auto title = clipDisplayName (c);
+    if (std::abs (c.gainDb) >= 0.05f)
+        title << L"  " << (c.gainDb > 0 ? "+" : "") << juce::String (c.gainDb, 1).replaceCharacter ('.', ',') << " dB";
+    g.drawText (title, label, juce::Justification::centredLeft, true);
 
     const auto wave = r.withTrimmedTop ((float) labelHeight).reduced (4.0f, 4.0f);
     if (c.missing)
@@ -890,6 +915,7 @@ void TimelineView::paintWaveform (juce::Graphics& g, const tl::Clip& c, juce::Co
         return;
     const auto* pk = peaks.get (audioDir.getChildFile (c.file));
     g.setColour (colour.withAlpha (0.85f));
+    const auto envelope = tl::envelopeOf (c);
     const float cy = area.getCentreY(), half = area.getHeight() * 0.5f;
     if (pk == nullptr || pk->max.empty())
     {
@@ -915,8 +941,9 @@ void TimelineView::paintWaveform (juce::Graphics& g, const tl::Clip& c, juce::Co
             lo = juce::jmin (lo, pk->min[(size_t) i]);
             hi = juce::jmax (hi, pk->max[(size_t) i]);
         }
-        const float top = cy - juce::jlimit (0.0f, 1.0f, hi) * half;
-        const float bottom = cy - juce::jlimit (-1.0f, 0.0f, lo) * half;
+        const float gain = envelope.at (juce::jlimit<tl::SamplePos> (0, c.length - 1, (s0 + s1) / 2 - c.offset), c.length);
+        const float top = cy - juce::jlimit (0.0f, 1.0f, hi * gain) * half;
+        const float bottom = cy - juce::jlimit (-1.0f, 0.0f, lo * gain) * half;
         g.fillRect (juce::Rectangle<float> ((float) x, top, 1.0f, juce::jmax (1.0f, bottom - top)));
     }
 }

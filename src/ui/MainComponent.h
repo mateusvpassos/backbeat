@@ -146,6 +146,7 @@ private:
     void chooseAudioToImport();
     void importAudio (const juce::StringArray& files);
     void exportTimeline();
+    void applyEffectsToClip (const juce::String& clipId, const juce::String& instrumentId);   // arquivo novo; desfazer volta
 
     // Metrônomo, contagem e exportação (F6)
     void setupMetronome();

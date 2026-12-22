@@ -3,6 +3,7 @@
 #include <juce_gui_basics/juce_gui_basics.h>
 
 #include "ui/LevelMeter.h"
+#include "ui/PanControl.h"
 
 #include <functional>
 #include <memory>
@@ -31,7 +32,7 @@ struct InstrumentCardView
     juce::String profileText;
     bool profileMissing = false, canMap = false;
     bool showProfile = false;               // perfil e mapeamento (não para instrumento melódico)
-    float gainDb = 0.0f;
+    float gainDb = 0.0f, pan = 0.0f;
     bool monitor = false, canMonitor = false;
     bool selected = false;
     bool structureLocked = false;           // tocando ou gravando: entrada, instrumento e efeitos travados
@@ -64,6 +65,7 @@ public:
     std::function<void (juce::Component&)> onInputMenu, onPluginMenu, onProfileMenu, onAddEffect;
     std::function<void (const juce::String&)> onRename;
     std::function<void (double)> onGainPreview;
+    std::function<void (float)> onPanPreview, onPanCommit;
     std::function<void (int)> onEffectToggle, onEffectOpen, onEffectRemove;
     std::function<void (int, int)> onEffectMove;   // índice, deslocamento (-1 sobe, +1 desce)
 
@@ -76,6 +78,7 @@ private:
     juce::Label nameLabel, inputLabel, pluginLabel, profileLabel, effectsLabel, volumeLabel, noEffectsLabel, audioHint;
     juce::TextButton inputButton, pluginButton, openButton, profileButton, mappingButton, addEffectButton, monitorButton, removeButton, upButton, downButton;
     juce::Slider volumeSlider;
+    PanControl panControl;
     LevelMeter meter;
     std::vector<std::unique_ptr<EffectRow>> rows;
 

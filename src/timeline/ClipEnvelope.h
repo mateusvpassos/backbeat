@@ -1,0 +1,64 @@
+#pragma once
+
+#include <juce_audio_basics/juce_audio_basics.h>
+
+#include "timeline/Project.h"
+
+#include <algorithm>
+#include <cmath>
+
+namespace bb::tl
+{
+
+// Volume e fades de um clipe, iguais no player e nas exportações.
+struct ClipEnvelope
+{
+    float gain = 1.0f;
+    SamplePos fadeIn = 0, fadeOut = 0;
+
+    bool isFlat() const noexcept { return gain == 1.0f && fadeIn <= 0 && fadeOut <= 0; }
+
+    // Ganho na amostra `pos` (0..length-1 do clipe). Curva de potência constante: um cruzamento não afunda no meio.
+    float at (SamplePos pos, SamplePos length) const noexcept
+    {
+        float g = gain;
+        if (pos < fadeIn)
+            g *= (float) std::sin (juce::MathConstants<double>::halfPi * ((double) pos + 0.5) / (double) fadeIn);
+        if (const auto left = length - 1 - pos; left < fadeOut)
+            g *= (float) std::sin (juce::MathConstants<double>::halfPi * ((double) left + 0.5) / (double) fadeOut);
+        return g;
+    }
+
+    // Aplica nas amostras [0, n) do buffer, que correspondem a pos.. do clipe.
+    void apply (juce::AudioBuffer<float>& b, int n, SamplePos pos, SamplePos length) const noexcept
+    {
+        if (isFlat())
+            return;
+        if (pos >= fadeIn && pos + n <= length - fadeOut)
+        {
+            b.applyGain (0, n, gain);
+            return;
+        }
+        for (int i = 0; i < n; ++i)
+        {
+            const float g = at (pos + i, length);
+            for (int ch = 0; ch < b.getNumChannels(); ++ch)
+                b.getWritePointer (ch)[i] *= g;
+        }
+    }
+};
+
+inline ClipEnvelope envelopeOf (const Clip& c)
+{
+    ClipEnvelope e;
+    e.gain = juce::Decibels::decibelsToGain (c.gainDb, -120.0f);
+    e.fadeIn = std::clamp<SamplePos> (c.fadeIn, 0, c.length);
+    e.fadeOut = std::clamp<SamplePos> (c.fadeOut, 0, c.length - e.fadeIn);
+    return e;
+}
+
+// Pan de -1 (esquerda) a 1 (direita): abaixa só o lado oposto, o centro não muda o volume.
+inline float panLeft (float pan) noexcept  { return pan > 0.0f ? 1.0f - std::min (1.0f, pan) : 1.0f; }
+inline float panRight (float pan) noexcept { return pan < 0.0f ? 1.0f + std::max (-1.0f, pan) : 1.0f; }
+
+} // namespace bb::tl

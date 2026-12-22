@@ -15,7 +15,7 @@ PlaybackPlan makePlan (const tl::Project& project, const juce::File& audioDir)
     for (int i = 0; i < n; ++i)
         for (const auto& c : project.tracks[(size_t) i].clips)
             if (! c.missing)
-                p.slots[(size_t) i].push_back ({ audioDir.getChildFile (c.file), c.start, c.offset, c.length });
+                p.slots[(size_t) i].push_back ({ audioDir.getChildFile (c.file), c.start, c.offset, c.length, tl::envelopeOf (c) });
     return p;
 }
 
@@ -249,6 +249,7 @@ void TimelinePlayer::writeChunk (int numSamples)
 
             const int len = (int) (e - s);
             it->second->read (&readChunk, 0, len, c.offset + (s - c.start), true, true);
+            c.envelope.apply (readChunk, len, s - c.start, c.length);
             for (int ch = 0; ch < 2; ++ch)
                 mixChunk.addFrom (ch, (int) (s - pos), readChunk, ch, 0, len);
         }

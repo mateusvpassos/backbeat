@@ -101,6 +101,7 @@ public:
     juce::AudioPluginInstance* getInstrumentEffect (int c, int index) const noexcept;
     void setInstrumentEffectBypass (int c, int index, bool) noexcept;   // desligado = pulado (não conta na latência)
     void setInstrumentGain (int c, float linear) noexcept;   // só o som ao vivo (a gravação é antes do ganho)
+    void setInstrumentPan (int c, float pan) noexcept;       // -1..1, só o som ao vivo
     void setInstrumentMonitor (int c, bool) noexcept;        // "ouvir": o canal soa no mixBus
     // Dispositivo MIDI que o canal escuta (0 = teclado do PC e pads, 1..maxMidiInputs; -1 = nenhum).
     // O canal roda (recebe MIDI) com "ouvir", armado por alguma faixa (setTrackRecordSource + setTrackArmed),
@@ -131,6 +132,7 @@ public:
     void setTrackRecordSource (int t, int instrumentChannel) noexcept;   // -1 = nenhum
     int getTrackRecordSource (int t) const noexcept;
     void setTrackGain (int t, float linear) noexcept;
+    void setTrackPan (int t, float pan) noexcept;        // -1..1
     void setTrackMute (int t, bool) noexcept;
     void setTrackSolo (int t, bool) noexcept;
     void setTrackArmed (int t, bool) noexcept;
@@ -343,7 +345,7 @@ private:
         int bufferChannels = 2;
         EffectSlot effects[tl::maxEffects];
         SeqLock<LiveSource> input;
-        std::atomic<float> gain { 1.0f };
+        std::atomic<float> gain { 1.0f }, pan { 0.0f };
         std::atomic<bool> monitor { false };
         std::atomic<float> peak { 0.0f };
         std::atomic<int> midiInput { -1 };
@@ -352,7 +354,7 @@ private:
         std::atomic<bool> panicRequest { false };   // entrada/mapeamento mudou: notas seguradas não fecham mais
         // Só a thread de áudio (fotografia do começo do bloco e estado do bloco):
         LiveSource source;
-        float blockGain = 0.0f;
+        float blockGain = 0.0f, blockPan = 0.0f;
         bool live = false;              // "ouvir" ligado numa entrada que existe
         bool needed = false;            // roda neste bloco (ouvir, armado, gravando, looper, jogador)
         bool panicPending = false;      // CC120/123 na próxima vez que o instrumento rodar
@@ -398,14 +400,14 @@ private:
     struct TrackChannel
     {
         std::atomic<int> recordSource { -1 };   // canal de instrumento gravado/medido
-        std::atomic<float> gain { 1.0f };
+        std::atomic<float> gain { 1.0f }, pan { 0.0f };
         std::atomic<bool> mute { false }, solo { false }, armed { false };
         std::atomic<float> peak { 0.0f };
         std::atomic<bool> clip { false };
     };
     struct TrackBlock   // fotografia da faixa no começo do bloco (só a thread de áudio)
     {
-        float gain = 0.0f;
+        float gain = 0.0f, pan = 0.0f;
         int armedChannel = -1;          // armada com canal: o medidor mostra o canal
     };
     TrackChannel trackChannels[tl::maxTracks];

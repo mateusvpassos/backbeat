@@ -2,6 +2,7 @@
 
 #include <juce_audio_formats/juce_audio_formats.h>
 
+#include "timeline/ClipEnvelope.h"
 #include "timeline/Project.h"
 
 #include <array>
@@ -14,7 +15,7 @@
 namespace bb
 {
 
-struct PlannedClip { juce::File file; tl::SamplePos start = 0, offset = 0, length = 0; };
+struct PlannedClip { juce::File file; tl::SamplePos start = 0, offset = 0, length = 0; tl::ClipEnvelope envelope = {}; };
 
 struct PlaybackPlan
 {

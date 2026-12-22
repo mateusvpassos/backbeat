@@ -36,6 +36,8 @@ namespace
         return {};
     }
 
+    float panFromVar (const juce::var& v) { return juce::jlimit (-1.0f, 1.0f, (float) (double) v.getProperty ("pan", 0.0)); }
+
     juce::var obj (juce::DynamicObject* o) { return juce::var (o); }
 
     juce::var inputToVar (const InstrumentInput& in)
@@ -121,6 +123,7 @@ namespace
         o->setProperty ("efeitos", effects);
         o->setProperty ("perfil", i.profile);
         o->setProperty ("ganhoDb", (double) i.gainDb);
+        o->setProperty ("pan", (double) i.pan);
         o->setProperty ("ouvir", i.monitor);
         return obj (o);
     }
@@ -138,6 +141,7 @@ namespace
                     i.effects.push_back (pluginFromVar (e));
         i.profile = v.getProperty ("perfil", {}).toString();
         i.gainDb = (float) (double) v.getProperty ("ganhoDb", 0.0);
+        i.pan = panFromVar (v);
         i.monitor = (bool) v.getProperty ("ouvir", false);
         return i;
     }
@@ -219,6 +223,7 @@ juce::var toVar (const Project& p)
         to->setProperty ("nome", t.name);
         to->setProperty ("instrumento", t.instrumentId);
         to->setProperty ("ganhoDb", (double) t.gainDb);
+        to->setProperty ("pan", (double) t.pan);
         to->setProperty ("mudo", t.mute);
         to->setProperty ("solo", t.solo);
         to->setProperty ("armada", t.armed);
@@ -233,6 +238,12 @@ juce::var toVar (const Project& p)
             co->setProperty ("deslocamento", (juce::int64) c.offset);
             co->setProperty ("duracao", (juce::int64) c.length);
             co->setProperty ("duracaoArquivo", (juce::int64) c.fileLength);
+            if (c.gainDb != 0.0f)
+                co->setProperty ("ganhoDb", (double) c.gainDb);
+            if (c.fadeIn > 0)
+                co->setProperty ("fadeEntrada", (juce::int64) c.fadeIn);
+            if (c.fadeOut > 0)
+                co->setProperty ("fadeSaida", (juce::int64) c.fadeOut);
             clips.add (obj (co));
         }
         to->setProperty ("clipes", clips);
@@ -299,6 +310,7 @@ bool fromVar (const juce::var& v, Project& out, juce::String& error, const Legac
             {
                 migrateTrackSource (p, t, tv, version, legacy);
             }
+            t.pan = panFromVar (tv);
             t.mute = (bool) tv.getProperty ("mudo", false);
             t.solo = (bool) tv.getProperty ("solo", false);
             t.armed = (bool) tv.getProperty ("armada", false) && t.instrumentId.isNotEmpty();
@@ -313,6 +325,9 @@ bool fromVar (const juce::var& v, Project& out, juce::String& error, const Legac
                     c.offset = (juce::int64) cv.getProperty ("deslocamento", 0);
                     c.length = (juce::int64) cv.getProperty ("duracao", 0);
                     c.fileLength = (juce::int64) cv.getProperty ("duracaoArquivo", 0);
+                    c.gainDb = juce::jlimit (-60.0f, 40.0f, (float) (double) cv.getProperty ("ganhoDb", 0.0));
+                    c.fadeIn = juce::jlimit<SamplePos> (0, juce::jmax<SamplePos> (0, c.length), (juce::int64) cv.getProperty ("fadeEntrada", 0));
+                    c.fadeOut = juce::jlimit<SamplePos> (0, juce::jmax<SamplePos> (0, c.length), (juce::int64) cv.getProperty ("fadeSaida", 0));
                     if (c.length > 0)
                         t.clips.push_back (std::move (c));
                 }

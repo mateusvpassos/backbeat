@@ -1,5 +1,6 @@
 // Mouse, roda e arquivos soltos da TimelineView (a pintura e o modelo ficam em TimelineView.cpp).
 #include "ui/TimelineView.h"
+#include "timeline/ClipEnvelope.h"
 #include "ui/TimelineScroll.h"
 
 #include <algorithm>
@@ -69,6 +70,20 @@ void TimelineView::mouseDown (const juce::MouseEvent& e)
         showRulerMenu();
         return;
     }
+    if (audioDir != juce::File() && e.mods.isPopupMenu() && e.x >= headerWidth)
+    {
+        juce::String clicked;
+        int row = -1;
+        if (hitClip (e.getPosition(), clicked, row) != Hit::none)
+        {
+            selectedClipId = clicked;
+            selectedTrackId = editor.project().tracks[(size_t) row].id;
+            syncHeaders();
+            dirty = true;
+            showClipMenu (clicked);
+        }
+        return;
+    }
     if (audioDir == juce::File() || e.x < headerWidth || e.mods.isPopupMenu())
         return;
 
@@ -127,6 +142,81 @@ void TimelineView::showRulerMenu()
             proj.loopOn = false;
             return true;
         });
+    });
+}
+
+void TimelineView::normalizeClip (const juce::String& clipId)
+{
+    const auto* c = tl::findClip (editor.project(), clipId);
+    const auto* pk = c != nullptr && ! c->missing ? peaks.get (audioDir.getChildFile (c->file)) : nullptr;
+    if (pk == nullptr || pk->max.empty())
+    {
+        if (onStatus)
+            onStatus (L"Ainda lendo o áudio deste clipe. Tente de novo em instantes.");
+        return;
+    }
+    const float peak = tl::peakInRange (*pk, c->offset, c->length);
+    if (peak < 1.0e-5f)
+    {
+        if (onStatus)
+            onStatus (L"Este clipe está em silêncio.");
+        return;
+    }
+    const float db = -1.0f - juce::Decibels::gainToDecibels (peak);
+    editor.apply (L"Normalizar", [&] (tl::Project& p) { return tl::setClipGain (p, clipId, db); });
+}
+
+void TimelineView::showClipMenu (const juce::String& clipId)
+{
+    const auto& p = editor.project();
+    const auto* c = tl::findClip (p, clipId);
+    if (c == nullptr)
+        return;
+    enum { normalize = 1, louder, quieter, resetGain, split, remove, effectsBase = 100 };
+    juce::PopupMenu menu;
+    menu.addItem (normalize, L"Normalizar volume (pico em -1 dB)", ! c->missing);
+    menu.addItem (louder, L"Aumentar 3 dB");
+    menu.addItem (quieter, L"Abaixar 3 dB");
+    menu.addItem (resetGain, L"Volume original", c->gainDb != 0.0f);
+    menu.addSeparator();
+    juce::PopupMenu effects;
+    juce::StringArray ids;
+    for (const auto& inst : p.instruments)
+        if (std::any_of (inst.effects.begin(), inst.effects.end(), [] (const tl::PluginRef& fx) { return ! fx.bypass && fx.path.isNotEmpty(); }))
+        {
+            effects.addItem (effectsBase + ids.size(), inst.name);
+            ids.add (inst.id);
+        }
+    if (ids.isEmpty())
+        effects.addItem (-1, L"Nenhum instrumento com efeito (tela Instrumentos)", false);
+    menu.addSubMenu (L"Aplicar efeitos de", effects, ! c->missing && ! editLocked);
+    menu.addSeparator();
+    menu.addItem (split, L"Dividir no cursor (S)");
+    menu.addItem (remove, L"Apagar (Delete)");
+
+    juce::Component::SafePointer<TimelineView> safe (this);
+    menu.showMenuAsync (juce::PopupMenu::Options(), [safe, clipId, ids] (int result)
+    {
+        if (safe == nullptr || result <= 0)
+            return;
+        auto& ed = safe->editor;
+        const auto* clip = tl::findClip (ed.project(), clipId);
+        if (clip == nullptr)
+            return;
+        const float gain = clip->gainDb;
+        const auto setGain = [&] (float db) { ed.apply (L"Volume do clipe", [&] (tl::Project& proj) { return tl::setClipGain (proj, clipId, db); }); };
+        switch (result)
+        {
+            case normalize: safe->normalizeClip (clipId); break;
+            case louder:    setGain (gain + 3.0f); break;
+            case quieter:   setGain (gain - 3.0f); break;
+            case resetGain: setGain (0.0f); break;
+            case split:     safe->handleShortcut (juce::KeyPress ('s')); break;
+            case remove:    safe->handleShortcut (juce::KeyPress (juce::KeyPress::deleteKey)); break;
+            default:
+                if (juce::isPositiveAndBelow (result - effectsBase, ids.size()) && safe->onApplyEffects)
+                    safe->onApplyEffects (clipId, ids[result - effectsBase]);
+        }
     });
 }
 

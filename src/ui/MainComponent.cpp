@@ -1,6 +1,7 @@
 #include "ui/MainComponent.h"
 
 #include "rec/TakeRecovery.h"
+#include "timeline/EffectRender.h"
 #include "ui/WindowChrome.h"
 #include "ui/Icons.h"
 
@@ -177,6 +178,8 @@ MainComponent::MainComponent (bool previewOnly)
         if (juce::isPositiveAndBelow (index, tl::maxTracks))
             engine.setTrackGain (index, dbToGain (db));   // volume da faixa = reprodução dos clipes
     };
+    timeline->onPanPreview    = [this] (int index, float pan) { engine.setTrackPan (index, pan); };
+    timeline->onApplyEffects  = [this] (const juce::String& clipId, const juce::String& instrumentId) { applyEffectsToClip (clipId, instrumentId); };
     timeline->onStatus        = [this] (const juce::String& text) { setStatus (text); };
     timeline->onArmChanged    = [this] (int)
     {
@@ -2018,6 +2021,7 @@ void MainComponent::syncEngineTracks()
         {
             engine.setInstrumentInput (c, {});
             engine.setInstrumentGain (c, 0.0f);
+            engine.setInstrumentPan (c, 0.0f);
             engine.setInstrumentMonitor (c, false);
             continue;
         }
@@ -2039,6 +2043,7 @@ void MainComponent::syncEngineTracks()
         }
         engine.setInstrumentInput (c, src);
         engine.setInstrumentGain (c, dbToGain (inst.gainDb));
+        engine.setInstrumentPan (c, inst.pan);
         engine.setInstrumentMonitor (c, inst.monitor);
     }
 
@@ -2058,6 +2063,7 @@ void MainComponent::syncEngineTracks()
         const auto& t = p.tracks[(size_t) i];
         engine.setTrackRecordSource (i, tl::trackInstrumentIndex (p, t));
         engine.setTrackGain (i, dbToGain (t.gainDb));
+        engine.setTrackPan (i, t.pan);
         engine.setTrackMute (i, t.mute);
         engine.setTrackSolo (i, t.solo);
         engine.setTrackArmed (i, t.armed);
@@ -2920,6 +2926,90 @@ void MainComponent::exportTimeline()
         {
             setStatus (r.error, true);
         }
+    });
+}
+
+void MainComponent::applyEffectsToClip (const juce::String& clipId, const juce::String& instrumentId)
+{
+    if (engine.getTransportState() != TransportState::idle)
+    {
+        setStatus (L"Pare a reprodução ou a gravação para aplicar efeitos.", true);
+        return;
+    }
+    if (job != nullptr)
+    {
+        setStatus (L"Aguarde: " + job->label.toLowerCase() + L" em andamento.", true);
+        return;
+    }
+    rack.captureStateOf (projectEditor, instrumentId);   // o que está nos knobs agora
+    const auto& p = projectEditor.project();
+    const auto* clip = tl::findClip (p, clipId);
+    const auto* inst = tl::findInstrument (p, instrumentId);
+    if (clip == nullptr || inst == nullptr || clip->missing)
+        return;
+
+    juce::String error;
+    auto chain = std::make_shared<tl::EffectChain> (rack.cloneEffects (*inst, error));
+    if (chain->empty())
+    {
+        setStatus (error.isNotEmpty() ? error : L"O instrumento " + inst->name + L" não tem efeito ligado.", true);
+        return;
+    }
+
+    tl::EffectRenderJob r;
+    r.source = project.audioDir().getChildFile (clip->file);
+    const auto base = clip->file.upToLastOccurrenceOf (".", false, false).upToLastOccurrenceOf (" (efeitos", false, false);
+    const auto stem = base.isNotEmpty() ? base : clip->file.upToLastOccurrenceOf (".", false, false);
+    juce::String name;
+    int n = 1;
+    do
+        name = stem + (n == 1 ? juce::String (" (efeitos)") : " (efeitos " + juce::String (n) + ")") + ".wav";
+    while (++n < 10000 && project.audioDir().getChildFile (name).exists());
+    r.dest = project.audioDir().getChildFile (name);
+    r.offset = clip->offset;
+    r.length = clip->length;
+    r.timelineStart = clip->start;
+    r.bpm = p.bpm;
+    r.beatsPerBar = p.beatsPerBar;
+    // A cauda vai até 6 s ou até o próximo clipe da faixa.
+    r.maxTail = 6 * (tl::SamplePos) p.sampleRate;
+    const auto end = clip->start + clip->length;
+    for (const auto& t : p.tracks)
+        if (std::any_of (t.clips.begin(), t.clips.end(), [&] (const tl::Clip& c) { return c.id == clipId; }))
+            for (const auto& c : t.clips)
+                if (c.id != clipId && c.start >= end)
+                    r.maxTail = juce::jmin (r.maxTail, c.start - end);
+
+    auto result = std::make_shared<tl::EffectRenderResult>();
+    const auto original = *clip;
+    const auto instrumentName = inst->name;
+    startJob (L"Aplicando efeitos", [result, chain, r] (Job& j)
+    {
+        *result = tl::renderEffects (r, *chain, [&j] (float f) { return j.report (f); });
+    },
+    [this, result, chain, r, original, name, instrumentName]
+    {
+        chain->clear();   // plugins morrem na thread de mensagens
+        if (! result->ok)
+        {
+            setStatus (result->cancelled ? juce::String (L"Efeitos cancelados.") : result->error, ! result->cancelled);
+            return;
+        }
+        const bool changed = projectEditor.apply (L"Aplicar efeitos", [&] (tl::Project& proj)
+        {
+            auto* c = tl::findClip (proj, original.id);
+            if (c == nullptr || c->file != original.file || c->offset != original.offset || c->length != original.length)
+                return false;   // mudou enquanto processava
+            c->file = name;
+            c->offset = 0;
+            c->length = c->fileLength = result->length;
+            c->fadeOut = juce::jmin (c->fadeOut, c->length);
+            return true;
+        });
+        if (! changed)
+            r.dest.deleteFile();
+        setStatus (changed ? L"Efeitos de " + instrumentName + L" aplicados ao clipe. Ctrl+Z volta o som original."
+                           : juce::String (L"O clipe mudou durante o processamento: nada foi aplicado."), ! changed);
     });
 }
 

@@ -172,6 +172,8 @@ bool placeClip (Project& p, const juce::String& trackId, Clip clip)
         {
             auto left = old;
             left.length = s - os;
+            left.fadeOut = 0;
+            left.fadeIn = std::min (left.fadeIn, left.length);
             out.push_back (left);
         }
 
@@ -182,6 +184,8 @@ bool placeClip (Project& p, const juce::String& trackId, Clip clip)
             right.start = e;
             right.offset = old.offset + (e - os);
             right.length = oe - e;
+            right.fadeIn = 0;
+            right.fadeOut = std::min (right.fadeOut, right.length);
             out.push_back (right);
         }
     }
@@ -262,7 +266,11 @@ bool splitClip (Project& p, const juce::String& clipId, SamplePos at)
     right.start = at;
     right.offset = c->offset + (at - c->start);
     right.length = c->start + c->length - at;
+    right.fadeIn = 0;
+    right.fadeOut = std::min (right.fadeOut, right.length);
     c->length = at - c->start;
+    c->fadeOut = 0;
+    c->fadeIn = std::min (c->fadeIn, c->length);
 
     owner->clips.insert (owner->clips.begin() + (c - owner->clips.data()) + 1, std::move (right));
     return true;
@@ -273,6 +281,16 @@ bool deleteClip (Project& p, const juce::String& clipId)
     Track* owner = nullptr;
     Clip clip;
     return detachClip (p, clipId, owner, clip);
+}
+
+bool setClipGain (Project& p, const juce::String& clipId, float gainDb)
+{
+    auto* c = findClip (p, clipId);
+    gainDb = juce::jlimit (-60.0f, 40.0f, gainDb);
+    if (c == nullptr || std::abs (c->gainDb - gainDb) < 0.01f)
+        return false;
+    c->gainDb = gainDb;
+    return true;
 }
 
 SamplePos projectEnd (const Project& p)

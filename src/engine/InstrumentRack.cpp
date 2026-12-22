@@ -303,6 +303,27 @@ juce::String InstrumentRack::loadingName() const
     return {};
 }
 
+std::vector<std::unique_ptr<juce::AudioPluginInstance>> InstrumentRack::cloneEffects (const tl::Instrument& inst, juce::String& error) const
+{
+    std::vector<std::unique_ptr<juce::AudioPluginInstance>> chain;
+    for (const auto& fx : inst.effects)
+    {
+        if (fx.bypass || fx.path.isEmpty())
+            continue;
+        auto plugin = isBuiltinPath (fx.path) ? createBuiltin (fx.path, error)
+                      : factory != nullptr ? factory (juce::File (fx.path), false, error) : nullptr;
+        if (plugin == nullptr)
+        {
+            if (error.isEmpty())
+                error = L"Falha ao abrir " + pluginDisplayName (fx.path);
+            return {};
+        }
+        PluginHost::setStateBase64 (*plugin, fx.stateBase64);
+        chain.push_back (std::move (plugin));
+    }
+    return chain;
+}
+
 juce::AudioPluginInstance* InstrumentRack::pluginAt (int c, int unit) const
 {
     return unit == 0 ? engine.getInstrumentPlugin (c) : engine.getInstrumentEffect (c, indexOfUnit (unit));

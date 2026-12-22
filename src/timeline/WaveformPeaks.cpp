@@ -7,6 +7,16 @@
 namespace bb::tl
 {
 
+float peakInRange (const Peaks& p, SamplePos offset, SamplePos length)
+{
+    float peak = 0.0f;
+    const auto count = (SamplePos) juce::jmin (p.min.size(), p.max.size());
+    const auto last = juce::jmin (count, (offset + length + samplesPerPeak - 1) / samplesPerPeak);
+    for (auto i = juce::jmax<SamplePos> (0, offset / samplesPerPeak); i < last; ++i)
+        peak = juce::jmax (peak, p.max[(size_t) i], -p.min[(size_t) i]);
+    return peak;
+}
+
 Peaks computePeaks (juce::AudioFormatReader& reader)
 {
     Peaks p;

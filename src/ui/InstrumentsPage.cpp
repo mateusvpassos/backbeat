@@ -285,6 +285,7 @@ InstrumentCardView InstrumentsPage::makeView (const tl::Instrument& inst, int in
     }
     v.canAddEffect = (int) inst.effects.size() < tl::maxEffects;
     v.gainDb = inst.gainDb;
+    v.pan = inst.pan;
     v.monitor = inst.monitor;
     v.canMonitor = source.canMonitor();
     v.selected = inst.id == selectedId();
@@ -328,6 +329,16 @@ void InstrumentsPage::rebuildCards()
         c->onEffectMove   = [this, idOf] (int k, int d) { moveEffect (idOf(), k, d); };
         c->onMonitor      = [this, idOf] { toggleMonitor (idOf()); };
         c->onGainPreview  = [this, idOf] (double db) { ctx.engine.setInstrumentGain (indexOf (idOf()), dbToGain (db)); };
+        c->onPanPreview   = [this, idOf] (float pan) { ctx.engine.setInstrumentPan (indexOf (idOf()), pan); };
+        c->onPanCommit    = [this, idOf] (float pan)
+        {
+            const auto instrumentId = idOf();
+            ctx.editor.apply (L"Pan do instrumento", [&] (tl::Project& p)
+            {
+                auto* i = tl::findInstrument (p, instrumentId);
+                return i != nullptr && i->pan != pan && (i->pan = pan, true);
+            });
+        };
         c->onGainCommit   = [this, idOf, c] { commitGain (idOf(), c->getGainDb()); };
         list->addAndMakeVisible (*card);
         cards.push_back (std::move (card));

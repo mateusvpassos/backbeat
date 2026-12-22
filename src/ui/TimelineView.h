@@ -44,6 +44,9 @@ public:
     std::function<juce::String (const tl::Instrument&)> instrumentProblem;   // texto do problema (vazio = usável): nome em vermelho + dica
     // Volume arrastado no cabeçalho: só o motor (o projeto muda ao soltar, com desfazer).
     std::function<void (int trackIndex, double gainDb)> onGainPreview;
+    std::function<void (int trackIndex, float pan)> onPanPreview;
+    // Menu do clipe: passar o áudio dele pelos efeitos do instrumento (o app processa e troca o arquivo do clipe).
+    std::function<void (const juce::String& clipId, const juce::String& instrumentId)> onApplyEffects;
 
     void setAudioDir (const juce::File&);     // pasta audio/ do projeto; File() = nenhum projeto aberto
     void setTrackLevel (int trackIndex, float linearPeak, bool clipped);
@@ -90,6 +93,7 @@ private:
     void toggleMute (const juce::String& trackId);
     void toggleSolo (const juce::String& trackId);
     void setTrackGain (const juce::String& trackId, double gainDb);
+    void setTrackPan (const juce::String& trackId, float pan);
     void changeTrackInstrument (const juce::String& trackId, const juce::String& instrumentId);   // "" = nenhum
     void renameTrack (const juce::String& trackId, const juce::String& name);
     void deleteTrack (const juce::String& trackId);
@@ -108,6 +112,8 @@ private:
     Hit hitClip (juce::Point<int>, juce::String& clipId, int& trackIndex) const;
     tl::SamplePos snap (tl::SamplePos, const juce::ModifierKeys&) const;
     void showRulerMenu();
+    void showClipMenu (const juce::String& clipId);
+    void normalizeClip (const juce::String& clipId);
     void clampView();
     void scrollTracksBy (int pixels);
     void followPlayhead (tl::SamplePos now);

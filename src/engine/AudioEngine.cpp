@@ -3,6 +3,7 @@
 #include "engine/ClickSound.h"
 #include "engine/TimelinePlayer.h"
 #include "rec/DiskWriter.h"
+#include "timeline/ClipEnvelope.h"
 
 #include <algorithm>
 #include <cmath>
@@ -189,6 +190,12 @@ void AudioEngine::setInstrumentGain (int c, float linear) noexcept
 {
     if (validChannel (c))
         instruments[c].gain.store (linear);
+}
+
+void AudioEngine::setInstrumentPan (int c, float pan) noexcept
+{
+    if (validChannel (c))
+        instruments[c].pan.store (pan);
 }
 
 void AudioEngine::setInstrumentMonitor (int c, bool on) noexcept
@@ -564,6 +571,7 @@ void AudioEngine::snapshotTracks() noexcept
     {
         ch.source = ch.input.load();
         ch.blockGain = ch.gain.load (std::memory_order_relaxed);
+        ch.blockPan = ch.pan.load (std::memory_order_relaxed);
         ch.live = ch.monitor.load (std::memory_order_relaxed) && ch.source.kind != tl::SourceKind::none;
         ch.needed = ch.live;
     }
@@ -582,6 +590,7 @@ void AudioEngine::snapshotTracks() noexcept
         const bool audible = ! t.mute.load (std::memory_order_relaxed)
                           && (! anySolo || t.solo.load (std::memory_order_relaxed));
         b.gain = audible ? t.gain.load (std::memory_order_relaxed) : 0.0f;
+        b.pan = t.pan.load (std::memory_order_relaxed);
         const int source = t.recordSource.load (std::memory_order_relaxed);
         b.armedChannel = t.armed.load (std::memory_order_relaxed) && validChannel (source) ? source : -1;
         need (b.armedChannel);
@@ -1136,6 +1145,12 @@ void AudioEngine::setTrackGain (int t, float linear) noexcept
         trackChannels[t].gain.store (linear);
 }
 
+void AudioEngine::setTrackPan (int t, float pan) noexcept
+{
+    if (juce::isPositiveAndBelow (t, tl::maxTracks))
+        trackChannels[t].pan.store (pan);
+}
+
 void AudioEngine::setTrackMute (int t, bool m) noexcept
 {
     if (juce::isPositiveAndBelow (t, tl::maxTracks))
@@ -1298,12 +1313,13 @@ void AudioEngine::mixTracks (int numSamples) noexcept
         // Reprodução da faixa (depois do fader).
         if (timelineRendered && b.gain > 0.0f)
         {
+            const float gl = b.gain * tl::panLeft (b.pan), gr = b.gain * tl::panRight (b.pan);
             const float* pl = slotBus.getReadPointer (2 * i);
             const float* pr = slotBus.getReadPointer (2 * i + 1);
-            juce::FloatVectorOperations::addWithMultiply (mixL, pl, b.gain, numSamples);
-            juce::FloatVectorOperations::addWithMultiply (mixR, pr, b.gain, numSamples);
+            juce::FloatVectorOperations::addWithMultiply (mixL, pl, gl, numSamples);
+            juce::FloatVectorOperations::addWithMultiply (mixR, pr, gr, numSamples);
             if (! meterLive)
-                peak = b.gain * juce::jmax (peakOf (pl, numSamples), peakOf (pr, numSamples));
+                peak = juce::jmax (gl * peakOf (pl, numSamples), gr * peakOf (pr, numSamples));
         }
 
         if (peak > 0.0f)
@@ -1325,8 +1341,8 @@ void AudioEngine::mixInstruments (int numSamples) noexcept
         const auto& ch = instruments[c];
         if (! ch.live || ! ch.rendered || ch.blockGain <= 0.0f)
             continue;
-        juce::FloatVectorOperations::addWithMultiply (mixL, instrumentBus.getReadPointer (2 * c), ch.blockGain, numSamples);
-        juce::FloatVectorOperations::addWithMultiply (mixR, instrumentBus.getReadPointer (2 * c + 1), ch.blockGain, numSamples);
+        juce::FloatVectorOperations::addWithMultiply (mixL, instrumentBus.getReadPointer (2 * c), ch.blockGain * tl::panLeft (ch.blockPan), numSamples);
+        juce::FloatVectorOperations::addWithMultiply (mixR, instrumentBus.getReadPointer (2 * c + 1), ch.blockGain * tl::panRight (ch.blockPan), numSamples);
     }
 }
 

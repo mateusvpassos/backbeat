@@ -144,12 +144,14 @@ InstrumentCard::InstrumentCard()
             onGainCommit();
     };
     volumeSlider.onDragEnd = [this] { if (onGainCommit) onGainCommit(); };
+    panControl.onPreview = [this] (float p) { if (onPanPreview) onPanPreview (p); };
+    panControl.onCommit = [this] (float p) { if (onPanCommit) onPanCommit (p); };
     meter.setBarColour (theme::trackDrums);
 
     for (auto* c : std::initializer_list<juce::Component*> {
              &nameLabel, &inputLabel, &pluginLabel, &profileLabel, &effectsLabel, &volumeLabel, &noEffectsLabel, &audioHint,
              &inputButton, &pluginButton, &openButton, &profileButton, &mappingButton, &addEffectButton, &monitorButton,
-             &removeButton, &upButton, &downButton, &volumeSlider, &meter })
+             &removeButton, &upButton, &downButton, &volumeSlider, &panControl, &meter })
     {
         addAndMakeVisible (c);
         c->addMouseListener (this, false);   // clicar em qualquer parte do cartão o seleciona
@@ -241,6 +243,7 @@ void InstrumentCard::update (const InstrumentCardView& v)
 
     if (! volumeSlider.isMouseButtonDown() && std::abs (volumeSlider.getValue() - (double) v.gainDb) > 0.001)
         volumeSlider.setValue (v.gainDb, juce::dontSendNotification);
+    panControl.setPan (v.pan);
     monitorButton.setToggleState (v.monitor, juce::dontSendNotification);
     monitorButton.setEnabled (v.canMonitor);
     upButton.setEnabled (! locked && v.canMoveUp);
@@ -305,6 +308,8 @@ void InstrumentCard::layoutRows()
     monitorButton.setBounds (foot.removeFromRight (juce::jmin (foot.getWidth(), 92)));
     foot.removeFromRight (16);
     meter.setBounds (foot.removeFromRight (juce::jmin (120, foot.getWidth() / 3)).withSizeKeepingCentre (120, 6));
+    foot.removeFromRight (12);
+    panControl.setBounds (foot.removeFromRight (56).withSizeKeepingCentre (56, 20));
     foot.removeFromRight (12);
     volumeSlider.setBounds (foot.removeFromLeft (juce::jmin (foot.getWidth(), 420)));
 

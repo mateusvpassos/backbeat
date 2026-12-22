@@ -1,5 +1,7 @@
 #include "timeline/TimelineExporter.h"
 
+#include "timeline/ClipEnvelope.h"
+
 #include <map>
 #include <memory>
 #include <vector>
@@ -13,7 +15,8 @@ namespace
     {
         juce::AudioFormatReader* reader = nullptr;
         SamplePos start = 0, offset = 0, length = 0;
-        float gain = 1.0f;
+        float gainL = 1.0f, gainR = 1.0f;
+        ClipEnvelope envelope;
     };
 }
 
@@ -61,7 +64,7 @@ mixexport::Result exportProject (const Project& project, const juce::File& audio
                     return result;
                 }
             }
-            items.push_back ({ slot.get(), c.start, c.offset, c.length, gain });
+            items.push_back ({ slot.get(), c.start, c.offset, c.length, gain * panLeft (t.pan), gain * panRight (t.pan), envelopeOf (c) });
             end = juce::jmax (end, c.start + c.length);
             used = true;
         }
@@ -97,9 +100,9 @@ mixexport::Result exportProject (const Project& project, const juce::File& audio
             const int ch = (int) it.reader->numChannels;
             temp.clear();
             it.reader->read (&temp, 0, n, it.offset + (a - it.start), true, ch > 1);
-            const float g = it.gain * masterGain;
-            mix.addFrom (0, dst, temp, 0, 0, n, g);
-            mix.addFrom (1, dst, temp, ch > 1 ? 1 : 0, 0, n, g);
+            it.envelope.apply (temp, n, a - it.start, it.length);
+            mix.addFrom (0, dst, temp, 0, 0, n, it.gainL * masterGain);
+            mix.addFrom (1, dst, temp, ch > 1 ? 1 : 0, 0, n, it.gainR * masterGain);
         }
     };
 

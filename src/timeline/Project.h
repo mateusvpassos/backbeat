@@ -50,6 +50,7 @@ struct Instrument
     std::vector<PluginRef> effects;    // até maxEffects, em ordem
     juce::String profile;
     float gainDb = 0;
+    float pan = 0;                     // -1 esquerda .. 1 direita (som ao vivo; a gravação é antes)
     bool monitor = false;
 };
 
@@ -58,6 +59,8 @@ struct Clip
     juce::String id, file;
     SamplePos start = 0, offset = 0, length = 0, fileLength = 0;
     bool missing = false;
+    float gainDb = 0;
+    SamplePos fadeIn = 0, fadeOut = 0;
 };
 
 // Ajustes antigos (settings.json) que projetos v1/v2 não guardavam: viram o instrumento da faixa Bateria.
@@ -71,7 +74,7 @@ struct Track
 {
     juce::String id, name;
     juce::String instrumentId;   // "" = sem origem
-    float gainDb = 0;
+    float gainDb = 0, pan = 0;
     bool mute = false, solo = false, armed = false;
     std::vector<Clip> clips;
 };
@@ -112,6 +115,7 @@ bool trimClipStart (Project&, const juce::String& clipId, SamplePos newStart);
 bool trimClipEnd (Project&, const juce::String& clipId, SamplePos newEnd);
 bool splitClip (Project&, const juce::String& clipId, SamplePos at);
 bool deleteClip (Project&, const juce::String& clipId);
+bool setClipGain (Project&, const juce::String& clipId, float gainDb);   // -60..+40 dB
 SamplePos projectEnd (const Project&);
 SamplePos snapToBeat (SamplePos, double bpm, int sampleRate);
 

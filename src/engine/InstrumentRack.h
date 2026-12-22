@@ -97,6 +97,10 @@ public:
     MappingTable mappingFor (const juce::String& instrumentId) const;
     void profilesChanged() { tableCache.clear(); }
 
+    // Cópia dos efeitos ligados do instrumento (instâncias novas com o estado do projeto), para processar áudio já
+    // gravado. Falha em qualquer um = vazio + erro. Chame captureStateOf antes. Thread de mensagens.
+    std::vector<std::unique_ptr<juce::AudioPluginInstance>> cloneEffects (const tl::Instrument&, juce::String& error) const;
+
     void unloadAll();
     // Esquece os estados ao vivo guardados (trocar de projeto: ids de instrumento de outro projeto não valem mais).
     void forgetLiveStates() { liveStates.clear(); }
