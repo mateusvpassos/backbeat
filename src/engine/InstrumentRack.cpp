@@ -1,5 +1,6 @@
 #include "engine/InstrumentRack.h"
 
+#include "instruments/BuiltinEffects.h"
 #include "instruments/DrumKitInstrument.h"
 #include "instruments/SonsInstrument.h"
 #include "ui/PluginWindow.h"
@@ -13,7 +14,7 @@ namespace bb
 
 bool isBuiltinPath (const juce::String& path)
 {
-    return path == builtin::sons || path == builtin::bateria;
+    return path == builtin::sons || path == builtin::bateria || inst::isBuiltinEffect (path);
 }
 
 juce::String builtinDisplayName (const juce::String& path)
@@ -22,7 +23,7 @@ juce::String builtinDisplayName (const juce::String& path)
         return "Sons Backbeat";
     if (path == builtin::bateria)
         return "Bateria Backbeat";
-    return {};
+    return inst::builtinEffectName (path);
 }
 
 juce::String pluginDisplayName (const juce::String& path)
@@ -36,6 +37,8 @@ std::unique_ptr<juce::AudioPluginInstance> createBuiltin (const juce::String& pa
         return std::make_unique<inst::SonsInstrument>();
     if (path == builtin::bateria)
         return std::make_unique<inst::DrumKitInstrument>();
+    if (inst::isBuiltinEffect (path))
+        return inst::createBuiltinEffect (path);
     error = L"Instrumento embutido desconhecido: " + path;
     return nullptr;
 }
@@ -456,7 +459,7 @@ void InstrumentRack::closeAllWindows()
 InstrumentRack::PluginKind InstrumentRack::kindOf (const juce::String& pluginPath) const
 {
     if (isBuiltinPath (pluginPath))
-        return PluginKind::instrument;
+        return inst::isBuiltinEffect (pluginPath) ? PluginKind::effect : PluginKind::instrument;
     const auto it = kinds.find (pluginPath);
     return it != kinds.end() ? it->second : PluginKind::unknown;
 }

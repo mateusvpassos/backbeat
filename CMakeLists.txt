@@ -70,6 +70,7 @@ target_sources(Backbeat PRIVATE
     src/engine/PluginFiles.cpp
     src/engine/InstrumentRack.cpp
     src/instruments/BuiltinInstrument.cpp
+    src/instruments/BuiltinEffects.cpp
     src/instruments/SynthPresets.cpp
     src/instruments/SynthVoice.cpp
     src/instruments/SampleLibrary.cpp
@@ -118,6 +119,7 @@ target_sources(Backbeat PRIVATE
     src/ui/LoopCard.cpp
     src/ui/LooperPage.cpp
     src/ui/Knob.cpp
+    src/ui/BuiltinEffectEditor.cpp
     src/ui/OnScreenKeyboard.cpp
     src/ui/ModeRail.cpp
     src/ui/TransportBar.cpp
@@ -200,6 +202,7 @@ target_sources(BackbeatTests PRIVATE
     tests/TimelineExporterTests.cpp
     tests/InstrumentRackTests.cpp
     tests/BuiltinSynthTests.cpp
+    tests/BuiltinEffectTests.cpp
     tests/SampleLibraryTests.cpp
     tests/DrumKitTests.cpp
     tests/PlayModelTests.cpp
@@ -212,6 +215,7 @@ target_sources(BackbeatTests PRIVATE
     tests/PlayerInstrumentTests.cpp
     tests/PracticeStoreTests.cpp
     src/instruments/BuiltinInstrument.cpp
+    src/instruments/BuiltinEffects.cpp
     src/instruments/SynthPresets.cpp
     src/instruments/SynthVoice.cpp
     src/instruments/SampleLibrary.cpp

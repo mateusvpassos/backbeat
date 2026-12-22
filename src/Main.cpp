@@ -1,6 +1,7 @@
 #include <juce_gui_basics/juce_gui_basics.h>
 
 #include "ui/BackbeatLookAndFeel.h"
+#include "ui/BuiltinEffectEditor.h"
 #include "ui/MainComponent.h"
 #include "ui/WindowChrome.h"
 #include "util/Settings.h"
@@ -114,6 +115,8 @@ public:
         lookAndFeel = std::make_unique<BackbeatLookAndFeel>(); // visual da família (Geist, cores, botões)
         juce::LookAndFeel::setDefaultLookAndFeel (lookAndFeel.get());
 
+        bb::inst::BuiltinEffect::editorFactory = bb::createBuiltinEffectEditor;
+
         if (const auto shot = commandLineValue ("--shot"); shot.isNotEmpty())
         {
             renderShot (juce::File::getCurrentWorkingDirectory().getChildFile (shot));
@@ -148,7 +151,7 @@ public:
     }
 
 private:
-    // Print sem janela: --shot=<png> [--modo=<tocar|instrumentos|gravar|looper|praticar>] [--tamanho=<L>x<A>] [--projeto=<pasta>] [--configuracoes]. Monta a tela fora do desktop
+    // Print sem janela: --shot=<png> [--modo=<tocar|instrumentos|gravar|looper|praticar>] [--tamanho=<L>x<A>] [--projeto=<pasta>] [--configuracoes] [--efeito=<eq|compressor|reverb|delay|afinador>]. Monta a tela fora do desktop
     // (sem dispositivos), deixa o timer rodar um pouco, salva o PNG e sai. Para conferir o layout.
     void renderShot (const juce::File& png)
     {
@@ -178,7 +181,21 @@ private:
         {
             // --configuracoes: o conteúdo do diálogo da engrenagem em vez da janela principal.
             juce::Image image;
-            if (juce::JUCEApplicationBase::getCommandLineParameterArray().contains ("--configuracoes"))
+            if (const auto fx = bb::inst::createBuiltinEffect ("builtin:" + commandLineValue ("--efeito")))
+            {
+                // Janela do efeito com um lá um pouco baixo passando (o afinador e o compressor têm o que mostrar).
+                fx->prepareToPlay (48000.0, 512);
+                juce::AudioBuffer<float> tone (2, 24000);
+                for (int i = 0; i < tone.getNumSamples(); ++i)
+                    for (int ch = 0; ch < 2; ++ch)
+                        tone.setSample (ch, i, 0.5f * std::sin ((float) i * 109.4f * juce::MathConstants<float>::twoPi / 48000.0f));
+                juce::MidiBuffer midi;
+                fx->processBlock (tone, midi);
+                std::unique_ptr<juce::AudioProcessorEditor> editor (fx->createEditor());
+                if (editor != nullptr)
+                    image = editor->createComponentSnapshot (editor->getLocalBounds(), true, 2.0f);
+            }
+            else if (juce::JUCEApplicationBase::getCommandLineParameterArray().contains ("--configuracoes"))
             {
                 auto settingsPanel = shotComponent->createAudioSettingsPanel();
                 image = settingsPanel->createComponentSnapshot (settingsPanel->getLocalBounds(), true, 1.0f);

@@ -107,7 +107,7 @@ InstrumentCard::InstrumentCard()
     profileButton.getProperties().set ("align", "left");
     setup (mappingButton, nullptr, L"Escolher qual peça do plugin cada pad e cada tecla toca", false);
     mappingButton.setButtonText (L"Mapeamento...");
-    setup (addEffectButton, "plus", L"Adicionar um efeito (VST3) no fim da cadeia", false);
+    setup (addEffectButton, "plus", L"Adicionar um efeito no fim da cadeia: EQ, compressor, reverb, delay, afinador ou VST3", false);
     addEffectButton.setButtonText (L"Efeito");
     setup (monitorButton, "headphones", L"Ouvir o instrumento ao vivo (só o que você escuta; a gravação não muda)", false);
     monitorButton.setButtonText (L"Ouvir");
@@ -234,7 +234,7 @@ void InstrumentCard::update (const InstrumentCardView& v)
     }
     noEffectsLabel.setVisible (v.effects.empty());
     addEffectButton.setEnabled (! locked && v.canAddEffect);
-    addEffectButton.setTooltip (locked ? lockTip : v.canAddEffect ? juce::String (L"Adicionar um efeito (VST3) no fim da cadeia")
+    addEffectButton.setTooltip (locked ? lockTip : v.canAddEffect ? juce::String (L"Adicionar um efeito no fim da cadeia: EQ, compressor, reverb, delay, afinador ou VST3")
                                                                   : juce::String (L"Limite de 8 efeitos"));
     effectsLabel.setText (theme::upper (L"Efeitos") + (v.effects.empty() ? juce::String() : "  " + juce::String ((int) v.effects.size())),
                           juce::dontSendNotification);

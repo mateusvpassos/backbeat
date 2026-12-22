@@ -20,7 +20,7 @@ namespace
 
     // Ids dos menus. Entrada: MIDI / interface / programa. Instrumento e efeito: acima, em faixas separadas.
     enum { midiPc = 1, midiBase = 100, monoBase = 200, pairBase = 300, appBase = 400, audioSetup = 498, otherApp = 499 };
-    enum { pluginNone = 28001, pluginFile = 28002, folderAdd = 28003, kitBase = 29000, vstBase = 40000, folderRemoveBase = 60000 };
+    enum { pluginNone = 28001, pluginFile = 28002, folderAdd = 28003, kitBase = 29000, builtinFxBase = 29100, vstBase = 40000, folderRemoveBase = 60000 };
 
     const wchar_t* const kitLabels[] { L"Acústico", L"Eletrônico", L"808", L"Lo-fi" };
 
@@ -1008,6 +1008,9 @@ void InstrumentsPage::showEffectMenu (const juce::String& id, juce::Component& t
     const auto installed = PluginHost::findInstalledVst3 (extras);
 
     juce::PopupMenu menu;
+    menu.addSectionHeader ("Efeitos do Backbeat");
+    for (int i = 0; i < juce::numElementsInArray (builtin::effects); ++i)
+        menu.addItem (builtinFxBase + i, builtinDisplayName (builtin::effects[i]).upToLastOccurrenceOf (" ", false, false));
     menu.addSectionHeader ("Plugins VST3 instalados");
     addVstItems (menu, installed, {}, ctx.rack, false, vstBase);
     menu.addSeparator();
@@ -1019,7 +1022,9 @@ void InstrumentsPage::showEffectMenu (const juce::String& id, juce::Component& t
     {
         if (safe == nullptr || result <= 0)
             return;
-        if (result == pluginFile)
+        if (juce::isPositiveAndBelow (result - builtinFxBase, juce::numElementsInArray (builtin::effects)))
+            safe->addEffect (id, builtin::effects[result - builtinFxBase]);
+        else if (result == pluginFile)
             safe->chooseEffectFile (id);
         else if (result == folderAdd)
         {
