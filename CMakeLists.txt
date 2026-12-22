@@ -91,6 +91,7 @@ target_sources(Backbeat PRIVATE
     src/rec/MixExporter.cpp
     src/rec/Recorder.cpp
     src/rec/TakeFiles.cpp
+    src/rec/TakeRecovery.cpp
     src/util/Settings.cpp
     src/util/DrumNames.cpp
     src/ui/MainComponent.cpp
@@ -144,7 +145,7 @@ target_sources(Backbeat PRIVATE
 target_include_directories(Backbeat PRIVATE src)
 
 # Código-fonte em UTF-8. Textos com acento vão como L"..." (o juce::String trata char* como ASCII).
-target_compile_options(Backbeat PRIVATE /utf-8)
+target_compile_options(Backbeat PRIVATE /utf-8 /MP4)
 
 target_compile_definitions(Backbeat PRIVATE
     ${BACKBEAT_COMMON_DEFS}
@@ -184,6 +185,7 @@ juce_add_console_app(BackbeatTests PRODUCT_NAME "BackbeatTests")
 target_sources(BackbeatTests PRIVATE
     tests/TestMain.cpp
     tests/RecordingTests.cpp
+    tests/TakeRecoveryTests.cpp
     tests/HotkeyTests.cpp
     tests/ShellModelTests.cpp
     tests/DriftTests.cpp
@@ -254,12 +256,13 @@ target_sources(BackbeatTests PRIVATE
     src/rec/MixExporter.cpp
     src/rec/Recorder.cpp
     src/rec/TakeFiles.cpp
+    src/rec/TakeRecovery.cpp
     src/util/Settings.cpp
     src/util/DrumNames.cpp)
 
 target_include_directories(BackbeatTests PRIVATE src)
 target_compile_definitions(BackbeatTests PRIVATE BACKBEAT_SONGS_DIR="${CMAKE_CURRENT_SOURCE_DIR}/assets/songs")
-target_compile_options(BackbeatTests PRIVATE /utf-8)
+target_compile_options(BackbeatTests PRIVATE /utf-8 /MP4)
 target_compile_definitions(BackbeatTests PRIVATE JUCE_USE_CURL=0 JUCE_WEB_BROWSER=0 JUCE_USE_OGGVORBIS=1
     JUCE_PLUGINHOST_VST3=0 JUCE_PLUGINHOST_AU=0 JUCE_PLUGINHOST_LADSPA=0 JUCE_PLUGINHOST_LV2=0)
 target_link_libraries(BackbeatTests

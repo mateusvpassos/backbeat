@@ -129,6 +129,7 @@ private:
     void onProjectChanged();                // salvar, plano do player, taxa e loop do motor
     void prepareTimelinePlayer();           // dispositivo abriu ou trocou de taxa
     void adoptFinishedTake();               // take que acabou de gravar vira clipe
+    void recoverInterruptedTakes();
     bool checkSampleRate();                 // taxa do projeto x dispositivo (mensagem na linha de status)
     void updateProjectLabels();
     bool transportIdle() const;             // nem tocando nem gravando

@@ -13,9 +13,17 @@ std::unique_ptr<DiskWriter> DiskWriter::createWav (const juce::File& file, doubl
     }
 
     file.deleteFile();
-    std::unique_ptr<juce::OutputStream> stream = std::make_unique<juce::FileOutputStream> (file);
+    auto stream = std::make_unique<juce::FileOutputStream> (file);
+    if (! stream->openedOk())
+        stream.reset();
+    return createWav (file, std::move (stream), sampleRate, numChannels, bitsPerSample, bufferSeconds, error);
+}
 
-    if (auto* fos = dynamic_cast<juce::FileOutputStream*> (stream.get()); fos == nullptr || ! fos->openedOk())
+std::unique_ptr<DiskWriter> DiskWriter::createWav (const juce::File& file, std::unique_ptr<juce::OutputStream> stream,
+                                                   double sampleRate, int numChannels, int bitsPerSample,
+                                                   double bufferSeconds, juce::String& error)
+{
+    if (stream == nullptr)
     {
         error = L"Não foi possível criar " + file.getFullPathName();
         return nullptr;
@@ -33,18 +41,19 @@ std::unique_ptr<DiskWriter> DiskWriter::createWav (const juce::File& file, doubl
     }
 
     const int capacity = juce::jmax (8192, (int) (sampleRate * bufferSeconds));
-    auto dw = std::unique_ptr<DiskWriter> (new DiskWriter (file, std::move (writer), numChannels, capacity));
+    auto dw = std::unique_ptr<DiskWriter> (new DiskWriter (file, std::move (writer), numChannels, capacity, (int) (sampleRate * 2.0)));
     dw->startThread (juce::Thread::Priority::high);
     return dw;
 }
 
-DiskWriter::DiskWriter (const juce::File& f, std::unique_ptr<juce::AudioFormatWriter> w, int channels, int capacity)
+DiskWriter::DiskWriter (const juce::File& f, std::unique_ptr<juce::AudioFormatWriter> w, int channels, int capacity, int headerEvery)
     : juce::Thread ("Backbeat disco: " + f.getFileName()),
       file (f),
       writer (std::move (w)),
       numChannels (channels),
       fifo (capacity),
-      ring (channels, capacity)
+      ring (channels, capacity),
+      headerInterval (headerEvery)
 {
     ring.clear();
 }
@@ -119,9 +128,32 @@ void DiskWriter::drain()
             return;
 
         const auto scope = fifo.read (ready);
-        if (scope.blockSize1 > 0) writer->writeFromAudioSampleBuffer (ring, scope.startIndex1, scope.blockSize1);
-        if (scope.blockSize2 > 0) writer->writeFromAudioSampleBuffer (ring, scope.startIndex2, scope.blockSize2);
-        writtenSamples.fetch_add ((std::uint64_t) (scope.blockSize1 + scope.blockSize2), std::memory_order_relaxed);
+        writeBlock (scope.startIndex1, scope.blockSize1);
+        writeBlock (scope.startIndex2, scope.blockSize2);
+    }
+}
+
+void DiskWriter::writeBlock (int start, int num)
+{
+    if (num <= 0)
+        return;
+
+    if (! failed.load() && ! writer->writeFromAudioSampleBuffer (ring, start, num))
+        failed.store (true);
+    if (failed.load())
+    {
+        droppedSamples.fetch_add ((std::uint64_t) num, std::memory_order_relaxed);
+        return;
+    }
+
+    writtenSamples.fetch_add ((std::uint64_t) num, std::memory_order_relaxed);
+    peak.store (juce::jmax (peak.load(), ring.getMagnitude (start, num)));
+
+    sinceHeader += num;
+    if (sinceHeader >= headerInterval)
+    {
+        sinceHeader = 0;
+        writer->flush();
     }
 }
 

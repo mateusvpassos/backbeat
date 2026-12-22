@@ -34,7 +34,11 @@ public:
     // Cada arquivo do take vira um clipe em take.timelineStart, na faixa com o id dele (faixa apagada durante a
     // gravação: faixa nova sem origem, com o nome do arquivo). Um passo de desfazer
     // ("Gravar"); take sem arquivos não muda nada. Devolve quantos arquivos ficaram fora (sem lugar para faixa nova, limite de 16).
-    int addRecordedTake (const Recorder::Take&);
+    int addRecordedTake (const Recorder::Take&, const juce::String& actionName = L"Gravar");
+
+    // Takes que estavam gravando quando o app caiu (rec/TakeRecovery): conserta os arquivos e põe cada um onde
+    // ele entraria, um passo de desfazer por take ("Recuperar take"). Devolve os nomes dos recuperados.
+    juce::StringArray recoverInterruptedTakes();
 
     // Pasta de take do layout antigo (bateria.wav, chrome.wav, entrada-N.wav, bateria.mid, sessao.json):
     // copia para audio/take-N e cria os clipes em 0, por origem. Atalho de copyOldTake + placeCopiedTake.

@@ -42,8 +42,21 @@ $exe = Join-Path $build "Backbeat_artefacts\$config\Backbeat Studio.exe"
 Write-Host "`nPronto: $exe"
 
 if ($Test) {
-    & (Join-Path $build "BackbeatTests_artefacts\$config\BackbeatTests.exe")
-    if ($LASTEXITCODE -ne 0) { throw 'Testes falharam.' }
+    # Quatro grupos ao mesmo tempo (juntos cobrem todas as classes de teste).
+    $testExe = Join-Path $build "BackbeatTests_artefacts\$config\BackbeatTests.exe"
+    $groups = 0..3 | ForEach-Object {
+        $log = Join-Path $build "testes-$_.log"
+        $p = Start-Process $testExe "--grupo=$_/4" -NoNewWindow -PassThru -RedirectStandardOutput $log
+        $null = $p.Handle   # sem isto o ExitCode fica vazio no PowerShell 5.1
+        @{ Process = $p; Log = $log }
+    }
+    $failed = $false
+    foreach ($g in $groups) {
+        $g.Process.WaitForExit()
+        Get-Content $g.Log -Encoding utf8
+        if ($g.Process.ExitCode -ne 0) { $failed = $true }
+    }
+    if ($failed) { throw 'Testes falharam.' }
 }
 
 if ($Run) { Start-Process $exe }

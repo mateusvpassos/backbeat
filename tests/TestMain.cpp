@@ -436,11 +436,24 @@ static DrumNamesTest drumNamesTest;
 
 } // namespace bb
 
-int main()
+// --grupo=<i>/<n>: roda só as classes de teste i, i+n, i+2n... (o build.ps1 roda os n grupos ao mesmo tempo).
+int main (int argc, char** argv)
 {
+    int group = 0, groups = 1;
+    if (argc > 1)
+    {
+        const auto arg = juce::String (argv[1]).fromFirstOccurrenceOf ("--grupo=", false, false);
+        group = arg.upToFirstOccurrenceOf ("/", false, false).getIntValue();
+        groups = juce::jmax (1, arg.fromFirstOccurrenceOf ("/", false, false).getIntValue());
+    }
+    juce::Array<juce::UnitTest*> selected;
+    const auto& all = juce::UnitTest::getAllTests();
+    for (int i = group; i < all.size(); i += groups)
+        selected.add (all[i]);
+
     juce::UnitTestRunner runner;
     runner.setAssertOnFailure (false);
-    runner.runAllTests();
+    runner.runTests (selected);
 
     int failures = 0, passes = 0;
     for (int i = 0; i < runner.getNumResults(); ++i)

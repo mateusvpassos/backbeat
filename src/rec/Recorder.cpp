@@ -1,5 +1,7 @@
 #include "rec/Recorder.h"
 
+#include "rec/TakeRecovery.h"
+
 namespace bb
 {
 
@@ -152,11 +154,25 @@ bool Recorder::startRecording (const juce::File& takeDir, const Metadata& meta, 
         return false;
     }
 
+    // Espaço em disco: menos de 1 minuto recusa; menos de 10 avisa.
+    double bytesPerMinute = 0.0;
+    for (const auto& spec : meta.tracks)
+        bytesPerMinute += sr * 60.0 * 3.0 * (isMono (spec.source) ? 1 : 2);
+    const double minutesFree = (double) freeSpace (folder) / bytesPerMinute;
+    if (minutesFree < 1.0)
+    {
+        deleteTakeFiles();
+        error = L"Disco quase cheio: não cabe nem 1 minuto de gravação em " + folder.getParentDirectory().getFullPathName();
+        return false;
+    }
+
     // 10 s de folga no FIFO: o disco pode engasgar sem perder áudio.
     for (const auto& spec : meta.tracks)
     {
-        auto w = DiskWriter::createWav (folder.getChildFile (spec.fileStem + ".wav"), sr, isMono (spec.source) ? 1 : 2,
-                                        24, 10.0, error);
+        const auto file = folder.getChildFile (spec.fileStem + ".wav");
+        const int channels = isMono (spec.source) ? 1 : 2;
+        auto w = openStream ? DiskWriter::createWav (file, openStream (file), sr, channels, 24, 10.0, error)
+                            : DiskWriter::createWav (file, sr, channels, 24, 10.0, error);
         if (w == nullptr)
         {
             finishAllWriters();
@@ -204,6 +220,12 @@ bool Recorder::startRecording (const juce::File& takeDir, const Metadata& meta, 
     targets.countInBeats = juce::jmax (0, meta.countInBars) * juce::jmax (1, meta.beatsPerBar);
     targets.timelineStart = timelineStart;
 
+    // Se o app cair, o marcador diz onde este take entra (sem ele, só não há recuperação automática).
+    takerecovery::writeMarker (folder, meta, timelineStart, sr);
+    midiLog = std::make_unique<juce::FileOutputStream> (takerecovery::midiLogFile (folder));
+    if (! midiLog->openedOk())
+        midiLog.reset();
+
     if (! engine.requestRecord (targets))
     {
         finishAllWriters();
@@ -216,12 +238,16 @@ bool Recorder::startRecording (const juce::File& takeDir, const Metadata& meta, 
     setState (State::recording);
     message (targets.countInBeats > 0 ? juce::String (L"Contagem... a gravação começa no tempo 1.")
                                       : L"Gravando em " + folder.getFileName());
+    if (minutesFree < 10.0)
+        message (L"Pouco espaço em disco: cabem cerca de " + juce::String ((int) minutesFree) + L" min de gravação.", true);
     return true;
 }
 
 void Recorder::deleteTakeFiles()
 {
     // Só o que esta gravação cria (a pasta começou vazia); a pasta só se foi criada aqui e ficou vazia.
+    midiLog.reset();
+    takerecovery::clear (currentFolder);
     for (const auto& spec : currentMeta.tracks)
         currentFolder.getChildFile (spec.fileStem + ".wav").deleteFile();
     for (const auto& spec : currentMeta.tracks)
@@ -240,14 +266,19 @@ void Recorder::drainRecordedMidi()
     while (engine.popRecordedMidi (e))
     {
         recorded.push_back (e);
+        if (midiLog != nullptr)
+            midiLog->writeText (takerecovery::midiLogLine (e), false, false, nullptr);
         if (isNoteOnBytes (e.data, e.size))
             ++liveNoteCount;
     }
+    if (midiLog != nullptr)
+        midiLog->flush();
 }
 
 void Recorder::finishRecording()
 {
     drainRecordedMidi();
+    midiLog.reset();
 
     // Faixas que descartaram mais do começo (entradas, latências diferentes) foram gravadas adiantadas:
     // completa o fim com o mesmo tanto de silêncio para terem o mesmo tamanho das outras. A thread de áudio
@@ -257,6 +288,8 @@ void Recorder::finishRecording()
     std::int64_t lengthSamples = 0;     // tamanho dos WAVs (já completados)
     std::int64_t capturedSamples = 0;   // o que veio do áudio (sem o silêncio do fim): 0 = parou antes de começar
     std::uint64_t droppedAudio = 0;
+    bool diskFailed = false;
+    juce::StringArray quiet;   // entradas com sinal baixo
     for (size_t k = 0; k < writers.size(); ++k)
     {
         const int pad = k < endPadding.size() ? endPadding[k] : 0;
@@ -264,9 +297,13 @@ void Recorder::finishRecording()
             writers[k]->writeSilence (juce::jmin (4096, left));
         writers[k]->finish();
         droppedAudio += writers[k]->getDroppedSamples();
+        diskFailed = diskFailed || writers[k]->hasFailed();
         const auto written = (std::int64_t) writers[k]->getWrittenSamples();
+        const float peakDb = juce::Decibels::gainToDecibels (writers[k]->getPeak(), -100.0f);
+        if (currentMeta.tracks[k].source.kind == tl::SourceKind::input && written > pad && peakDb < lowSignalDb)
+            quiet.add (currentMeta.tracks[k].fileStem + " (" + juce::String (juce::roundToInt (peakDb)) + " dB)");
         lengthSamples = juce::jmax (lengthSamples, written);
-        capturedSamples = juce::jmax (capturedSamples, written - pad);
+        capturedSamples = juce::jmax (capturedSamples, writers[k]->hasFailed() ? written : written - pad);
     }
     writers.clear();
     const double duration = (double) lengthSamples / recordSampleRate;
@@ -380,11 +417,17 @@ void Recorder::finishRecording()
     lastTake = std::move (take);
     recorded.clear();
 
-    if (droppedAudio > 0 || droppedMidi > 0)
+    if (diskFailed)
+        message (L"O disco parou de aceitar a gravação (cheio?): " + currentFolder.getFileName() + L" ficou com "
+                     + juce::String (duration, 1).replaceCharacter ('.', ',') + L" s. Libere espaço antes de gravar de novo.", true);
+    else if (droppedAudio > 0 || droppedMidi > 0)
         message (L"Gravação salva, mas com perdas (áudio: " + juce::String ((juce::int64) droppedAudio)
                      + " amostras, MIDI: " + juce::String ((int) droppedMidi) + L" eventos). O disco está lento?", true);
     else if (! midiOk)
         message (L"Áudio salvo, mas não foi possível gravar o .mid de uma faixa.", true);
+    else if (! quiet.isEmpty())
+        message (L"Gravação salva, mas com sinal baixo: " + quiet.joinIntoString (", ")
+                     + L". Suba o ganho na interface de áudio.", true);
     else
         message (L"Gravação salva: " + currentFolder.getFileName() + " (" + juce::String (lastTake->noteCount)
                  + L" notas, " + juce::String (lastTake->durationSec, 1).replaceCharacter ('.', ',') + " s)");
@@ -410,6 +453,17 @@ void Recorder::poll()
     {
         drainRecordedMidi();
 
+        // Disco cheio (ou removido): continuar só perderia áudio. Fecha o que já foi gravado.
+        for (const auto& w : writers)
+            if (w->hasFailed())
+            {
+                stop();
+                break;
+            }
+    }
+
+    if (state == State::recording)
+    {
         // A thread de áudio parou sozinha (ex.: dispositivo fechou)?
         if (engine.takeResourcesReleased())
         {

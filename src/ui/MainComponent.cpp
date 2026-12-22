@@ -1,4 +1,6 @@
 #include "ui/MainComponent.h"
+
+#include "rec/TakeRecovery.h"
 #include "ui/WindowChrome.h"
 #include "ui/Icons.h"
 
@@ -1819,6 +1821,7 @@ void MainComponent::openLastProject()
         rack.forgetLiveStates();   // só se abriu; antes do dispatch que sincroniza o rack com o projeto novo
         projectEditor.dispatchPendingMessages();
         looperProjectOpened (true);
+        recoverInterruptedTakes();
     }
     else
         juce::Logger::writeToLog ("projeto: " + error);
@@ -1889,6 +1892,7 @@ bool MainComponent::openProject (const juce::File& folder)
     projectOpened (folder);
     looperProjectOpened (true);
     setStatus (L"Projeto aberto: " + project.name());
+    recoverInterruptedTakes();
     return true;
 }
 
@@ -2282,7 +2286,27 @@ void MainComponent::adoptFinishedTake()
                            + (dropped == 1 ? L" arquivo do take ficou fora" : L" arquivos do take ficaram fora")
                            + L" do projeto: a faixa não existe mais (estão em " + dir.getFileName() + ").",
                        true);
+        // Take no projeto e projeto no disco: a recuperação após queda não precisa mais do marcador.
+        juce::String error;
+        if (! project.saveNow (error))
+            setStatus (L"Projeto não salvo: " + error, true);
+        else
+            takerecovery::clear (dir);
     }
+}
+
+// Só depois do looperProjectOpened: salvar antes de carregar o looper apagaria os loops do projeto.
+void MainComponent::recoverInterruptedTakes()
+{
+    if (preview)
+        return;
+    const auto names = project.recoverInterruptedTakes();
+    if (names.isEmpty())
+        return;
+    projectEditor.dispatchPendingMessages();
+    const auto text = L"O app fechou durante uma gravação. Recuperado: " + names.joinIntoString (", ") + L" (Ctrl+Z tira da timeline).";
+    juce::Logger::writeToLog (text);
+    setStatus (text);
 }
 
 bool MainComponent::checkSampleRate()

@@ -81,6 +81,13 @@ public:
 
     static juce::File defaultRecordingsDirectory();
 
+    // Trocáveis nos testes: espaço livre (bytes) na pasta e stream de cada WAV (nulo = arquivo normal).
+    std::function<juce::int64 (const juce::File&)> freeSpace = [] (const juce::File& f) { return f.getBytesFreeOnVolume(); };
+    std::function<std::unique_ptr<juce::OutputStream> (const juce::File&)> openStream;
+
+    // Entrada da interface com pico abaixo disto: avisa que o ganho está baixo.
+    static constexpr float lowSignalDb = -24.0f;
+
 private:
     void drainRecordedMidi();
     void finishRecording();
@@ -97,6 +104,7 @@ private:
     std::vector<int> endPadding;   // silêncio que completa o fim de writers[k] (descartou mais do começo)
     std::vector<int> latencies;    // latência compensada de currentMeta.tracks[k] (sessao.json)
     void finishAllWriters();
+    std::unique_ptr<juce::FileOutputStream> midiLog;   // diário das notas (TakeRecovery)
     juce::File currentFolder;
     tl::SamplePos currentTimelineStart = 0;
     bool createdTakeDir = false;   // a pasta do take foi criada por esta gravação

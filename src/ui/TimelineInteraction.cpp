@@ -11,6 +11,7 @@ namespace bb
 namespace
 {
     constexpr int dragThreshold = 3;
+    constexpr int minLoopDrag = 12;   // na régua: menos que isto é clique com a mão tremida, não um loop
     constexpr float edgeWidth = 8.0f;
 }
 
@@ -63,6 +64,11 @@ void TimelineView::mouseDown (const juce::MouseEvent& e)
 {
     grabKeyboardFocus();
     drag = Drag::none;
+    if (audioDir != juce::File() && e.mods.isPopupMenu() && e.x >= headerWidth && e.y < rulerHeight)
+    {
+        showRulerMenu();
+        return;
+    }
     if (audioDir == juce::File() || e.x < headerWidth || e.mods.isPopupMenu())
         return;
 
@@ -105,6 +111,25 @@ void TimelineView::mouseDown (const juce::MouseEvent& e)
     dirty = true;
 }
 
+void TimelineView::showRulerMenu()
+{
+    const auto& p = editor.project();
+    juce::PopupMenu menu;
+    menu.addItem (1, L"Remover loop", p.loopEnd > p.loopStart);
+    juce::Component::SafePointer<TimelineView> safe (this);
+    menu.showMenuAsync (juce::PopupMenu::Options(), [safe] (int result)
+    {
+        if (safe == nullptr || result != 1)
+            return;
+        safe->editor.apply (L"Remover loop", [] (tl::Project& proj)
+        {
+            proj.loopStart = proj.loopEnd = 0;
+            proj.loopOn = false;
+            return true;
+        });
+    });
+}
+
 void TimelineView::mouseDrag (const juce::MouseEvent& e)
 {
     const bool moved = e.getPosition().getDistanceFrom (dragOrigin) > dragThreshold;
@@ -116,7 +141,7 @@ void TimelineView::mouseDrag (const juce::MouseEvent& e)
             return;
 
         case Drag::pendingRuler:
-            if (! moved)
+            if (std::abs (e.x - dragOrigin.x) < minLoopDrag)
                 return;
             drag = Drag::loop;
             previewStart = snap (juce::jmax ((tl::SamplePos) 0, xToSample ((float) dragOrigin.x)), e.mods);
@@ -177,6 +202,7 @@ void TimelineView::mouseUp (const juce::MouseEvent& e)
         {
             const auto a = juce::jmin (previewStart, previewEnd), b = juce::jmax (previewStart, previewEnd);
             if (b > a)
+            {
                 editor.apply (L"Marcar loop", [a, b] (tl::Project& p)
                 {
                     p.loopStart = a;
@@ -184,6 +210,9 @@ void TimelineView::mouseUp (const juce::MouseEvent& e)
                     p.loopOn = true;
                     return true;
                 });
+                if (onStatus)
+                    onStatus (L"Loop ligado neste trecho. Para tirar: botão direito na régua.");
+            }
             break;
         }
 

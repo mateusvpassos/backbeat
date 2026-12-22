@@ -107,6 +107,7 @@ private:
     juce::Rectangle<float> clipBounds (const tl::Clip&, int trackIndex) const;
     Hit hitClip (juce::Point<int>, juce::String& clipId, int& trackIndex) const;
     tl::SamplePos snap (tl::SamplePos, const juce::ModifierKeys&) const;
+    void showRulerMenu();
     void clampView();
     void scrollTracksBy (int pixels);
     void followPlayhead (tl::SamplePos now);

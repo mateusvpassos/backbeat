@@ -1,5 +1,6 @@
 #include "timeline/ProjectSession.h"
 
+#include "rec/TakeRecovery.h"
 #include "timeline/ProjectJson.h"
 
 #include <juce_audio_formats/juce_audio_formats.h>
@@ -221,7 +222,7 @@ bool ProjectSession::placeTakeFiles (const juce::String& actionName, const TakeF
     });
 }
 
-int ProjectSession::addRecordedTake (const Recorder::Take& take)
+int ProjectSession::addRecordedTake (const Recorder::Take& take, const juce::String& actionName)
 {
     int dropped = 0;
     if (! isOpen())
@@ -232,7 +233,7 @@ int ProjectSession::addRecordedTake (const Recorder::Take& take)
     if (clips.empty())
         return dropped;
 
-    editor.apply (L"Gravar", [&clips, &dropped] (Project& p)
+    editor.apply (actionName, [&clips, &dropped] (Project& p)
     {
         bool changed = false;
         for (const auto& nc : clips)
@@ -255,6 +256,44 @@ int ProjectSession::addRecordedTake (const Recorder::Take& take)
         return changed;
     });
     return dropped;
+}
+
+juce::StringArray ProjectSession::recoverInterruptedTakes()
+{
+    juce::StringArray recovered;
+    if (! isOpen())
+        return recovered;
+
+    juce::Array<juce::File> done;
+    for (const auto& dir : takerecovery::findInterrupted (audioDir()))
+    {
+        const auto relative = [this] (const juce::File& f)
+        { return f.getRelativePathFrom (audioDir()).replaceCharacter ('\\', '/'); };
+
+        Recorder::Take take;
+        if (takerecovery::rebuild (dir, take))
+        {
+            // Já no projeto (caiu entre salvar e apagar o marcador): não duplica.
+            bool present = false;
+            for (const auto& t : editor.project().tracks)
+                for (const auto& c : t.clips)
+                    for (const auto& [id, file] : take.files)
+                        present = present || c.file == relative (file);
+            if (! present)
+            {
+                if (addRecordedTake (take, L"Recuperar take") > 0)
+                    continue;   // não coube: o marcador fica para a próxima vez
+                recovered.add (dir.getFileName());
+            }
+        }
+        done.add (dir);
+    }
+
+    juce::String error;
+    if (! done.isEmpty() && saveNow (error))
+        for (const auto& dir : done)
+            takerecovery::clear (dir);
+    return recovered;
 }
 
 bool ProjectSession::copyOldTake (const juce::File& takeFolder, const juce::File& destDir, int projectRate,
