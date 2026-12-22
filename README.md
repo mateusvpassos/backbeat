@@ -58,6 +58,7 @@ C++20 / JUCE 8 / CMake. Interface em português do Brasil.
   - **Ajustes** `pratica.*` em `settings.json` (extensão, ajuste, tempo de queda, canal dos pads, teclas como pads, banda, volume, kit, filtro, modo, dificuldade, velocidade, esperar, laço, instrumento do jogador). Modo captura: `--shot --modo=praticar`.
 - **Entradas da interface** (mic/guitarra...): um instrumento com entrada de canais da interface; ouvir pelo Backbeat (**Ouvir**) e gravar armando a faixa dele. São gravadas adiantadas pela latência de entrada + saída (com ajuste fino), para ficarem no tempo de quem tocou junto.
 - **Metrônomo:** 30–300 BPM, **Tap**, compasso 2/4 a 7/4 e volume próprio (os três no menu da seta ao lado do botão Metrônomo). Andamento e compasso ficam no projeto e definem a grade e o ímã da timeline. Nunca vai para a gravação. **Contagem** de 1 ou 2 compassos antes de gravar; o take começa exatamente no tempo 1.
+- **Volume de saída:** o volume master (barra de transporte) vai de −∞ a +24 dB, por computador (`mixer.masterDb`), e um limitador segura a saída em −1 dBFS sem somar atraso. Som baixo no notebook: volume do Windows em 100% e master acima de 0 dB; se a borda do medidor ficar vermelha, o limitador está segurando 6 dB ou mais, abaixe um pouco. Não muda a gravação.
 - **Exportar mixagem:** mistura as faixas da timeline em `mixagem.wav` (24 bits) com o volume, o mudo e o solo de cada faixa e o volume master; se passar de 0 dBFS, normaliza o pico em −1 dBFS.
 
 ### Teclas padrão (perfil Nexus)

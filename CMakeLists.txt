@@ -193,6 +193,7 @@ target_sources(BackbeatTests PRIVATE
     tests/TimelineModelTests.cpp
     tests/WaveformPeaksTests.cpp
     tests/TimelinePlayerTests.cpp
+    tests/OutputLimiterTests.cpp
     tests/TimelineEngineTests.cpp
     tests/ProjectSessionTests.cpp
     tests/AudioImporterTests.cpp

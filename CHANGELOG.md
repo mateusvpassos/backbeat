@@ -5,6 +5,7 @@ Mudanças de cada versão do Backbeat. Formato baseado em [Keep a Changelog](htt
 ## [Não lançado]
 
 ### Adicionado
+- **Mais volume sem estourar:** o volume master vai até +24 dB (antes +6) e a saída tem um limitador em −1 dBFS que não soma atraso. Serve para tocar direto pela saída do notebook, sem o knob da interface. A gravação não muda.
 - **Gravação segura:** se o app cair no meio de uma gravação, o take volta sozinho para a timeline, no lugar certo, na próxima vez que o projeto abrir (`Ctrl+Z` tira). O WAV fica legível durante a gravação (cabeçalho atualizado a cada 2 s) e as notas MIDI também são recuperadas.
 - **Disco cheio:** a gravação para e avisa quanto foi salvo, em vez de dizer "Gravação salva" com o áudio cortado. Com menos de 1 minuto de espaço ela não começa; com menos de 10, avisa.
 - **Sinal baixo:** ao terminar, avisa se uma entrada da interface gravou com pico abaixo de −24 dB.

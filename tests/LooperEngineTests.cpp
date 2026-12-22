@@ -20,7 +20,7 @@ namespace
 
     struct LooperRig
     {
-        LooperRig()  { engine.audioDeviceAboutToStart (&device); out.setSize (2, block); }
+        LooperRig()  { engine.setOutputLimiterOn (false); engine.audioDeviceAboutToStart (&device); out.setSize (2, block); }
         ~LooperRig() { engine.audioDeviceStopped(); }
 
         LooperEngine& looper() { return engine.getLooper(); }

@@ -7,6 +7,7 @@
 #include "engine/DriftResampler.h"
 #include "engine/LooperEngine.h"
 #include "engine/MidiEvent.h"
+#include "engine/OutputLimiter.h"
 #include "engine/PracticeEngine.h"
 #include "mapping/MappingTable.h"
 #include "timeline/Project.h"
@@ -139,8 +140,10 @@ public:
     bool takeTrackClip (int t) noexcept;
 
     void setMasterGain (float g) noexcept        { masterGain.store (g); }
+    // Sempre ligado no app; os testes de mixagem desligam para conferir a soma crua.
+    void setOutputLimiterOn (bool on) noexcept   { outputLimiterOn.store (on); }
 
-    // Clip: pico >= 0 dBFS desde a última leitura.
+    // Pico já limitado (o que vai para a placa). Clip: o limitador abaixou 6 dB ou mais desde a última leitura.
     float takeMasterPeakLeft() noexcept      { return masterPeakL.exchange (0.0f); }
     float takeMasterPeakRight() noexcept     { return masterPeakR.exchange (0.0f); }
     bool takeMasterClip() noexcept           { return masterClip.exchange (false); }
@@ -410,6 +413,8 @@ private:
     std::atomic<float> masterGain { 1.0f };
     std::atomic<float> masterPeakL { 0.0f }, masterPeakR { 0.0f };
     std::atomic<bool> masterClip { false };
+    std::atomic<bool> outputLimiterOn { true };
+    OutputLimiter outputLimiter;             // só a thread de áudio (prepare com o stream parado)
     std::atomic<int> numDeviceInputs { 0 };
     juce::AudioBuffer<float> mixBus;         // soma de tudo antes do master
     juce::AudioBuffer<float> slotBus;        // reprodução crua: faixa i nos canais 2i, 2i+1

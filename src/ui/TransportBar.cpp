@@ -93,8 +93,8 @@ TransportBar::TransportBar (TransportControl& c)
 
     masterSlider.setSliderStyle (juce::Slider::LinearHorizontal);
     masterSlider.setTextBoxStyle (juce::Slider::NoTextBox, false, 0, 0);
-    masterSlider.setRange (-60.0, 6.0, 0.1);
-    masterSlider.setSkewFactorFromMidPoint (-12.0);
+    masterSlider.setRange (-60.0, 24.0, 0.1);
+    masterSlider.setSkewFactorFromMidPoint (-3.0);
     masterSlider.setValue (0.0, juce::dontSendNotification);
     masterSlider.setDoubleClickReturnValue (true, 0.0);
     masterSlider.setScrollWheelEnabled (false);
@@ -104,7 +104,9 @@ TransportBar::TransportBar (TransportControl& c)
     {
         return v <= -59.95 ? juce::String (L"-∞") : juce::String (v, 1);
     };
-    masterSlider.setTooltip (L"Volume master: tudo o que sai pela interface (duplo clique: 0 dB). Não muda a gravação.");
+    masterSlider.setTooltip (L"Volume master: tudo o que você ouve (duplo clique: 0 dB). Som baixo no notebook? Passe de 0 dB: o limitador "
+                             L"não deixa estourar. Borda vermelha no medidor: ele está segurando muito, abaixe um pouco. "
+                             L"Não muda a gravação.");
     masterSlider.setWantsKeyboardFocus (false);
     masterSlider.onValueChange = [this]
     {

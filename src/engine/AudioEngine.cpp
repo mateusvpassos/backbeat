@@ -365,6 +365,7 @@ void AudioEngine::audioDeviceAboutToStart (juce::AudioIODevice* device)
     clickData = nullptr;
     metroSamplesPerBeat = 0.0;
 
+    outputLimiter.prepare (sr);
     looper.prepare (sr, busSamples);
     practice.prepare (sr, busSamples);
 
@@ -1333,6 +1334,9 @@ void AudioEngine::processMaster (float* const* outputs, int numOutputs, int numS
 {
     const float gain = masterGain.load (std::memory_order_relaxed);
     mixBus.applyGain (0, numSamples, gain);
+    const float limited = outputLimiterOn.load (std::memory_order_relaxed)
+                            ? outputLimiter.process (mixBus.getWritePointer (0), mixBus.getWritePointer (1), numSamples)
+                            : 1.0f;
 
     const int pair = outputPair.load (std::memory_order_relaxed);
     float* outL = (pair < numOutputs)     ? outputs[pair]     : nullptr;
@@ -1344,7 +1348,7 @@ void AudioEngine::processMaster (float* const* outputs, int numOutputs, int numS
     const float pr = mixBus.getMagnitude (1, 0, numSamples);
     storePeak (masterPeakL, pl);
     storePeak (masterPeakR, pr);
-    if (pl >= 1.0f || pr >= 1.0f)
+    if (limited <= 0.5f)
         masterClip.store (true, std::memory_order_relaxed);
 }
 

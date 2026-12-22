@@ -149,6 +149,7 @@ namespace
         explicit Harness (int pluginLatency)
         {
             engine.setMidiTiming (AudioEngine::MidiTiming::lowestLatency); // nota no início do bloco seguinte
+            engine.setOutputLimiterOn (false);
             engine.audioDeviceAboutToStart (&device);
             addInstrument (0, pluginLatency);
             out.setSize (2, testBlock);
