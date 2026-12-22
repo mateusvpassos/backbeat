@@ -48,6 +48,7 @@ public:
     void setAudioDir (const juce::File&);     // pasta audio/ do projeto; File() = nenhum projeto aberto
     void setTrackLevel (int trackIndex, float linearPeak, bool clipped);
     void zoomToFit();
+    void revealPlayhead();                     // rola no tempo até o cursor aparecer (voltar ao início)
     void refreshTrackCaptions() { syncHeaders(); }   // nome ou tipo do instrumento mudou
     // Tocando ou gravando: instrumento da faixa, apagar faixa e desfazer/refazer ficam travados (o slot de um programa não
     // pode mudar no meio de um take, e o player tocando seguiria o plano velho).
@@ -57,7 +58,7 @@ public:
 
     juce::String getSelectedTrackId() const { return selectedTrackId; }
 
-    // S (dividir no cursor) e Delete só com um clipe selecionado; Ctrl+Z / Ctrl+Y (ou Ctrl+Shift+Z).
+    // Home (voltar ao início); S (dividir no cursor) e Delete só com um clipe selecionado; Ctrl+Z / Ctrl+Y (ou Ctrl+Shift+Z).
     // false = a tecla não é da timeline (ou um campo de texto tem o foco).
     bool handleShortcut (const juce::KeyPress&);
 
@@ -109,6 +110,7 @@ private:
     void clampView();
     void scrollTracksBy (int pixels);
     void followPlayhead (tl::SamplePos now);
+    void showPosition (tl::SamplePos);
 
     // Pintura
     void paintRuler (juce::Graphics&);

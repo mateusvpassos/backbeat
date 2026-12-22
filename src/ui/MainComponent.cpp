@@ -1765,7 +1765,10 @@ void MainComponent::stopTransport()
     pendingSeek.reset();
     // Já parado: volta o cursor ao início (o botão de voltar e o F8 param no 1º toque, voltam no 2º).
     if (engine.getTransportState() == TransportState::idle && recorder.getState() == Recorder::State::idle)
+    {
         engine.setPlayhead (0);
+        timeline->revealPlayhead();
+    }
 
     if (engine.getTransportState() == TransportState::playing)
         engine.requestStop();

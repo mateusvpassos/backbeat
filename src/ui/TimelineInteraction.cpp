@@ -1,5 +1,6 @@
 // Mouse, roda e arquivos soltos da TimelineView (a pintura e o modelo ficam em TimelineView.cpp).
 #include "ui/TimelineView.h"
+#include "ui/TimelineScroll.h"
 
 #include <algorithm>
 #include <cmath>
@@ -243,7 +244,9 @@ void TimelineView::mouseWheelMove (const juce::MouseEvent& e, const juce::MouseW
         return;
     }
 
-    const float horizontal = e.mods.isShiftDown() ? (w.deltaY != 0.0f ? w.deltaY : w.deltaX) : w.deltaX;
+    const bool wheelIsTime = e.mods.isShiftDown()
+                             || plainWheelScrollsTime (e.y < rulerHeight, (int) headers.size() * rowHeight, laneArea().getHeight());
+    const float horizontal = wheelIsTime ? (w.deltaY != 0.0f ? w.deltaY : w.deltaX) : w.deltaX;
     if (horizontal != 0.0f)
     {
         viewStart -= (tl::SamplePos) std::llround (horizontal * 600.0f * samplesPerPixel);

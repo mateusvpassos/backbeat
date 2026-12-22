@@ -3,6 +3,7 @@
 #include "ui/Icons.h"
 #include "ui/LevelMeter.h"
 #include "ui/Theme.h"
+#include "ui/TimelineScroll.h"
 
 #include <cmath>
 
@@ -411,15 +412,25 @@ void TimelineView::tick()
 
 void TimelineView::followPlayhead (tl::SamplePos now)
 {
-    // Tocando (o cursor anda para a frente): a vista vira a página quando ele chega perto da borda.
-    if (drag != Drag::none || lastPlayhead < 0 || now <= lastPlayhead)
-        return;
-    const auto lane = laneArea();
-    const float x = sampleToX (now);
-    if (x > (float) lane.getRight() - 24.0f || x < (float) lane.getX())
+    // O cursor andou: tocando, a vista vira a página perto da borda; voltando (início, loop), vai até ele.
+    if (drag == Drag::none && lastPlayhead >= 0 && now != lastPlayhead)
+        showPosition (now);
+}
+
+void TimelineView::revealPlayhead()
+{
+    // Também quando o cursor já estava lá e só a vista foi rolada para longe.
+    showPosition (getPlayhead ? getPlayhead() : 0);
+}
+
+void TimelineView::showPosition (tl::SamplePos pos)
+{
+    const auto visible = (tl::SamplePos) (laneArea().getWidth() * samplesPerPixel);
+    if (const auto start = viewStartToShow (pos, viewStart, visible, (tl::SamplePos) (24.0 * samplesPerPixel)))
     {
-        viewStart = juce::jmax ((tl::SamplePos) 0, now - (tl::SamplePos) (lane.getWidth() * 0.05 * samplesPerPixel));
+        viewStart = *start;
         clampView();
+        dirty = true;
     }
 }
 
@@ -527,6 +538,14 @@ bool TimelineView::handleShortcut (const juce::KeyPress& key)
     const auto mods = key.getModifiers();
     const int code = key.getKeyCode();
     const bool fKey = (code & 0x10000) != 0;   // F-keys e setas (bit do JUCE no Windows)
+
+    if (code == juce::KeyPress::homeKey && ! mods.isAnyModifierKeyDown())
+    {
+        if (onSeek)
+            onSeek (0);
+        revealPlayhead();
+        return true;
+    }
 
     if (mods.isCommandDown() && ! mods.isAltDown() && ! fKey)
     {

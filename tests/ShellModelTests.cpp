@@ -1,5 +1,6 @@
 #include "LegacySourceHelpers.h"
 #include "ui/ShellModel.h"
+#include "ui/TimelineScroll.h"
 
 #include "looper/LooperSession.h"
 #include "ui/LooperModel.h"
@@ -115,6 +116,17 @@ public:
             expectEquals (instrumentCountText (1), juce::String (L"1 instrumento"));
             expectEquals (instrumentCountText (3), juce::String (L"3 instrumentos"));
         }
+        beginTest (L"rolagem da timeline");
+        // Vista em 5000..6000, folga de 50 na direita.
+        expect (! viewStartToShow (5000, 5000, 1000, 50).has_value());
+        expect (! viewStartToShow (5950, 5000, 1000, 50).has_value());
+        expect (viewStartToShow (0, 5000, 1000, 50) == std::optional<tl::SamplePos> (0));      // voltar ao início
+        expect (viewStartToShow (3000, 5000, 1000, 50) == std::optional<tl::SamplePos> (2950)); // volta do loop
+        expect (viewStartToShow (5951, 5000, 1000, 50) == std::optional<tl::SamplePos> (5901)); // vira a página
+        expect (plainWheelScrollsTime (false, 92, 500));      // uma faixa só: a roda anda no tempo
+        expect (! plainWheelScrollsTime (false, 920, 500));   // muitas faixas: rola as faixas
+        expect (plainWheelScrollsTime (true, 920, 500));      // na régua, sempre no tempo
+
         beginTest (L"formatação de tempo");
         expectEquals (formatClock (0.0), juce::String ("00:00.0"));
         expectEquals (formatClock (42.34), juce::String ("00:42.3"));
