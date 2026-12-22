@@ -1,6 +1,7 @@
 // Mouse, roda e arquivos soltos da TimelineView (a pintura e o modelo ficam em TimelineView.cpp).
 #include "ui/TimelineView.h"
 #include "timeline/ClipEnvelope.h"
+#include "timeline/MidiClip.h"
 #include "ui/TimelineScroll.h"
 
 #include <algorithm>
@@ -31,7 +32,7 @@ TimelineView::Hit TimelineView::hitClip (juce::Point<int> pos, juce::String& cli
         if (! r.contains (pos.toFloat()))
             continue;
         clipId = c.id;
-        if (isSelected (c.id) && r.getWidth() >= 60.0f && std::abs ((float) pos.y - r.getY() - 7.0f) <= 7.0f)
+        if (isSelected (c.id) && ! c.isMidi() && r.getWidth() >= 60.0f && std::abs ((float) pos.y - r.getY() - 7.0f) <= 7.0f)
         {
             if (std::abs ((float) pos.x - fadeHandleX (c, r, false)) <= 6.0f)
                 return Hit::fadeInHandle;
@@ -172,6 +173,28 @@ void TimelineView::showRulerMenu()
     });
 }
 
+void TimelineView::mouseDoubleClick (const juce::MouseEvent& e)
+{
+    if (audioDir == juce::File() || e.x < headerWidth || e.y < rulerHeight || e.mods.isPopupMenu() || e.mods.isCommandDown())
+        return;
+    juce::String id;
+    int row = -1;
+    const auto& p = editor.project();
+    if (hitClip (e.getPosition(), id, row) != Hit::none)
+    {
+        if (const auto* c = tl::findClip (p, id); c != nullptr && c->isMidi() && onEditNotes)
+            onEditNotes (id);
+        return;
+    }
+    // Vazio de uma faixa com instrumento MIDI: clipe de notas novo ali.
+    row = trackIndexAt (e.y);
+    if (! juce::isPositiveAndBelow (row, (int) p.tracks.size()))
+        return;
+    const auto* inst = tl::trackInstrument (p, p.tracks[(size_t) row]);
+    if (inst != nullptr && inst->input.kind == tl::InputKind::midi)
+        createNotesClip (p.tracks[(size_t) row].id, juce::jmax<tl::SamplePos> (0, xToSample ((float) e.x)));
+}
+
 void TimelineView::normalizeSelection()
 {
     std::vector<std::pair<juce::String, float>> gains;
@@ -179,7 +202,7 @@ void TimelineView::normalizeSelection()
     for (const auto& id : selection)
     {
         const auto* c = tl::findClip (editor.project(), id);
-        if (c == nullptr || c->missing)
+        if (c == nullptr || c->missing || c->isMidi())
             continue;
         const auto* pk = peaks.get (audioDir.getChildFile (c->file));
         waiting = waiting || pk == nullptr;
@@ -209,13 +232,31 @@ void TimelineView::showClipMenu (const juce::String& clipId)
     const auto* c = tl::findClip (p, clipId);
     if (c == nullptr)
         return;
-    enum { normalize = 1, louder, quieter, resetGain, split, remove, copy, duplicate, noFades, effectsBase = 100 };
+    enum { normalize = 1, louder, quieter, resetGain, split, remove, copy, duplicate, noFades, editNotes, toNotes, toAudio, effectsBase = 100 };
     juce::PopupMenu menu;
-    menu.addItem (normalize, L"Normalizar volume (pico em -1 dB)", ! c->missing);
-    menu.addItem (louder, L"Aumentar 3 dB");
-    menu.addItem (quieter, L"Abaixar 3 dB");
-    menu.addItem (resetGain, L"Volume original", c->gainDb != 0.0f);
-    menu.addSeparator();
+    const bool notes = c->isMidi();
+    if (notes)
+    {
+        menu.addItem (editNotes, L"Editar notas (duplo clique)");
+        menu.addItem (toAudio, L"Transformar em áudio", ! editLocked);
+        menu.addSeparator();
+    }
+    else
+    {
+        menu.addItem (normalize, L"Normalizar volume (pico em -1 dB)", ! c->missing);
+        menu.addItem (louder, L"Aumentar 3 dB");
+        menu.addItem (quieter, L"Abaixar 3 dB");
+        menu.addItem (resetGain, L"Volume original", c->gainDb != 0.0f);
+        menu.addSeparator();
+        const tl::Track* owner = nullptr;
+        for (const auto& t : p.tracks)
+            for (const auto& one : t.clips)
+                if (one.id == clipId)
+                    owner = &t;
+        const auto* inst = owner != nullptr ? tl::trackInstrument (p, *owner) : nullptr;
+        if (tl::notesFileFor (*c, audioDir) != juce::File())
+            menu.addItem (toNotes, L"Transformar em notas (editar o que foi tocado)", inst != nullptr && inst->input.kind == tl::InputKind::midi);
+    }
     juce::PopupMenu effects;
     juce::StringArray ids;
     for (const auto& inst : p.instruments)
@@ -226,11 +267,15 @@ void TimelineView::showClipMenu (const juce::String& clipId)
         }
     if (ids.isEmpty())
         effects.addItem (-1, L"Nenhum instrumento com efeito (tela Instrumentos)", false);
-    menu.addSubMenu (L"Aplicar efeitos de", effects, ! c->missing && ! editLocked);
-    menu.addSeparator();
+    if (! notes)
+    {
+        menu.addSubMenu (L"Aplicar efeitos de", effects, ! c->missing && ! editLocked);
+        menu.addSeparator();
+    }
     menu.addItem (copy, L"Copiar (Ctrl+C)");
     menu.addItem (duplicate, L"Duplicar em seguida (Ctrl+D)");
-    menu.addItem (noFades, L"Tirar os fades", c->fadeIn > 0 || c->fadeOut > 0);
+    if (! notes)
+        menu.addItem (noFades, L"Tirar os fades", c->fadeIn > 0 || c->fadeOut > 0);
     menu.addItem (split, L"Dividir no cursor (S)");
     menu.addItem (remove, L"Apagar (Delete)");
 
@@ -250,7 +295,7 @@ void TimelineView::showClipMenu (const juce::String& clipId)
             {
                 bool any = false;
                 for (const auto& one : chosen)
-                    if (const auto* c = tl::findClip (proj, one))
+                    if (const auto* c = tl::findClip (proj, one); c != nullptr && ! c->isMidi())
                         any = change (proj, tl::Clip (*c)) || any;
                 return any;
             });
@@ -264,6 +309,9 @@ void TimelineView::showClipMenu (const juce::String& clipId)
             case resetGain: toAll (L"Volume do clipe", [] (tl::Project& proj, const tl::Clip& c) { return tl::setClipGain (proj, c.id, 0.0f); }); break;
             case noFades:   toAll (L"Tirar os fades", [] (tl::Project& proj, const tl::Clip& c) { return tl::setClipFades (proj, c.id, 0, 0); }); break;
             case copy:      safe->copySelection(); break;
+            case editNotes: if (safe->onEditNotes) safe->onEditNotes (clipId); break;
+            case toAudio:   if (safe->onNotesToAudio) safe->onNotesToAudio (clipId); break;
+            case toNotes:   safe->convertToNotes (chosen); break;
             case duplicate: safe->duplicateSelection(); break;
             case split:     safe->handleShortcut (juce::KeyPress ('s')); break;
             case remove:    safe->handleShortcut (juce::KeyPress (juce::KeyPress::deleteKey)); break;
@@ -496,7 +544,7 @@ void TimelineView::mouseWheelMove (const juce::MouseEvent& e, const juce::MouseW
 bool TimelineView::isInterestedInFileDrag (const juce::StringArray& files)
 {
     for (const auto& f : files)
-        if (juce::File (f).hasFileExtension ("wav;aif;aiff;flac;ogg;mp3"))
+        if (juce::File (f).hasFileExtension ("wav;aif;aiff;flac;ogg;mp3;mid;midi"))
             return true;
     return false;
 }

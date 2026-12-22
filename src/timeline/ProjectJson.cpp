@@ -1,5 +1,7 @@
 #include "timeline/ProjectJson.h"
 
+#include "timeline/MidiClip.h"
+
 #include <algorithm>
 
 namespace bb::tl
@@ -90,6 +92,47 @@ namespace
             in.appExe = v.getProperty ("exe", {}).toString().toLowerCase();
         }
         return in;
+    }
+
+    // Compacto (um take tem milhares): nota = [inicio, duracao, nota, forca, canal]; controle = [posicao, bytes...].
+    void notesToVar (const MidiNotes& m, juce::DynamicObject& clip)
+    {
+        juce::Array<juce::var> notes, controls;
+        for (const auto& n : m.notes)
+            notes.add (juce::Array<juce::var> { (juce::int64) n.start, (juce::int64) n.length, (int) n.note, (int) n.velocity, (int) n.channel });
+        for (const auto& k : m.controls)
+        {
+            juce::Array<juce::var> one { (juce::int64) k.pos };
+            for (int i = 0; i < k.size; ++i)
+                one.add ((int) k.data[i]);
+            controls.add (one);
+        }
+        clip.setProperty ("notas", notes);
+        if (! controls.isEmpty())
+            clip.setProperty ("controles", controls);
+    }
+
+    std::shared_ptr<const MidiNotes> notesFromVar (const juce::var& clip)
+    {
+        MidiNotes m;
+        if (const auto* notes = clip.getProperty ("notas", {}).getArray())
+            for (const auto& v : *notes)
+                if (const auto* a = v.getArray(); a != nullptr && a->size() >= 5)
+                    m.notes.push_back ({ (juce::int64) (*a)[0], (juce::int64) (*a)[1], (std::uint8_t) juce::jlimit (0, 127, (int) (*a)[2]),
+                                         (std::uint8_t) juce::jlimit (1, 127, (int) (*a)[3]), (std::uint8_t) juce::jlimit (0, 15, (int) (*a)[4]) });
+        if (const auto* controls = clip.getProperty ("controles", {}).getArray())
+            for (const auto& v : *controls)
+                if (const auto* a = v.getArray(); a != nullptr && a->size() >= 3 && a->size() <= 4)
+                {
+                    MidiControl k;
+                    k.pos = (juce::int64) (*a)[0];
+                    k.size = (std::uint8_t) (a->size() - 1);
+                    for (int i = 0; i < k.size; ++i)
+                        k.data[i] = (std::uint8_t) ((int) (*a)[i + 1] & (i == 0 ? 0xFF : 0x7F));
+                    if (k.data[0] >= 0xA0 && k.data[0] < 0xF0)
+                        m.controls.push_back (k);
+                }
+        return makeNotes (std::move (m));
     }
 
     juce::var pluginToVar (const PluginRef& r)
@@ -199,7 +242,8 @@ namespace
 juce::var toVar (const Project& p)
 {
     auto* root = new juce::DynamicObject();
-    root->setProperty ("versao", 4);
+    // Versão 5 só com clipe de notas: um Backbeat antigo recusa o projeto em vez de apagar as notas ao salvar.
+    root->setProperty ("versao", hasMidiClips (p) ? 5 : 4);
     root->setProperty ("taxa", p.sampleRate);
     root->setProperty ("bpm", p.bpm);
     root->setProperty ("compasso", p.beatsPerBar);
@@ -227,17 +271,23 @@ juce::var toVar (const Project& p)
         to->setProperty ("mudo", t.mute);
         to->setProperty ("solo", t.solo);
         to->setProperty ("armada", t.armed);
+        if (t.recordNotes)
+            to->setProperty ("gravarNotas", true);
 
         juce::Array<juce::var> clips;
         for (const auto& c : t.clips)
         {
             auto* co = new juce::DynamicObject();
             co->setProperty ("id", c.id);
-            co->setProperty ("arquivo", c.file);
+            if (c.isMidi())
+                notesToVar (*c.notes, *co);
+            else
+                co->setProperty ("arquivo", c.file);
             co->setProperty ("inicio", (juce::int64) c.start);
             co->setProperty ("deslocamento", (juce::int64) c.offset);
             co->setProperty ("duracao", (juce::int64) c.length);
-            co->setProperty ("duracaoArquivo", (juce::int64) c.fileLength);
+            if (! c.isMidi())
+                co->setProperty ("duracaoArquivo", (juce::int64) c.fileLength);
             if (c.gainDb != 0.0f)
                 co->setProperty ("ganhoDb", (double) c.gainDb);
             if (c.fadeIn > 0)
@@ -262,7 +312,7 @@ bool fromVar (const juce::var& v, Project& out, juce::String& error, const Legac
         return false;
     }
     const int version = (int) v.getProperty ("versao", 0);
-    if (version < 1 || version > 4)
+    if (version < 1 || version > 5)
     {
         error = L"Versão de projeto não suportada: " + v.getProperty ("versao", 0).toString();
         return false;
@@ -313,6 +363,7 @@ bool fromVar (const juce::var& v, Project& out, juce::String& error, const Legac
             t.pan = panFromVar (tv);
             t.mute = (bool) tv.getProperty ("mudo", false);
             t.solo = (bool) tv.getProperty ("solo", false);
+            t.recordNotes = (bool) tv.getProperty ("gravarNotas", false);
             t.armed = (bool) tv.getProperty ("armada", false) && t.instrumentId.isNotEmpty();
 
             if (const auto* clips = tv.getProperty ("clipes", {}).getArray())
@@ -328,6 +379,12 @@ bool fromVar (const juce::var& v, Project& out, juce::String& error, const Legac
                     c.gainDb = juce::jlimit (-60.0f, 40.0f, (float) (double) cv.getProperty ("ganhoDb", 0.0));
                     c.fadeIn = juce::jlimit<SamplePos> (0, juce::jmax<SamplePos> (0, c.length), (juce::int64) cv.getProperty ("fadeEntrada", 0));
                     c.fadeOut = juce::jlimit<SamplePos> (0, juce::jmax<SamplePos> (0, c.length), (juce::int64) cv.getProperty ("fadeSaida", 0));
+                    if (cv.getProperty ("notas", {}).isArray())
+                    {
+                        c.notes = notesFromVar (cv);
+                        c.fileLength = midiClipMaxLength;
+                        c.offset = juce::jmax<SamplePos> (0, c.offset);
+                    }
                     if (c.length > 0)
                         t.clips.push_back (std::move (c));
                 }
@@ -387,7 +444,7 @@ bool loadProject (const juce::File& projectJson, Project& out, juce::String& err
     const auto audio = projectJson.getSiblingFile ("audio");
     for (auto& t : p.tracks)
         for (auto& c : t.clips)
-            c.missing = ! audio.getChildFile (c.file).existsAsFile();
+            c.missing = ! c.isMidi() && ! audio.getChildFile (c.file).existsAsFile();
 
     out = std::move (p);
     return true;

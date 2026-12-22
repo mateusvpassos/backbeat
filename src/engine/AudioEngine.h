@@ -7,6 +7,7 @@
 #include "engine/DriftResampler.h"
 #include "engine/LooperEngine.h"
 #include "engine/MidiEvent.h"
+#include "timeline/MidiClip.h"
 #include "engine/OutputLimiter.h"
 #include "engine/PracticeEngine.h"
 #include "mapping/MappingTable.h"
@@ -133,6 +134,9 @@ public:
     int getTrackRecordSource (int t) const noexcept;
     void setTrackGain (int t, float linear) noexcept;
     void setTrackPan (int t, float pan) noexcept;        // -1..1
+    // Grava notas (o áudio não é usado): os clipes de notas do mesmo instrumento continuam tocando durante o take.
+    // Sem isto o canal gravado cala os clipes dele, para não entrarem no áudio.
+    void setTrackRecordsNotes (int t, bool) noexcept;
     void setTrackMute (int t, bool) noexcept;
     void setTrackSolo (int t, bool) noexcept;
     void setTrackArmed (int t, bool) noexcept;
@@ -262,6 +266,11 @@ public:
     // está mais dentro do render do player anterior. prepare() e destruição só com o player desligado.
     void setTimelinePlayer (TimelinePlayer* player) noexcept;
 
+    // Clipes de notas: cada canal toca as faixas dele no plano, com o volume/pan do instrumento e da faixa (se duas
+    // faixas usam o mesmo instrumento, vale o da primeira audível), adiantado pela latência do canal. O canal roda e
+    // soa mesmo sem "ouvir". Pode trocar tocando: as notas em curso são soltas. Thread de mensagens.
+    void setMidiPlan (std::shared_ptr<const tl::MidiPlan>);
+
     // ---- Looper ----
     // Toca depois das faixas e instrumentos (soma no mixBus) e recebe o sinal do canal de instrumento pedido em
     // setRecordSource (depois dos efeitos, antes do ganho; o canal roda por isso). Com a timeline parada e o looper tocando, o metrônomo segue o relógio do looper
@@ -306,6 +315,13 @@ private:
     void renderInstruments (const float* const* inputs, int numInputs, int numSamples) noexcept;
     bool renderInstrumentPlugin (int c, int numSamples) noexcept;
     void renderChunk (int c, int startSample, int numSamples);
+    void takeMidiPlan() noexcept;
+    int channelLatency (int c) const noexcept;
+    void sequenceNotes (int c, int numSamples) noexcept;
+    void emitSequence (int c, tl::SamplePos from, int count, int offset, bool atOnce) noexcept;
+    void releaseSequence (int c, int offset, bool resetPedals) noexcept;
+    void chaseSequence (int c, tl::SamplePos before, int offset) noexcept;
+    void addSequence (int c, const std::uint8_t* data, int size, int offset) noexcept;
     void processEffects (int c, int numSamples) noexcept;
     void snapshotTracks() noexcept;
     void inputSignal (const LiveSource&, const float* const* inputs, int numInputs,
@@ -360,6 +376,16 @@ private:
         bool panicPending = false;      // CC120/123 na próxima vez que o instrumento rodar
         bool wasActive = false;
         bool rendered = false;          // canais do canal no instrumentBus valem neste bloco
+        // Clipes de notas:
+        bool sequenced = false;         // o plano tem faixas neste canal
+        bool hearsDevice = true;        // recebe o MIDI do dispositivo dele
+        bool sequenceRunning = false;   // já começou neste transporte
+        float sequenceL = 1.0f, sequenceR = 1.0f;   // volume e pan da faixa neste bloco
+        bool releaseNotes = false;      // o plano mudou com notas soando
+        int sequenceLatency = 0;        // quanto adiantar (medida no começo do transporte)
+        std::uint8_t noteOwner[16][128] {};   // faixa + 1 que ligou a nota (0 = desligada)
+        int notesOn = 0;
+        std::uint16_t usedMidiChannels = 0;
     };
     EnginePlayHead engineHead { *this };   // antes dos canais: os plugins guardam o ponteiro
     // No heap (alocado no construtor): o motor fica pequeno o bastante para morar na pilha (testes).
@@ -384,6 +410,11 @@ private:
 
     SpscQueue<MidiEvent, 1024> midiQueue;
     SpscQueue<MidiEvent, 256> uiMidiQueue;
+    // Plano de notas: a thread de mensagens deixa em pendingPlan; a de áudio pega e devolve o velho em retiredPlan.
+    struct PlanBox { std::shared_ptr<const tl::MidiPlan> plan; };
+    std::atomic<PlanBox*> pendingPlan { nullptr }, retiredPlan { nullptr };
+    PlanBox* currentPlan = nullptr;           // só a thread de áudio (e o destrutor)
+    juce::MidiBuffer sequenceMidi;            // notas dos clipes no bloco do canal; fora da gravação do .mid
     juce::MidiBuffer midiBuffer, chunkMidi;   // MIDI do canal sendo processado (bloco inteiro / pedaço)
     std::atomic<bool> panicRequested { false };
     std::atomic<int> auditionChannel { -1 };
@@ -401,7 +432,7 @@ private:
     {
         std::atomic<int> recordSource { -1 };   // canal de instrumento gravado/medido
         std::atomic<float> gain { 1.0f }, pan { 0.0f };
-        std::atomic<bool> mute { false }, solo { false }, armed { false };
+        std::atomic<bool> mute { false }, solo { false }, armed { false }, recordsNotes { false };
         std::atomic<float> peak { 0.0f };
         std::atomic<bool> clip { false };
     };

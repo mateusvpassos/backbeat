@@ -4,6 +4,7 @@
 #include "ui/LevelMeter.h"
 #include "ui/PanControl.h"
 #include "timeline/ClipEnvelope.h"
+#include "timeline/MidiClip.h"
 #include "ui/Theme.h"
 #include "ui/TimelineScroll.h"
 
@@ -36,6 +37,8 @@ namespace
 
 juce::String clipDisplayName (const tl::Clip& c)
 {
+    if (c.isMidi())
+        return L"Notas";
     const auto folder = c.file.upToLastOccurrenceOf ("/", false, false);
     if (folder.startsWith ("take-"))
         return L"Take " + folder.fromFirstOccurrenceOf ("take-", false, false);
@@ -208,6 +211,13 @@ private:
     void showMenu()
     {
         juce::PopupMenu menu;
+        const auto& p = owner.editor.project();
+        const auto* t = tl::findTrack (p, trackId);
+        const auto* inst = t != nullptr ? tl::trackInstrument (p, *t) : nullptr;
+        const bool midi = inst != nullptr && inst->input.kind == tl::InputKind::midi;
+        menu.addItem (3, L"Novo clipe de notas no cursor", midi);
+        menu.addItem (4, L"Gravar como notas (dá para editar depois)", midi && ! editLocked, midi && t->recordNotes);
+        menu.addSeparator();
         menu.addItem (1, L"Renomear");
         menu.addItem (2, editLocked ? juce::String (L"Apagar faixa (pare antes)") : juce::String (L"Apagar faixa"),
                       ! editLocked);
@@ -220,6 +230,10 @@ private:
                 safe->name.showEditor();
             else if (id == 2)
                 safe->owner.deleteTrack (safe->trackId);
+            else if (id == 3)
+                safe->owner.createNotesClip (safe->trackId, safe->owner.getPlayhead ? safe->owner.getPlayhead() : 0);
+            else if (id == 4)
+                safe->owner.toggleRecordNotes (safe->trackId);
         });
     }
 
@@ -533,6 +547,64 @@ void TimelineView::setTrackPan (const juce::String& trackId, float pan)
         auto* t = tl::findTrack (p, trackId);
         return t != nullptr && t->pan != pan && (t->pan = pan, true);
     });
+}
+
+void TimelineView::toggleRecordNotes (const juce::String& trackId)
+{
+    bool on = false;
+    editor.apply (L"Gravar como notas", [&] (tl::Project& p)
+    {
+        auto* t = tl::findTrack (p, trackId);
+        return t != nullptr && (t->recordNotes = on = ! t->recordNotes, true);
+    });
+    if (onStatus)
+        onStatus (on ? L"Os próximos takes desta faixa viram clipes de notas." : L"Os próximos takes desta faixa voltam a ser áudio.");
+}
+
+void TimelineView::createNotesClip (const juce::String& trackId, tl::SamplePos at)
+{
+    const auto& p = editor.project();
+    const auto* t = tl::findTrack (p, trackId);
+    if (t == nullptr)
+        return;
+    // 4 compassos a partir do começo do compasso, sem cobrir nenhum clipe.
+    const double bar = 60.0 / juce::jmax (1.0, p.bpm) * p.sampleRate * juce::jmax (1, p.beatsPerBar);
+    auto from = (tl::SamplePos) std::llround (std::floor ((double) at / bar + 0.001) * bar);
+    auto to = from + (tl::SamplePos) std::llround (4.0 * bar);
+    for (const auto& c : t->clips)
+    {
+        if (c.start <= at && c.start + c.length > at)
+        {
+            if (onStatus)
+                onStatus (L"Já existe um clipe aí: leve o cursor para um espaço vazio da faixa.");
+            return;
+        }
+        if (c.start + c.length <= at)
+            from = juce::jmax (from, c.start + c.length);
+        else if (c.start > at)
+            to = juce::jmin (to, c.start);
+    }
+    auto clip = tl::makeMidiClip (tl::makeNotes ({}), from, to - from);
+    const auto id = clip.id;
+    if (! editor.apply (L"Novo clipe de notas", [&] (tl::Project& proj) { return tl::placeClip (proj, trackId, clip); }))
+        return;
+    selectOnly (id);
+    if (onEditNotes)
+        onEditNotes (id);
+}
+
+void TimelineView::convertToNotes (const std::vector<juce::String>& ids)
+{
+    int converted = 0;
+    editor.apply (L"Transformar em notas", [&] (tl::Project& p)
+    {
+        for (const auto& id : ids)
+            if (auto* c = tl::findClip (p, id); c != nullptr && tl::audioClipToNotes (*c, audioDir, p.sampleRate))
+                ++converted;
+        return converted > 0;
+    });
+    if (onStatus)
+        onStatus (converted > 0 ? L"Agora são notas: duplo clique edita. Ctrl+Z volta o áudio." : L"Este take não tem notas gravadas.");
 }
 
 void TimelineView::changeTrackInstrument (const juce::String& trackId, const juce::String& instrumentId)
@@ -1044,6 +1116,11 @@ void TimelineView::paintClip (juce::Graphics& g, const tl::Clip& c, juce::Colour
         g.drawText (text, box, juce::Justification::centred, true);
         return;
     }
+    if (c.isMidi())
+    {
+        paintNotes (g, c, colour, wave);
+        return;
+    }
     paintWaveform (g, c, colour, wave);
 
     // Fades: a rampa e, no clipe selecionado, a alça que arrasta (canto de cima).
@@ -1075,6 +1152,32 @@ float TimelineView::fadeHandleX (const tl::Clip& c, juce::Rectangle<float> r, bo
     // Nunca em cima da borda, que apara o clipe.
     const float w = juce::jmax (14.0f, (float) ((double) (fadeOut ? c.fadeOut : c.fadeIn) / samplesPerPixel));
     return fadeOut ? juce::jmax (r.getX() + 14.0f, r.getRight() - w) : juce::jmin (r.getRight() - 14.0f, r.getX() + w);
+}
+
+void TimelineView::paintNotes (juce::Graphics& g, const tl::Clip& c, juce::Colour colour, juce::Rectangle<float> area)
+{
+    if (area.getHeight() < 4.0f || c.notes->notes.empty())
+        return;
+    int low = 127, high = 0;
+    for (const auto& n : c.notes->notes)
+    {
+        low = juce::jmin (low, (int) n.note);
+        high = juce::jmax (high, (int) n.note);
+    }
+    const float span = (float) juce::jmax (12, high - low + 1), step = area.getHeight() / span;
+    const float top = area.getCentreY() - step * 0.5f * (float) (high - low + 1);
+    const auto lane = laneArea();
+    for (const auto& n : c.notes->notes)
+    {
+        if (n.start < c.offset || n.start >= c.offset + c.length)
+            continue;
+        const float x = sampleToX (c.start + n.start - c.offset);
+        const float right = juce::jmin (area.getRight(), sampleToX (c.start + n.start + n.length - c.offset));
+        if (right < (float) lane.getX() || x > (float) lane.getRight())
+            continue;
+        g.setColour (colour.withAlpha (0.4f + 0.6f * (float) n.velocity / 127.0f));
+        g.fillRect (juce::Rectangle<float> (x, top + step * (float) (high - n.note), juce::jmax (2.0f, right - x), juce::jmax (1.5f, step - 0.5f)));
+    }
 }
 
 void TimelineView::paintWaveform (juce::Graphics& g, const tl::Clip& c, juce::Colour colour, juce::Rectangle<float> area)

@@ -48,6 +48,7 @@ public:
     std::function<void (int trackIndex, float pan)> onPanPreview;
     // Menu do clipe: passar o áudio dele pelos efeitos do instrumento (o app processa e troca o arquivo do clipe).
     std::function<void (const juce::String& clipId, const juce::String& instrumentId)> onApplyEffects;
+    std::function<void (const juce::String& clipId)> onEditNotes, onNotesToAudio;   // clipe de notas
 
     void setAudioDir (const juce::File&);     // pasta audio/ do projeto; File() = nenhum projeto aberto
     void setTrackLevel (int trackIndex, float linearPeak, bool clipped);
@@ -72,6 +73,7 @@ public:
     void mouseDown (const juce::MouseEvent&) override;
     void mouseDrag (const juce::MouseEvent&) override;
     void mouseUp (const juce::MouseEvent&) override;
+    void mouseDoubleClick (const juce::MouseEvent&) override;
     void mouseWheelMove (const juce::MouseEvent&, const juce::MouseWheelDetails&) override;
 
     bool isInterestedInFileDrag (const juce::StringArray&) override;
@@ -115,6 +117,10 @@ private:
     void showRulerMenu();
     void showClipMenu (const juce::String& clipId);
     void normalizeSelection();
+    void createNotesClip (const juce::String& trackId, tl::SamplePos at);   // abre o editor
+    void convertToNotes (const std::vector<juce::String>& ids);
+    void toggleRecordNotes (const juce::String& trackId);
+    void paintNotes (juce::Graphics&, const tl::Clip&, juce::Colour, juce::Rectangle<float>);
     void clampView();
     void scrollTracksBy (int pixels);
     void followPlayhead (tl::SamplePos now);

@@ -25,13 +25,17 @@ namespace
 AudioEngine::AudioEngine()
 {
     midiBuffer.ensureSize (midiBufferBytes);
-    chunkMidi.ensureSize (midiBufferBytes);
+    chunkMidi.ensureSize (2 * midiBufferBytes);   // ao vivo + clipes de notas
+    sequenceMidi.ensureSize (midiBufferBytes);
     std::fill (std::begin (recordChannels), std::end (recordChannels), -1);   // nenhuma faixa grava antes do 1º take
 }
 
 AudioEngine::~AudioEngine()
 {
     // O dono deve ter removido este callback do AudioDeviceManager antes.
+    delete pendingPlan.load();
+    delete retiredPlan.load();
+    delete currentPlan;
     for (auto& ch : instruments)
     {
         if (ch.plugin != nullptr)
@@ -471,6 +475,7 @@ void AudioEngine::audioDeviceIOCallbackWithContext (const float* const* inputs, 
     if (sr <= 0.0 || numSamples <= 0)
         return;
 
+    takeMidiPlan();
     applyTransportRequest (numSamples);
     if (getTransportState() == TransportState::countIn && countInRemaining <= 0)
         beginRecording(); // a contagem acabou exatamente no começo deste bloco
@@ -574,6 +579,7 @@ void AudioEngine::snapshotTracks() noexcept
         ch.blockPan = ch.pan.load (std::memory_order_relaxed);
         ch.live = ch.monitor.load (std::memory_order_relaxed) && ch.source.kind != tl::SourceKind::none;
         ch.needed = ch.live;
+        ch.hearsDevice = true;
     }
 
     const bool recording = getTransportState() == TransportState::recording;
@@ -602,6 +608,33 @@ void AudioEngine::snapshotTracks() noexcept
     looperRecordChannel = validChannel (looperChannel) ? looperChannel : -1;
     need (looperRecordChannel);
     need (practice.getPlayerChannel());
+
+    // Canais com clipes de notas: rodam sempre (a cauda soa depois de parar), com o volume da primeira faixa audível.
+    const bool running = recording || getTransportState() == TransportState::playing;
+    for (int c = 0; c < tl::maxInstruments; ++c)
+    {
+        auto& ch = instruments[c];
+        const unsigned tracks = currentPlan != nullptr ? currentPlan->plan->tracks[(size_t) c] : 0u;
+        ch.sequenced = tracks != 0 && ch.source.kind == tl::SourceKind::instrument;
+        ch.sequenceL = ch.sequenceR = 1.0f;
+        if (! ch.sequenced)
+            continue;
+        ch.hearsDevice = ch.needed;   // só por causa dos clipes: o teclado não passa a soar sem "ouvir"
+        ch.needed = true;
+        if (ch.live && ! running)
+            continue;   // parado com "ouvir": só o volume do instrumento
+        const TrackBlock* first = nullptr;
+        for (int i = 0; i < tl::maxTracks && first == nullptr; ++i)
+            if ((tracks & (1u << i)) != 0 && trackBlocks[i].gain > 0.0f)
+                first = &trackBlocks[i];
+        if (first != nullptr)
+        {
+            ch.sequenceL = first->gain * tl::panLeft (first->pan);
+            ch.sequenceR = first->gain * tl::panRight (first->pan);
+        }
+        else if (! ch.live)
+            ch.sequenceL = ch.sequenceR = 0.0f;
+    }
 }
 
 void AudioEngine::renderInstruments (const float* const* inputs, int numInputs, int numSamples) noexcept
@@ -655,13 +688,14 @@ bool AudioEngine::renderInstrumentPlugin (int c, int numSamples) noexcept
     const bool audition = auditionChannel.load (std::memory_order_relaxed) == c;
     // Notas de "testar" só vão ao canal em audição; o resto, ao canal que escuta o dispositivo.
     const auto blocked = (unsigned) ch.blockedNoteChannels.load (std::memory_order_relaxed);
-    const auto receives = [device, audition, c, blocked] (const BlockMidi& m)
+    const bool hears = ch.hearsDevice;
+    const auto receives = [device, audition, c, blocked, hears] (const BlockMidi& m)
     {
         if (m.targetChannel >= 0)   // nota da tela Tocar/Praticar: só o canal endereçado
             return (int) m.targetChannel == c;
         if (m.audition)
             return audition;
-        if ((int) m.device != device)
+        if (! hears || (int) m.device != device)
             return false;
         const int status = m.data[0] & 0xF0;
         return m.device == 0 || (status != 0x80 && status != 0x90) || (blocked & (1u << (m.data[0] & 0x0F))) == 0;
@@ -714,11 +748,215 @@ bool AudioEngine::renderInstrumentPlugin (int c, int numSamples) noexcept
     if (c == practice.getPlayerChannel())
         practice.capture (midiBuffer, numSamples);   // notas do jogador (posição na música marcada no render)
 
+    sequenceMidi.clear();
+    sequenceNotes (c, numSamples);
+
     instrumentBus.clear (2 * c, 0, numSamples);
     instrumentBus.clear (2 * c + 1, 0, numSamples);
     for (int start = 0; start < numSamples; start += maxChunk)
         renderChunk (c, start, juce::jmin (maxChunk, numSamples - start));
     return true;
+}
+
+// ---------------------------------------------------------------------------
+// Clipes de notas
+// ---------------------------------------------------------------------------
+
+void AudioEngine::setMidiPlan (std::shared_ptr<const tl::MidiPlan> plan)
+{
+    delete retiredPlan.exchange (nullptr);
+    delete pendingPlan.exchange (new PlanBox { plan != nullptr ? std::move (plan) : std::make_shared<const tl::MidiPlan>() });
+}
+
+void AudioEngine::takeMidiPlan() noexcept
+{
+    // Só pega o novo se a vaga do velho está livre: a thread de áudio nunca libera memória.
+    if (retiredPlan.load() != nullptr)
+        return;
+    if (auto* next = pendingPlan.exchange (nullptr))
+    {
+        retiredPlan.store (currentPlan);
+        currentPlan = next;
+        for (auto& ch : instruments)
+            if (ch.notesOn > 0)
+                ch.releaseNotes = true;   // o fim delas pode não existir mais
+    }
+}
+
+void AudioEngine::addSequence (int c, const std::uint8_t* data, int size, int offset) noexcept
+{
+    // Nunca passa do reservado (sem alocar): perdeu mensagem, solta tudo no próximo bloco.
+    if (sequenceMidi.data.size() + 16 > midiBufferBytes)
+    {
+        instruments[c].panicPending = true;
+        return;
+    }
+    sequenceMidi.addEvent (data, size, offset);
+}
+
+void AudioEngine::releaseSequence (int c, int offset, bool resetPedals) noexcept
+{
+    auto& ch = instruments[c];
+    for (int midiChannel = 0; midiChannel < 16 && ch.usedMidiChannels != 0; ++midiChannel)
+    {
+        if ((ch.usedMidiChannels & (1u << midiChannel)) == 0)
+            continue;
+        for (int note = 0; note < 128; ++note)
+            if (ch.noteOwner[midiChannel][note] != 0)
+            {
+                const std::uint8_t off[] = { (std::uint8_t) (0x80 | midiChannel), (std::uint8_t) note, 0 };
+                addSequence (c, off, 3, offset);
+                ch.noteOwner[midiChannel][note] = 0;
+            }
+        if (resetPedals)
+        {
+            const std::uint8_t sustain[] = { (std::uint8_t) (0xB0 | midiChannel), 64, 0 }, bend[] = { (std::uint8_t) (0xE0 | midiChannel), 0, 64 };
+            addSequence (c, sustain, 3, offset);
+            addSequence (c, bend, 3, offset);
+        }
+    }
+    ch.notesOn = 0;
+    if (resetPedals)
+        ch.usedMidiChannels = 0;
+}
+
+void AudioEngine::chaseSequence (int c, tl::SamplePos before, int offset) noexcept
+{
+    // Começou no meio: cada controle no último valor que teve antes daqui (pedal do chimbal, bend).
+    std::int16_t last[16][129];
+    for (auto& row : last)
+        std::fill (std::begin (row), std::end (row), (std::int16_t) -1);
+    for (const auto& e : currentPlan->plan->channels[(size_t) c])
+    {
+        if (e.pos >= before)
+            break;
+        const int status = e.data[0] & 0xF0;
+        if (trackBlocks[e.track].gain <= 0.0f)
+            continue;
+        if (status == 0xB0)
+            last[e.data[0] & 0x0F][e.data[1] & 0x7F] = e.data[2];
+        else if (status == 0xE0)
+            last[e.data[0] & 0x0F][128] = (std::int16_t) (e.data[1] | (e.data[2] << 7));
+    }
+    for (int midiChannel = 0; midiChannel < 16; ++midiChannel)
+        for (int k = 0; k <= 128; ++k)
+            if (const int v = last[midiChannel][k]; v >= 0)
+            {
+                const std::uint8_t cc[] = { (std::uint8_t) (0xB0 | midiChannel), (std::uint8_t) k, (std::uint8_t) (v & 0x7F) };
+                const std::uint8_t bend[] = { (std::uint8_t) (0xE0 | midiChannel), (std::uint8_t) (v & 0x7F), (std::uint8_t) (v >> 7) };
+                addSequence (c, k < 128 ? cc : bend, 3, offset);
+                instruments[c].usedMidiChannels |= (std::uint16_t) (1u << midiChannel);
+            }
+}
+
+void AudioEngine::emitSequence (int c, tl::SamplePos from, int count, int offset, bool atOnce) noexcept
+{
+    auto& ch = instruments[c];
+    const auto& events = currentPlan->plan->channels[(size_t) c];
+    auto it = std::lower_bound (events.begin(), events.end(), from, [] (const tl::SequenceEvent& e, tl::SamplePos p) { return e.pos < p; });
+    for (; it != events.end() && it->pos < from + count; ++it)
+    {
+        const int at = atOnce ? offset : offset + (int) (it->pos - from);
+        const int midiChannel = it->data[0] & 0x0F;
+        auto& owner = ch.noteOwner[midiChannel][it->data[1] & 0x7F];
+        const bool on = it->isNoteOn();
+        if (it->isNoteOff())
+        {
+            if (owner != it->track + 1)
+                continue;   // calada antes (mudo) ou já é de outra faixa
+            owner = 0;
+            --ch.notesOn;
+        }
+        else if (trackBlocks[it->track].gain <= 0.0f)
+        {
+            continue;
+        }
+        else if (on)
+        {
+            ch.notesOn += owner == 0 ? 1 : 0;
+            owner = (std::uint8_t) (it->track + 1);
+        }
+        ch.usedMidiChannels |= (std::uint16_t) (1u << midiChannel);
+        addSequence (c, it->data, it->size, at);
+    }
+}
+
+void AudioEngine::sequenceNotes (int c, int numSamples) noexcept
+{
+    auto& ch = instruments[c];
+    const auto state = getTransportState();
+    bool plays = ch.sequenced && (state == TransportState::playing || state == TransportState::recording);
+    if (state == TransportState::recording)
+        for (int t = 0; t < tl::maxTracks; ++t)
+            if (activeTrackWriters[t] != nullptr && recordChannels[t] == c && ! trackChannels[t].recordsNotes.load (std::memory_order_relaxed))
+                plays = false;   // o clipe entraria no áudio que está sendo gravado
+
+    if (! plays)
+    {
+        if (ch.sequenceRunning || ch.notesOn > 0)
+            releaseSequence (c, 0, true);
+        ch.sequenceRunning = false;
+        ch.releaseNotes = false;
+        return;
+    }
+    if (ch.releaseNotes)
+        releaseSequence (c, 0, false);
+    ch.releaseNotes = false;
+    for (int i = 0; i < tl::maxTracks; ++i)   // faixa que ficou muda: solta o que ela segurava
+        if (trackBlocks[i].gain <= 0.0f && (currentPlan->plan->tracks[(size_t) c] & (1u << i)) != 0 && ch.notesOn > 0)
+            for (int midiChannel = 0; midiChannel < 16; ++midiChannel)
+                for (int note = 0; note < 128; ++note)
+                    if (ch.noteOwner[midiChannel][note] == i + 1)
+                    {
+                        const std::uint8_t off[] = { (std::uint8_t) (0x80 | midiChannel), (std::uint8_t) note, 0 };
+                        addSequence (c, off, 3, 0);
+                        ch.noteOwner[midiChannel][note] = 0;
+                        --ch.notesOn;
+                    }
+
+    // Adianta pela latência dos plugins do canal: a nota soa no lugar certo da timeline.
+    const auto ls = transportLoopStart, le = transportLoopEnd;
+    const bool loops = transportLoopOn && le > ls && playPos < le;
+    const auto wrap = [&] (tl::SamplePos p) { return loops && p >= le ? ls + (p - le) % (le - ls) : p; };
+    const auto run = [&] (tl::SamplePos from, int count, bool atOnce)
+    {
+        for (int done = 0; done < count;)
+        {
+            const int n = loops ? (int) juce::jmin<tl::SamplePos> (count - done, le - from) : count - done;
+            emitSequence (c, from, n, atOnce ? 0 : done, atOnce);
+            done += n;
+            from += n;
+            if (loops && from >= le)
+            {
+                const int at = atOnce ? 0 : juce::jmin (done, numSamples - 1);
+                releaseSequence (c, at, false);
+                chaseSequence (c, ls, at);
+                from = ls;
+            }
+        }
+    };
+    if (! ch.sequenceRunning)
+    {
+        ch.sequenceRunning = true;
+        ch.sequenceLatency = channelLatency (c);
+        chaseSequence (c, playPos, 0);
+        run (playPos, ch.sequenceLatency, true);   // o que já devia ter saído: agora
+    }
+    run (wrap (playPos + ch.sequenceLatency), numSamples, false);
+}
+
+int AudioEngine::channelLatency (int c) const noexcept
+{
+    // Thread de áudio com o lock do instrumento na mão; efeito sendo trocado conta zero.
+    const auto& ch = instruments[c];
+    int latency = ch.plugin != nullptr ? juce::jmax (0, ch.plugin->getLatencySamples()) : 0;
+    for (const auto& fx : ch.effects)
+    {
+        const juce::SpinLock::ScopedTryLockType lock (fx.lock);
+        if (lock.isLocked() && fx.plugin != nullptr && ! fx.bypass.load (std::memory_order_relaxed))
+            latency += juce::jmax (0, fx.plugin->getLatencySamples());
+    }
+    return latency;
 }
 
 void AudioEngine::renderChunk (int c, int start, int len)
@@ -730,7 +968,7 @@ void AudioEngine::renderChunk (int c, int start, int len)
     const juce::ScopedTryLock processorLock (p.getCallbackLock());
     if (! processorLock.isLocked() || p.isSuspended())
     {
-        if (! midiBuffer.isEmpty())
+        if (! midiBuffer.isEmpty() || ! sequenceMidi.isEmpty())
             ch.panicPending = true;   // o MIDI deste bloco (talvez um note-off) se perdeu
         return;   // o canal segue em silêncio neste trecho
     }
@@ -738,6 +976,7 @@ void AudioEngine::renderChunk (int c, int start, int len)
     chunkMidi.clear();
     chunkMidi.addEvents (midiBuffer, start, len, -start);
     captureRecordedMidi (c, start); // antes do processBlock: o plugin pode reescrever o buffer de MIDI
+    chunkMidi.addEvents (sequenceMidi, start, len, -start);   // depois: clipe tocando não vai para o .mid
 
     ch.buffer.setSize (ch.bufferChannels, len, false, false, true); // sem realocar
     ch.buffer.clear();
@@ -1151,6 +1390,12 @@ void AudioEngine::setTrackPan (int t, float pan) noexcept
         trackChannels[t].pan.store (pan);
 }
 
+void AudioEngine::setTrackRecordsNotes (int t, bool on) noexcept
+{
+    if (juce::isPositiveAndBelow (t, tl::maxTracks))
+        trackChannels[t].recordsNotes.store (on);
+}
+
 void AudioEngine::setTrackMute (int t, bool m) noexcept
 {
     if (juce::isPositiveAndBelow (t, tl::maxTracks))
@@ -1322,6 +1567,18 @@ void AudioEngine::mixTracks (int numSamples) noexcept
                 peak = juce::jmax (gl * peakOf (pl, numSamples), gr * peakOf (pr, numSamples));
         }
 
+        // Faixa de notas: o que o instrumento dela soa, depois dos dois volumes.
+        if (! meterLive && timelineRendered && b.gain > 0.0f && currentPlan != nullptr)
+        {
+            const int c = t.recordSource.load (std::memory_order_relaxed);
+            if (validChannel (c) && (currentPlan->plan->tracks[(size_t) c] & (1u << i)) != 0)
+            {
+                channelSignal (c, l, r);
+                if (l != nullptr)
+                    peak = juce::jmax (peak, b.gain * instruments[c].blockGain * juce::jmax (peakOf (l, numSamples), peakOf (r, numSamples)));
+            }
+        }
+
         if (peak > 0.0f)
         {
             storePeak (t.peak, peak);
@@ -1339,10 +1596,10 @@ void AudioEngine::mixInstruments (int numSamples) noexcept
     for (int c = 0; c < tl::maxInstruments; ++c)
     {
         const auto& ch = instruments[c];
-        if (! ch.live || ! ch.rendered || ch.blockGain <= 0.0f)
+        if (! (ch.live || ch.sequenced) || ! ch.rendered || ch.blockGain <= 0.0f)
             continue;
-        juce::FloatVectorOperations::addWithMultiply (mixL, instrumentBus.getReadPointer (2 * c), ch.blockGain * tl::panLeft (ch.blockPan), numSamples);
-        juce::FloatVectorOperations::addWithMultiply (mixR, instrumentBus.getReadPointer (2 * c + 1), ch.blockGain * tl::panRight (ch.blockPan), numSamples);
+        juce::FloatVectorOperations::addWithMultiply (mixL, instrumentBus.getReadPointer (2 * c), ch.blockGain * ch.sequenceL * tl::panLeft (ch.blockPan), numSamples);
+        juce::FloatVectorOperations::addWithMultiply (mixR, instrumentBus.getReadPointer (2 * c + 1), ch.blockGain * ch.sequenceR * tl::panRight (ch.blockPan), numSamples);
     }
 }
 

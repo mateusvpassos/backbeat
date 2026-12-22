@@ -162,6 +162,39 @@ public:
             expectEquals (rack.captureState (id0 (p)), base64Of ("kit 1"));
         }
 
+        beginTest ("emprestar: canal vazio e rack congelado ate devolver; o mesmo plugin volta, sem reabrir");
+        {
+            AudioEngine engine;
+            ProfileManager profiles (data);
+            Counters c;
+            InstrumentRack rack (engine, profiles, fakeFactory (c));
+            auto p = withInstrument (pluginPath ("Kit.vst3"));
+            rack.sync (p);
+            InstrumentRack::Borrowed b;
+            juce::String error;
+            expect (! rack.borrow (id0 (p), true, b, error) && error.isNotEmpty(), "ainda carregando");
+            rack.loadAllPending();
+            expect (! rack.borrow (id0 (p), false, b, error), "sem efeito ligado");
+            auto* plugin = engine.getInstrumentPlugin (0);
+            expect (rack.borrow (id0 (p), true, b, error), error);
+            expect (b.chain().size() == 1 && b.chain()[0] == plugin && engine.getInstrumentPlugin (0) == nullptr && rack.isLending());
+            rack.sync (p);
+            rack.loadAllPending();
+            expectEquals (c.opened.size(), 1, "emprestado nao reabre");
+            rack.giveBack (std::move (b));
+            expect (engine.getInstrumentPlugin (0) == plugin && ! rack.isLending());
+
+            // Instrumento apagado enquanto estava emprestado: destrói, não volta para o canal.
+            InstrumentRack::Borrowed again;
+            expect (rack.borrow (id0 (p), true, again, error), error);
+            Project empty;
+            rack.sync (empty);
+            expectEquals (c.destroyed, 0);
+            rack.giveBack (std::move (again));
+            expectEquals (c.destroyed, 1);
+            expect (engine.getInstrumentPlugin (0) == nullptr);
+        }
+
         beginTest ("trocar o caminho descarrega o antigo fora do audio e carrega o novo");
         {
             AudioEngine engine;

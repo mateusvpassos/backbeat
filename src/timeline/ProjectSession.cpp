@@ -1,5 +1,7 @@
 #include "timeline/ProjectSession.h"
 
+#include "timeline/MidiClip.h"
+
 #include "rec/TakeRecovery.h"
 #include "timeline/ProjectJson.h"
 
@@ -229,9 +231,13 @@ int ProjectSession::addRecordedTake (const Recorder::Take& take, const juce::Str
         return dropped;
 
     // Lê as durações antes (I/O fora da edição).
-    const auto clips = buildClips (take.files, audioDir(), take.timelineStart);
+    auto clips = buildClips (take.files, audioDir(), take.timelineStart);
     if (clips.empty())
         return dropped;
+    // Faixa que grava notas: o clipe é o .mid do take (sem nenhuma nota, fica o áudio).
+    for (auto& nc : clips)
+        if (const auto* t = findTrack (editor.project(), nc.key); t != nullptr && t->recordNotes)
+            audioClipToNotes (nc.clip, audioDir(), editor.project().sampleRate);
 
     editor.apply (actionName, [&clips, &dropped] (Project& p)
     {

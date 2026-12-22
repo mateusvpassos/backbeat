@@ -125,6 +125,7 @@ target_sources(Backbeat PRIVATE
     src/ui/TransportBar.cpp
     src/ui/TimelineView.cpp
     src/ui/TimelineInteraction.cpp
+    src/ui/NoteEditor.cpp
     src/timeline/Project.cpp
     src/timeline/ProjectJson.cpp
     src/timeline/ProjectEditor.cpp
@@ -133,6 +134,7 @@ target_sources(Backbeat PRIVATE
     src/timeline/TimelineExporter.cpp
     src/timeline/EffectRender.cpp
     src/timeline/ClipEditing.cpp
+    src/timeline/MidiClip.cpp
     src/timeline/Mp3Encoder.cpp
     src/timeline/WaveformPeaks.cpp
     src/looper/LooperMath.cpp
@@ -205,6 +207,7 @@ target_sources(BackbeatTests PRIVATE
     tests/TimelineExporterTests.cpp
     tests/ClipSoundTests.cpp
     tests/ClipEditingTests.cpp
+    tests/MidiClipTests.cpp
     tests/InstrumentRackTests.cpp
     tests/BuiltinSynthTests.cpp
     tests/BuiltinEffectTests.cpp
@@ -236,6 +239,7 @@ target_sources(BackbeatTests PRIVATE
     src/timeline/TimelineExporter.cpp
     src/timeline/EffectRender.cpp
     src/timeline/ClipEditing.cpp
+    src/timeline/MidiClip.cpp
     src/timeline/Mp3Encoder.cpp
     src/timeline/WaveformPeaks.cpp
     src/looper/LooperMath.cpp
@@ -278,6 +282,8 @@ target_compile_definitions(BackbeatTests PRIVATE BACKBEAT_SONGS_DIR="${CMAKE_CUR
 target_compile_options(BackbeatTests PRIVATE /utf-8 /MP4)
 target_compile_definitions(BackbeatTests PRIVATE JUCE_USE_CURL=0 JUCE_WEB_BROWSER=0 JUCE_USE_OGGVORBIS=1
     JUCE_PLUGINHOST_VST3=0 JUCE_PLUGINHOST_AU=0 JUCE_PLUGINHOST_LADSPA=0 JUCE_PLUGINHOST_LV2=0)
+# Os testes criam vários motores de áudio na pilha da mesma função: 1 MB (padrão) não basta.
+target_link_options(BackbeatTests PRIVATE /STACK:16777216)
 target_link_libraries(BackbeatTests
     PRIVATE juce::juce_core juce::juce_audio_basics juce::juce_audio_formats
             juce::juce_audio_devices juce::juce_audio_processors juce::juce_data_structures

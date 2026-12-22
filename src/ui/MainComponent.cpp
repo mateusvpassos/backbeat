@@ -2,6 +2,7 @@
 
 #include "rec/TakeRecovery.h"
 #include "timeline/EffectRender.h"
+#include "timeline/MidiClip.h"
 #include "ui/WindowChrome.h"
 #include "ui/Icons.h"
 
@@ -181,6 +182,8 @@ MainComponent::MainComponent (bool previewOnly)
     };
     timeline->onPanPreview    = [this] (int index, float pan) { engine.setTrackPan (index, pan); };
     timeline->onApplyEffects  = [this] (const juce::String& clipId, const juce::String& instrumentId) { applyEffectsToClip (clipId, instrumentId); };
+    timeline->onEditNotes     = [this] (const juce::String& clipId) { openNoteEditor (clipId); };
+    timeline->onNotesToAudio  = [this] (const juce::String& clipId) { renderNotesToAudio (clipId); };
     timeline->onStatus        = [this] (const juce::String& text) { setStatus (text); };
     timeline->onArmChanged    = [this] (int)
     {
@@ -444,6 +447,7 @@ MainComponent::~MainComponent()
     hotkeys.onHotkey = nullptr;
     hotkeys.onRegistrationResult = nullptr;
     mappingWindow.reset();
+    noteWindow.reset();
 
     captureInstrumentStates();
     saveDeviceState();
@@ -1635,6 +1639,11 @@ juce::File MainComponent::recordingsDirectory() const
 
 void MainComponent::toggleRecord()
 {
+    if (rack.isLending())   // os plugins estão com o processamento em andamento
+    {
+        setStatus (L"Aguarde: " + (job != nullptr ? job->label.toLowerCase() : juce::String (L"processamento")) + L" em andamento.", true);
+        return;
+    }
     const auto state = recorder.getState();
 
     if (state == Recorder::State::recording)
@@ -1744,6 +1753,11 @@ TransportSnapshot MainComponent::transportSnapshot()
 
 void MainComponent::togglePlay()
 {
+    if (rack.isLending())   // os plugins estão com o processamento em andamento
+    {
+        setStatus (L"Aguarde: " + (job != nullptr ? job->label.toLowerCase() : juce::String (L"processamento")) + L" em andamento.", true);
+        return;
+    }
     if (engine.getTransportState() == TransportState::playing)
     {
         stopTransport();
@@ -1962,6 +1976,7 @@ void MainComponent::onProjectChanged()
     timeline->setAudioDir (project.audioDir());
 
     syncEngineTracks();
+    syncMidiPlan();
     looperSession.onTracksChanged();
     updateProjectLabels();
 }
@@ -2058,6 +2073,7 @@ void MainComponent::syncEngineTracks()
             engine.setTrackMute (i, false);
             engine.setTrackSolo (i, false);
             engine.setTrackArmed (i, false);
+            engine.setTrackRecordsNotes (i, false);
             continue;
         }
 
@@ -2068,6 +2084,7 @@ void MainComponent::syncEngineTracks()
         engine.setTrackMute (i, t.mute);
         engine.setTrackSolo (i, t.solo);
         engine.setTrackArmed (i, t.armed);
+        engine.setTrackRecordsNotes (i, t.recordNotes);
     }
 
     // Só agora: um programa novo num slot reaproveitado nunca soa num instrumento que ainda aponta para ele.
@@ -2782,7 +2799,7 @@ void MainComponent::importOldTake (const juce::File& takeFolder)
 void MainComponent::chooseAudioToImport()
 {
     fileChooser = std::make_unique<juce::FileChooser> (L"Importar áudio", juce::File::getSpecialLocation (juce::File::userMusicDirectory),
-                                                       "*.wav;*.aif;*.aiff;*.flac;*.ogg;*.mp3");
+                                                       "*.wav;*.aif;*.aiff;*.flac;*.ogg;*.mp3;*.mid;*.midi");
     juce::Component::SafePointer<MainComponent> safe (this);
     fileChooser->launchAsync (juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles
                                   | juce::FileBrowserComponent::canSelectMultipleItems,
@@ -2798,13 +2815,18 @@ void MainComponent::chooseAudioToImport()
 
 void MainComponent::importAudio (const juce::StringArray& paths)
 {
-    std::vector<juce::File> sources;
+    std::vector<juce::File> sources, midi;
     for (const auto& path : paths)
-        if (juce::File f (path); f.existsAsFile() && f.hasFileExtension ("wav;aif;aiff;flac;ogg;mp3"))
+        if (juce::File f (path); f.existsAsFile() && f.hasFileExtension ("mid;midi"))
+            midi.push_back (f);
+        else if (f.hasFileExtension ("wav;aif;aiff;flac;ogg;mp3"))
             sources.push_back (f);
+    if (! midi.empty() && ensureProject())
+        importNotes (midi);
     if (sources.empty())
     {
-        setStatus (L"Nenhum arquivo de áudio (WAV, AIFF, FLAC, Ogg ou MP3).", true);
+        if (midi.empty())
+            setStatus (L"Nenhum arquivo de áudio (WAV, AIFF, FLAC, Ogg ou MP3) ou .mid.", true);
         return;
     }
     if (job != nullptr)
@@ -2912,9 +2934,68 @@ void MainComponent::exportTimeline (ExportKind kind)
     const float master = dbToGain (masterDb);
     auto result = std::make_shared<mixexport::Result>();
 
-    startJob (kind == ExportKind::tracks ? L"Exportando as faixas" : L"Exportando a mixagem", [result, snapshot, audio, out, master, kind] (Job& j)
+    // Faixas de notas que soam: os instrumentos delas são emprestados e tocam para arquivos temporários.
+    struct NotesTrack { int track; size_t lent; tl::EffectRenderJob job; };
+    auto lent = std::make_shared<Lent>();
+    auto noteTracks = std::make_shared<std::vector<NotesTrack>>();
+    if (tl::hasMidiClips (snapshot))
     {
-        const auto report = [&j] (float p) { return j.report (p); };
+        if (! transportIdle())
+        {
+            setStatus (L"Pare a reprodução ou a gravação para exportar.", true);
+            return;
+        }
+        if (job != nullptr)
+        {
+            setStatus (L"Aguarde: " + job->label.toLowerCase() + L" em andamento.", true);
+            return;
+        }
+        const bool anySolo = std::any_of (snapshot.tracks.begin(), snapshot.tracks.end(), [] (const tl::Track& t) { return t.solo; });
+        for (int i = 0; i < (int) snapshot.tracks.size(); ++i)
+        {
+            const auto& t = snapshot.tracks[(size_t) i];
+            if (! tl::hasMidiClips (t) || t.mute || (anySolo && ! t.solo))
+                continue;
+            juce::String error = L"sem instrumento.";
+            const auto owned = std::find_if (lent->begin(), lent->end(), [&] (const InstrumentRack::Borrowed& b) { return b.instrumentId == t.instrumentId; });
+            size_t index = (size_t) (owned - lent->begin());
+            if (owned == lent->end())
+            {
+                InstrumentRack::Borrowed b;
+                rack.captureStateOf (projectEditor, t.instrumentId);
+                if (t.instrumentId.isEmpty() || ! rack.borrow (t.instrumentId, true, b, error))
+                {
+                    giveBack (lent);
+                    setStatus (L"As notas da faixa " + t.name + L" não podem ser exportadas: " + error, true);
+                    return;
+                }
+                lent->push_back (std::move (b));
+            }
+            noteTracks->push_back ({ i, index, tl::notesRenderJob (snapshot, i) });
+        }
+    }
+
+    startJob (kind == ExportKind::tracks ? L"Exportando as faixas" : L"Exportando a mixagem", [result, original = snapshot, audio, out, master, kind, lent, noteTracks] (Job& j)
+    {
+        auto snapshot = original;
+        std::vector<std::unique_ptr<juce::TemporaryFile>> rendered;
+        const float notesShare = noteTracks->empty() ? 0.0f : 0.5f;
+        for (size_t n = 0; n < noteTracks->size(); ++n)
+        {
+            auto& one = (*noteTracks)[n];
+            rendered.push_back (std::make_unique<juce::TemporaryFile> (".wav"));
+            one.job.dest = rendered.back()->getFile();
+            const auto r = tl::renderEffects (one.job, (*lent)[one.lent].chain(), [&] (float f)
+            { return j.report (notesShare * ((float) n + f) / (float) noteTracks->size()); });
+            if (! r.ok)
+            {
+                result->error = r.error;
+                result->cancelled = r.cancelled;
+                return;
+            }
+            tl::replaceNotesWithAudio (snapshot.tracks[(size_t) one.track], one.job.dest.getFullPathName(), one.job.timelineStart, r.length);
+        }
+        const auto report = [&j, notesShare] (float p) { return j.report (notesShare + (1.0f - notesShare) * p); };
         if (kind == ExportKind::tracks)
         {
             *result = tl::exportTracks (snapshot, audio, out, report);
@@ -2927,17 +3008,18 @@ void MainComponent::exportTimeline (ExportKind kind)
         }
         // MP3: mixa num WAV temporário e converte.
         const juce::TemporaryFile temp (".wav");
-        *result = tl::exportProject (snapshot, audio, temp.getFile(), master, [&j] (float p) { return j.report (p * 0.6f); });
+        *result = tl::exportProject (snapshot, audio, temp.getFile(), master, [&report] (float p) { return report (p * 0.6f); });
         if (! result->ok)
             return;
         juce::String error;
-        result->ok = tl::encodeMp3 (temp.getFile(), out, error, [&j] (float p) { return j.report (0.6f + p * 0.4f); });
+        result->ok = tl::encodeMp3 (temp.getFile(), out, error, [&report] (float p) { return report (0.6f + p * 0.4f); });
         result->error = error;
         result->cancelled = ! result->ok && error.isEmpty();
         result->file = out;
     },
-    [this, result, kind]
+    [this, result, kind, lent]
     {
+        giveBack (lent);
         const auto& r = *result;
         if (r.ok)
         {
@@ -2964,6 +3046,247 @@ void MainComponent::exportTimeline (ExportKind kind)
     });
 }
 
+// ---------------------------------------------------------------------------
+// Clipes de notas
+// ---------------------------------------------------------------------------
+
+void MainComponent::syncMidiPlan()
+{
+    const auto& p = projectEditor.project();
+    std::vector<tl::Clip> clips;
+    std::vector<int> channels;
+    for (int i = 0; i < (int) p.tracks.size(); ++i)
+        for (const auto& c : p.tracks[(size_t) i].clips)
+            if (c.isMidi())
+            {
+                clips.push_back (c);
+                channels.push_back (i * tl::maxInstruments + tl::trackInstrumentIndex (p, i));
+            }
+    const auto same = [] (const tl::Clip& a, const tl::Clip& b)
+    { return a.notes == b.notes && a.start == b.start && a.offset == b.offset && a.length == b.length; };
+    if (channels == sequencedChannels && std::equal (clips.begin(), clips.end(), sequencedClips.begin(), sequencedClips.end(), same))
+        return;   // mexer num volume não solta as notas que estão soando
+    sequencedClips = std::move (clips);
+    sequencedChannels = std::move (channels);
+    engine.setMidiPlan (tl::makeMidiPlan (p));
+}
+
+std::unique_ptr<NoteEditor> MainComponent::createNoteEditor (const juce::String& wanted)
+{
+    const auto& p = projectEditor.project();
+    juce::String target;
+    const tl::Instrument* inst = nullptr;
+    for (const auto& t : p.tracks)
+        for (const auto& c : t.clips)
+            if (c.isMidi() && target.isEmpty() && (wanted.isEmpty() || c.id == wanted))
+            {
+                target = c.id;
+                inst = tl::trackInstrument (p, t);
+            }
+    if (target.isEmpty())
+        return nullptr;
+    std::vector<std::pair<int, juce::String>> pieces;
+    if (inst != nullptr && tl::isDrumInstrument (*inst))
+    {
+        const auto kit = rack.catalogFor (inst->plugin.path);   // getPieces() é referência: precisa do dono vivo
+        for (const auto& piece : kit.getPieces())
+            pieces.emplace_back (piece.note, piece.name);
+    }
+    auto view = std::make_unique<NoteEditor> (projectEditor, target, std::move (pieces));
+    view->getPlayhead = [this] { return engine.getPlayhead(); };
+    view->onAudition = [this, id = inst != nullptr ? inst->id : juce::String()] (int note, int velocity, bool on)
+    {
+        const auto& instruments = projectEditor.project().instruments;
+        for (int c = 0; c < (int) instruments.size(); ++c)
+            if (instruments[(size_t) c].id == id)
+                engine.pushTargetedNote (c, note, velocity, on);
+    };
+    return view;
+}
+
+void MainComponent::openNoteEditor (const juce::String& clipId)
+{
+    const auto* clip = tl::findClip (projectEditor.project(), clipId);
+    if (clip == nullptr || ! clip->isMidi())
+        return;
+    auto view = createNoteEditor (clipId);
+    juce::Component::SafePointer<MainComponent> safe (this);
+    const auto close = [safe]
+    {
+        juce::MessageManager::callAsync ([safe]   // fora do callback da própria janela
+        {
+            if (safe != nullptr)
+                safe->noteWindow.reset();
+        });
+    };
+    view->onClipGone = [safe, clipId, close]
+    {
+        // Só se a janela ainda é deste clipe quando a mensagem chegar.
+        juce::MessageManager::callAsync ([safe, clipId]
+        {
+            if (safe == nullptr)
+                return;
+            const auto* c = tl::findClip (safe->projectEditor.project(), clipId);
+            if (c == nullptr || ! c->isMidi())
+                safe->noteWindow.reset();
+        });
+    };
+    view->onOtherKey = [this] (const juce::KeyPress& key)
+    {
+        // Desfazer e os comandos do perfil (tocar, parar...); S e Delete são da timeline, não daqui.
+        const bool history = key.getModifiers().isCommandDown() && juce::String ("ZYzy").containsChar ((juce::juce_wchar) key.getKeyCode());
+        if (history)
+            return timeline->handleShortcut (key);
+        if (key == juce::KeyPress (juce::KeyPress::spaceKey))
+        {
+            togglePlay();
+            return true;
+        }
+        for (const auto& b : profiles.current().keys)
+            if (b.command != Command::none && b.key.isNotEmpty() && juce::KeyPress::createFromDescription (b.key) == key)
+            {
+                if (! profiles.current().globalCommandKeys)
+                    runCommand (b.command);
+                return true;
+            }
+        return false;
+    };
+    noteWindow.reset();
+    noteWindow = std::make_unique<NoteEditorWindow> (std::move (view), L"Notas");
+    noteWindow->onClose = close;
+}
+
+juce::File MainComponent::newAudioFile (const juce::String& stem) const
+{
+    const auto audio = project.audioDir();
+    auto file = audio.getChildFile (stem + ".wav");
+    for (int n = 2; file.exists(); ++n)
+        file = audio.getChildFile (stem + " " + juce::String (n) + ".wav");
+    return file;
+}
+
+void MainComponent::giveBack (const std::shared_ptr<Lent>& lent)
+{
+    for (auto& b : *lent)
+        if (! b.items.empty())
+            rack.giveBack (std::move (b));
+    lent->clear();
+}
+
+void MainComponent::renderNotesToAudio (const juce::String& clipId)
+{
+    if (engine.getTransportState() != TransportState::idle)
+    {
+        setStatus (L"Pare a reprodução ou a gravação antes.", true);
+        return;
+    }
+    if (job != nullptr)
+    {
+        setStatus (L"Aguarde: " + job->label.toLowerCase() + L" em andamento.", true);
+        return;
+    }
+    const auto& p = projectEditor.project();
+    for (int i = 0; i < (int) p.tracks.size(); ++i)
+        for (const auto& c : p.tracks[(size_t) i].clips)
+        {
+            if (c.id != clipId || ! c.isMidi())
+                continue;
+            const auto* inst = tl::trackInstrument (p, p.tracks[(size_t) i]);
+            if (inst == nullptr)
+            {
+                setStatus (L"A faixa está sem instrumento.", true);
+                return;
+            }
+            const auto original = c;
+            rack.captureStateOf (projectEditor, inst->id);
+            juce::String error;
+            auto lent = std::make_shared<Lent> (1);
+            if (! rack.borrow (inst->id, true, lent->front(), error))
+            {
+                setStatus (error, true);
+                return;
+            }
+            auto r = std::make_shared<tl::EffectRenderJob> (tl::notesRenderJob (p, i, original.id));
+            r->dest = newAudioFile ("notas/" + juce::File::createLegalFileName (inst->name));
+            const auto name = r->dest.getRelativePathFrom (project.audioDir()).replaceCharacter ('\\', '/');
+            auto result = std::make_shared<tl::EffectRenderResult>();
+            startJob (L"Transformando em áudio", [result, lent, r] (Job& j)
+            {
+                *result = tl::renderEffects (*r, lent->front().chain(), [&j] (float f) { return j.report (f); });
+            },
+            [this, result, lent, r, original, name]
+            {
+                giveBack (lent);
+                if (! result->ok)
+                {
+                    setStatus (result->cancelled ? juce::String (L"Cancelado.") : result->error, ! result->cancelled);
+                    return;
+                }
+                const bool changed = projectEditor.apply (L"Transformar em áudio", [&] (tl::Project& proj)
+                {
+                    auto* one = tl::findClip (proj, original.id);
+                    if (one == nullptr || one->notes != original.notes || one->offset != original.offset || one->length != original.length)
+                        return false;
+                    one->notes = nullptr;
+                    one->file = name;
+                    one->offset = 0;
+                    one->length = one->fileLength = result->length;
+                    return true;
+                });
+                if (! changed)
+                    r->dest.deleteFile();
+                setStatus (changed ? L"O clipe virou áudio. Ctrl+Z volta as notas." : L"O clipe mudou durante o processamento: nada foi feito.", ! changed);
+            });
+            return;
+        }
+}
+
+void MainComponent::importNotes (const std::vector<juce::File>& files)
+{
+    const auto start = engine.getPlayhead();
+    const auto selected = timeline->getSelectedTrackId();
+    int placed = 0, failed = 0;
+    bool silent = false;
+    projectEditor.apply (L"Importar notas", [&] (tl::Project& p)
+    {
+        for (const auto& file : files)
+        {
+            tl::MidiNotes notes;
+            if (! tl::readMidiAsNotes (file, p.bpm, p.sampleRate, notes))
+            {
+                ++failed;
+                continue;
+            }
+            // Na faixa selecionada, se ela toca notas; senão numa faixa nova com o primeiro instrumento MIDI.
+            const auto isMidi = [] (const tl::Instrument* i) { return i != nullptr && i->input.kind == tl::InputKind::midi; };
+            const auto* target = tl::findTrack (p, selected);
+            juce::String trackId;
+            if (target != nullptr && isMidi (tl::trackInstrument (p, *target)))
+                trackId = selected;
+            else
+            {
+                const auto inst = std::find_if (p.instruments.begin(), p.instruments.end(), [&] (const tl::Instrument& i) { return isMidi (&i); });
+                silent = silent || inst == p.instruments.end();
+                trackId = tl::addTrack (p, inst != p.instruments.end() ? inst->id : juce::String(), file.getFileNameWithoutExtension());
+            }
+            const auto length = tl::notesEnd (notes);
+            if (trackId.isEmpty() || ! tl::placeClip (p, trackId, tl::makeMidiClip (tl::makeNotes (std::move (notes)), start, length)))
+                ++failed;
+            else
+                ++placed;
+        }
+        return placed > 0;
+    });
+    juce::String text;
+    if (placed > 0)
+        text << L"Notas importadas: " << placed << (placed == 1 ? L" arquivo." : L" arquivos.");
+    if (silent && placed > 0)
+        text << L" Escolha um instrumento MIDI na faixa para ouvir.";
+    if (failed > 0)
+        text << L" " << failed << (failed == 1 ? L" arquivo .mid sem notas ou sem lugar." : L" arquivos .mid sem notas ou sem lugar.");
+    setStatus (text.trim(), failed > 0 || silent);
+}
+
 void MainComponent::applyEffectsToClip (const juce::String& clipId, const juce::String& instrumentId)
 {
     if (engine.getTransportState() != TransportState::idle)
@@ -2984,23 +3307,18 @@ void MainComponent::applyEffectsToClip (const juce::String& clipId, const juce::
         return;
 
     juce::String error;
-    auto chain = std::make_shared<tl::EffectChain> (rack.cloneEffects (*inst, error));
-    if (chain->empty())
+    auto lent = std::make_shared<Lent> (1);
+    if (! rack.borrow (instrumentId, false, lent->front(), error))
     {
-        setStatus (error.isNotEmpty() ? error : L"O instrumento " + inst->name + L" não tem efeito ligado.", true);
+        setStatus (error, true);
         return;
     }
 
     tl::EffectRenderJob r;
     r.source = project.audioDir().getChildFile (clip->file);
     const auto base = clip->file.upToLastOccurrenceOf (".", false, false).upToLastOccurrenceOf (" (efeitos", false, false);
-    const auto stem = base.isNotEmpty() ? base : clip->file.upToLastOccurrenceOf (".", false, false);
-    juce::String name;
-    int n = 1;
-    do
-        name = stem + (n == 1 ? juce::String (" (efeitos)") : " (efeitos " + juce::String (n) + ")") + ".wav";
-    while (++n < 10000 && project.audioDir().getChildFile (name).exists());
-    r.dest = project.audioDir().getChildFile (name);
+    r.dest = newAudioFile ((base.isNotEmpty() ? base : clip->file.upToLastOccurrenceOf (".", false, false)) + " (efeitos)");
+    const auto name = r.dest.getRelativePathFrom (project.audioDir()).replaceCharacter ('\\', '/');
     r.offset = clip->offset;
     r.length = clip->length;
     r.timelineStart = clip->start;
@@ -3018,13 +3336,13 @@ void MainComponent::applyEffectsToClip (const juce::String& clipId, const juce::
     auto result = std::make_shared<tl::EffectRenderResult>();
     const auto original = *clip;
     const auto instrumentName = inst->name;
-    startJob (L"Aplicando efeitos", [result, chain, r] (Job& j)
+    startJob (L"Aplicando efeitos", [result, lent, r] (Job& j)
     {
-        *result = tl::renderEffects (r, *chain, [&j] (float f) { return j.report (f); });
+        *result = tl::renderEffects (r, lent->front().chain(), [&j] (float f) { return j.report (f); });
     },
-    [this, result, chain, r, original, name, instrumentName]
+    [this, result, lent, r, original, name, instrumentName]
     {
-        chain->clear();   // plugins morrem na thread de mensagens
+        giveBack (lent);
         if (! result->ok)
         {
             setStatus (result->cancelled ? juce::String (L"Efeitos cancelados.") : result->error, ! result->cancelled);

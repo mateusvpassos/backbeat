@@ -5,6 +5,7 @@
 #include "looper/LooperProject.h"
 
 #include <cstdint>
+#include <memory>
 #include <vector>
 
 namespace bb::tl
@@ -54,6 +55,40 @@ struct Instrument
     bool monitor = false;
 };
 
+// Notas de um clipe, em amostras desde o começo do material (Clip::offset 0). channel 0..15.
+struct MidiNote
+{
+    SamplePos start = 0, length = 0;
+    std::uint8_t note = 60, velocity = 100, channel = 0;
+
+    bool operator== (const MidiNote& o) const
+    {
+        return start == o.start && length == o.length && note == o.note && velocity == o.velocity && channel == o.channel;
+    }
+};
+
+// O resto que o instrumento recebeu (pedal, chimbal, bend, pressão): toca junto, sem edição.
+struct MidiControl
+{
+    SamplePos pos = 0;
+    std::uint8_t data[3] {};
+    std::uint8_t size = 0;
+
+    bool operator== (const MidiControl& o) const
+    {
+        return pos == o.pos && size == o.size && data[0] == o.data[0] && data[1] == o.data[1] && data[2] == o.data[2];
+    }
+};
+
+struct MidiNotes
+{
+    std::vector<MidiNote> notes;         // em ordem de início
+    std::vector<MidiControl> controls;   // em ordem
+};
+
+constexpr SamplePos midiClipMaxLength = (SamplePos) 1 << 40;   // clipe de notas estica à vontade
+
+// Áudio (file) ou notas (notes, tocadas pelo instrumento da faixa; ver MidiClip.h).
 struct Clip
 {
     juce::String id, file;
@@ -61,6 +96,9 @@ struct Clip
     bool missing = false;
     float gainDb = 0;
     SamplePos fadeIn = 0, fadeOut = 0;
+    std::shared_ptr<const MidiNotes> notes;   // imutável e dividido entre cópias (desfazer, colar): editar troca o ponteiro
+
+    bool isMidi() const noexcept { return notes != nullptr; }
 };
 
 // Ajustes antigos (settings.json) que projetos v1/v2 não guardavam: viram o instrumento da faixa Bateria.
@@ -76,6 +114,7 @@ struct Track
     juce::String instrumentId;   // "" = sem origem
     float gainDb = 0, pan = 0;
     bool mute = false, solo = false, armed = false;
+    bool recordNotes = false;    // o take vira clipe de notas (o áudio fica no arquivo)
     std::vector<Clip> clips;
 };
 

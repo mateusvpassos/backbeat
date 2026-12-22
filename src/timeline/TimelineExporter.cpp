@@ -48,7 +48,7 @@ static mixexport::Result exportFrom (const Project& project, const juce::File& a
         for (size_t k = 0; k < t.clips.size(); ++k)
         {
             const auto& c = t.clips[k];
-            if (c.missing || c.length <= 0)
+            if (c.missing || c.isMidi() || c.length <= 0)
                 continue;
             auto& slot = readers[c.file];
             if (slot == nullptr)
@@ -129,7 +129,7 @@ mixexport::Result exportTracks (const Project& project, const juce::File& audioD
     {
         const auto& t = project.tracks[i];
         if (! t.mute && (! anySolo || t.solo) && mixexport::dbToGain (t.gainDb) > 0.0f
-            && std::any_of (t.clips.begin(), t.clips.end(), [] (const Clip& c) { return ! c.missing && c.length > 0; }))
+            && std::any_of (t.clips.begin(), t.clips.end(), [] (const Clip& c) { return ! c.missing && ! c.isMidi() && c.length > 0; }))
             wanted.push_back (i);
     }
     if (wanted.empty())

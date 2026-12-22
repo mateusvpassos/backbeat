@@ -80,7 +80,7 @@ void InstrumentRack::apply()
 {
     // Gravando: o instrumento e os efeitos de um instrumento que continua no mesmo canal ficam como estão (ver setChainLocked).
     auto target = wanted;
-    if (chainLocked)
+    if (frozen())
         for (int c = 0; c < tl::maxInstruments; ++c)
         {
             const auto& ch = channels[(size_t) c];
@@ -212,7 +212,7 @@ void InstrumentRack::apply()
 void InstrumentRack::startLoadingTimer()
 {
     // Um por volta do laço de mensagens (o SSD5 leva segundos). Sem MessageManager (testes): loadAllPending().
-    if (isLoading() && ! chainLocked && juce::MessageManager::getInstanceWithoutCreating() != nullptr && ! isTimerRunning())
+    if (isLoading() && ! frozen() && juce::MessageManager::getInstanceWithoutCreating() != nullptr && ! isTimerRunning())
         startTimer (200);   // dá tempo de a janela (e o texto "Carregando...") aparecer
 }
 
@@ -223,13 +223,13 @@ void InstrumentRack::setChainLocked (bool locked)
     chainLocked = locked;
     if (locked)
         stopTimer();
-    else
+    else if (! frozen())
         apply();   // o que mudou durante a gravação
 }
 
 bool InstrumentRack::loadNext()
 {
-    if (chainLocked)
+    if (frozen())
         return false;
 
     for (int c = 0; c < tl::maxInstruments; ++c)
@@ -279,7 +279,7 @@ void InstrumentRack::loadAllPending()
 void InstrumentRack::timerCallback()
 {
     loadNext();
-    if (isLoading() && ! chainLocked)
+    if (isLoading() && ! frozen())
         startTimer (50);
     else
         stopTimer();
@@ -303,25 +303,69 @@ juce::String InstrumentRack::loadingName() const
     return {};
 }
 
-std::vector<std::unique_ptr<juce::AudioPluginInstance>> InstrumentRack::cloneEffects (const tl::Instrument& inst, juce::String& error) const
+bool InstrumentRack::borrow (const juce::String& instrumentId, bool withInstrument, Borrowed& out, juce::String& error)
 {
-    std::vector<std::unique_ptr<juce::AudioPluginInstance>> chain;
-    for (const auto& fx : inst.effects)
+    const int c = channelOf (instrumentId);
+    if (c < 0 || chainLocked)
     {
-        if (fx.bypass || fx.path.isEmpty())
-            continue;
-        auto plugin = isBuiltinPath (fx.path) ? createBuiltin (fx.path, error)
-                      : factory != nullptr ? factory (juce::File (fx.path), false, error) : nullptr;
-        if (plugin == nullptr)
-        {
-            if (error.isEmpty())
-                error = L"Falha ao abrir " + pluginDisplayName (fx.path);
-            return {};
-        }
-        PluginHost::setStateBase64 (*plugin, fx.stateBase64);
-        chain.push_back (std::move (plugin));
+        error = L"Instrumento indisponível agora.";
+        return false;
     }
-    return chain;
+    auto& ch = channels[(size_t) c];
+    std::vector<int> wantedUnits;
+    for (int u = withInstrument ? 0 : 1; u < unitsPerChannel; ++u)
+    {
+        const auto& unit = ch.units[(size_t) u];
+        if (unit.path.isEmpty() || unit.bypass)
+            continue;
+        if (pluginAt (c, u) == nullptr)
+        {
+            error = unit.error.isNotEmpty() ? unit.error : pluginDisplayName (unit.path) + L" ainda está carregando. Tente de novo em instantes.";
+            return false;
+        }
+        wantedUnits.push_back (u);
+    }
+    if (wantedUnits.empty() || (withInstrument && wantedUnits.front() != 0))
+    {
+        error = withInstrument ? L"O instrumento " + ch.name + L" está sem plugin." : L"O instrumento " + ch.name + L" não tem efeito ligado.";
+        return false;
+    }
+    out.instrumentId = instrumentId;
+    out.items.clear();
+    for (const int u : wantedUnits)
+    {
+        windows.erase (pluginAt (c, u));
+        out.items.push_back ({ indexOfUnit (u), ch.units[(size_t) u].path, putPlugin (c, u, nullptr) });
+    }
+    ++lent;
+    stopTimer();
+    return true;
+}
+
+void InstrumentRack::giveBack (Borrowed b)
+{
+    const int c = channelOf (b.instrumentId);
+    for (auto& item : b.items)
+    {
+        if (item.plugin == nullptr)
+            continue;
+        item.plugin->reset();
+        const int u = unitOfIndex (item.index);
+        if (c >= 0 && channels[(size_t) c].units[(size_t) u].path == item.path && pluginAt (c, u) == nullptr)
+        {
+            channels[(size_t) c].units[(size_t) u].pending = false;
+            putPlugin (c, u, std::move (item.plugin));
+        }
+        else   // o instrumento saiu enquanto isso: o estado fica para o desfazer
+        {
+            liveStates[liveKey (b.instrumentId, item.index, item.path)] = PluginHost::getStateBase64 (*item.plugin);
+            destroyPlugin (std::move (item.plugin));
+        }
+    }
+    lent = juce::jmax (0, lent - 1);
+    if (! frozen())
+        apply();   // o que mudou durante o empréstimo
+    notify();
 }
 
 juce::AudioPluginInstance* InstrumentRack::pluginAt (int c, int unit) const

@@ -151,7 +151,7 @@ public:
     }
 
 private:
-    // Print sem janela: --shot=<png> [--modo=<tocar|instrumentos|gravar|looper|praticar>] [--tamanho=<L>x<A>] [--projeto=<pasta>] [--configuracoes] [--efeito=<eq|compressor|reverb|delay|afinador>]. Monta a tela fora do desktop
+    // Print sem janela: --shot=<png> [--modo=<tocar|instrumentos|gravar|looper|praticar>] [--tamanho=<L>x<A>] [--projeto=<pasta>] [--configuracoes] [--notas] [--efeito=<eq|compressor|reverb|delay|afinador>]. Monta a tela fora do desktop
     // (sem dispositivos), deixa o timer rodar um pouco, salva o PNG e sai. Para conferir o layout.
     void renderShot (const juce::File& png)
     {
@@ -194,6 +194,12 @@ private:
                 std::unique_ptr<juce::AudioProcessorEditor> editor (fx->createEditor());
                 if (editor != nullptr)
                     image = editor->createComponentSnapshot (editor->getLocalBounds(), true, 2.0f);
+            }
+            else if (juce::JUCEApplicationBase::getCommandLineParameterArray().contains ("--notas"))
+            {
+                // --notas: o editor do primeiro clipe de notas do projeto.
+                if (auto notes = shotComponent->createNoteEditor ({}))
+                    image = notes->createComponentSnapshot (notes->getLocalBounds(), true, 1.0f);
             }
             else if (juce::JUCEApplicationBase::getCommandLineParameterArray().contains ("--configuracoes"))
             {

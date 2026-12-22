@@ -27,6 +27,7 @@
 #include "ui/ModeRail.h"
 #include "ui/PluginWindow.h"
 #include "ui/ShellModel.h"
+#include "ui/NoteEditor.h"
 #include "ui/TimelineView.h"
 #include "ui/TransportBar.h"
 #include "util/Settings.h"
@@ -74,6 +75,9 @@ public:
 
     // Abre um projeto (Projeto › Abrir; no --shot, --projeto=<pasta>, só leitura).
     bool openProject (const juce::File& folder);
+
+    // Editor de notas do clipe (vazio = o primeiro clipe de notas do projeto, para o --shot --notas). nullptr = não há.
+    std::unique_ptr<NoteEditor> createNoteEditor (const juce::String& clipId);
 
     // Conteúdo do diálogo Configurações de áudio (engrenagem); também usado pelo --shot --configuracoes.
     std::unique_ptr<juce::Component> createAudioSettingsPanel();
@@ -148,6 +152,14 @@ private:
     enum class ExportKind { wav, mp3, tracks };
     void showExportMenu();
     void exportTimeline (ExportKind);
+    void syncMidiPlan();                                  // clipes de notas -> motor, só se mudaram
+    void openNoteEditor (const juce::String& clipId);
+    void renderNotesToAudio (const juce::String& clipId);
+    void importNotes (const std::vector<juce::File>&);
+    juce::File newAudioFile (const juce::String& stem) const;   // nome livre na pasta audio/
+    // Plugins emprestados do rack durante um processamento: devolvidos ao terminar (ou cancelar).
+    using Lent = std::vector<InstrumentRack::Borrowed>;
+    void giveBack (const std::shared_ptr<Lent>&);
     void applyEffectsToClip (const juce::String& clipId, const juce::String& instrumentId);   // arquivo novo; desfazer volta
 
     // Metrônomo, contagem e exportação (F6)
@@ -233,6 +245,9 @@ private:
     bool rackWasLoading = false;
     MappingContext mappingContext { profiles, catalog, engine, [this] { chooseKitFile(); } };
     std::unique_ptr<MappingWindow> mappingWindow;
+    std::unique_ptr<NoteEditorWindow> noteWindow;   // editor de notas de um clipe
+    std::vector<tl::Clip> sequencedClips;           // o que o motor já tem (syncMidiPlan)
+    std::vector<int> sequencedChannels;
     GlobalHotkeys hotkeys;
     std::map<int, int> heldKeys;  // keyCode → nota tocando (teclado do PC)
     juce::StringArray hotkeyFailures;

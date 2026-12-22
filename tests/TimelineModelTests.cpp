@@ -313,7 +313,7 @@ public:
             expect (fromVar (bad, q, err), err);
             expect (q.tracks[1].instrumentId.isEmpty() && ! q.tracks[1].armed, "id desconhecido -> sem origem");
 
-            bad.getDynamicObject()->setProperty ("versao", 5);
+            bad.getDynamicObject()->setProperty ("versao", 6);
             expect (! fromVar (bad, q, err));
             expect (err.isNotEmpty());
         }

@@ -749,7 +749,8 @@ public:
             expectEquals (parsed.loops[0].legacySourceTrackId, rig.trackId);
             expectEquals (parsed.loops[1].sourceInstrumentId, juce::String ("abc"));
             expect (looper::toVar (parsed).toString().isNotEmpty());
-            const auto* written = looper::toVar (parsed)["loops"][0].getDynamicObject();
+            const auto json = looper::toVar (parsed);   // dono do objeto abaixo
+            const auto* written = json["loops"][0].getDynamicObject();
             expect (written != nullptr && ! written->hasProperty ("faixa"), "a chave antiga não é gravada de volta");
 
             rig.editor.setLooper (parsed);

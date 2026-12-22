@@ -97,9 +97,27 @@ public:
     MappingTable mappingFor (const juce::String& instrumentId) const;
     void profilesChanged() { tableCache.clear(); }
 
-    // Cópia dos efeitos ligados do instrumento (instâncias novas com o estado do projeto), para processar áudio já
-    // gravado. Falha em qualquer um = vazio + erro. Chame captureStateOf antes. Thread de mensagens.
-    std::vector<std::unique_ptr<juce::AudioPluginInstance>> cloneEffects (const tl::Instrument&, juce::String& error) const;
+    // Empresta os plugins do instrumento (já abertos e com as amostras carregadas) para processar fora do tempo real:
+    // o canal fica mudo e o rack congelado até giveBack(). Chame captureStateOf antes. Fecha as janelas deles.
+    // false + error: carregando, com erro ou nada para emprestar. withInstrument = plugin de instrumento + efeitos
+    // ligados; senão só os efeitos.
+    struct Borrowed
+    {
+        struct Item { int index = -1; juce::String path; std::unique_ptr<juce::AudioPluginInstance> plugin; };
+        juce::String instrumentId;
+        std::vector<Item> items;   // na ordem da cadeia
+
+        std::vector<juce::AudioPluginInstance*> chain() const
+        {
+            std::vector<juce::AudioPluginInstance*> out;
+            for (const auto& i : items)
+                out.push_back (i.plugin.get());
+            return out;
+        }
+    };
+    bool borrow (const juce::String& instrumentId, bool withInstrument, Borrowed&, juce::String& error);
+    void giveBack (Borrowed);
+    bool isLending() const { return lent > 0; }
 
     void unloadAll();
     // Esquece os estados ao vivo guardados (trocar de projeto: ids de instrumento de outro projeto não valem mais).
@@ -158,6 +176,8 @@ private:
     std::array<Channel, tl::maxInstruments> channels;
     std::array<Wanted, tl::maxInstruments> wanted;      // último sync (reaplicado ao destravar a cadeia)
     bool chainLocked = false;
+    int lent = 0;                 // instrumentos emprestados (borrow)
+    bool frozen() const { return chainLocked || lent > 0; }
     std::map<const juce::AudioPluginInstance*, std::unique_ptr<PluginWindow>> windows;
     std::map<juce::String, PluginKind> kinds;           // caminho -> tipo, aprendido ao carregar
     DrumCatalog ssd5Catalog = DrumCatalog::builtInSsd5();

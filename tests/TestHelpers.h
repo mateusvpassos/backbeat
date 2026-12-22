@@ -131,4 +131,71 @@ private:
     size_t writePos = 0;
 };
 
+// Instrumento falso: soma das forças (velocity/127) das notas seguradas, atrasada `latency` amostras (que ele informa).
+class GateSynth final : public juce::AudioPluginInstance
+{
+public:
+    explicit GateSynth (int latencySamples = 0)
+        : juce::AudioPluginInstance (BusesProperties().withOutput ("Saida", juce::AudioChannelSet::stereo(), true)),
+          delay ((size_t) latencySamples, 0.0f)
+    {
+        setLatencySamples (latencySamples);
+    }
+
+    void fillInPluginDescription (juce::PluginDescription& d) const override { d.name = "Portao"; d.isInstrument = true; }
+    const juce::String getName() const override { return "Portao"; }
+    void prepareToPlay (double, int) override {}
+    void releaseResources() override {}
+
+    void processBlock (juce::AudioBuffer<float>& buffer, juce::MidiBuffer& midi) override
+    {
+        auto it = midi.cbegin();
+        for (int i = 0; i < buffer.getNumSamples(); ++i)
+        {
+            for (; it != midi.cend() && (*it).samplePosition <= i; ++it)
+            {
+                const auto m = (*it).getMessage();
+                if (m.isNoteOn())
+                    held[m.getNoteNumber()] = m.getFloatVelocity();
+                else if (m.isNoteOff())
+                    held[m.getNoteNumber()] = 0.0f;
+                else if (m.isAllNotesOff() || m.isAllSoundOff())
+                    std::fill (std::begin (held), std::end (held), 0.0f);
+                else if (m.isController())
+                    controllers[m.getControllerNumber()] = m.getControllerValue();
+            }
+            float v = 0.0f;
+            for (const float h : held)
+                v += h;
+            if (! delay.empty())
+            {
+                std::swap (v, delay[pos]);
+                pos = (pos + 1) % delay.size();
+            }
+            for (int ch = 0; ch < buffer.getNumChannels(); ++ch)
+                buffer.setSample (ch, i, v);
+        }
+    }
+
+    double getTailLengthSeconds() const override { return 0.0; }
+    bool acceptsMidi() const override { return true; }
+    bool producesMidi() const override { return false; }
+    juce::AudioProcessorEditor* createEditor() override { return nullptr; }
+    bool hasEditor() const override { return false; }
+    int getNumPrograms() override { return 1; }
+    int getCurrentProgram() override { return 0; }
+    void setCurrentProgram (int) override {}
+    const juce::String getProgramName (int) override { return {}; }
+    void changeProgramName (int, const juce::String&) override {}
+    void getStateInformation (juce::MemoryBlock&) override {}
+    void setStateInformation (const void*, int) override {}
+
+    float held[128] {};
+    int controllers[128] {};
+
+private:
+    std::vector<float> delay;
+    size_t pos = 0;
+};
+
 } // namespace bb::testing

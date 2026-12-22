@@ -16,7 +16,7 @@ PlaybackPlan makePlan (const tl::Project& project, const juce::File& audioDir)
     {
         const auto& clips = project.tracks[(size_t) i].clips;
         for (size_t k = 0; k < clips.size(); ++k)
-            if (! clips[k].missing)
+            if (! clips[k].missing && ! clips[k].isMidi())   // notas: o motor toca pelo instrumento
             {
                 const auto s = tl::soundingClip (clips, k, project.sampleRate);
                 p.slots[(size_t) i].push_back ({ audioDir.getChildFile (clips[k].file), s.start, s.offset, s.length, s.envelope });

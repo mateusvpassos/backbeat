@@ -5,6 +5,9 @@ Mudanças de cada versão do Backbeat. Formato baseado em [Keep a Changelog](htt
 ## [Não lançado]
 
 ### Adicionado
+- **Clipes de notas (MIDI):** a faixa toca as notas pelo instrumento, então dá para corrigir o que foi tocado e trocar de som depois. Duplo clique no vazio de uma faixa MIDI cria um clipe; no menu ⋯ da faixa, **Gravar como notas** faz os próximos takes virarem notas; num take já gravado, botão direito › **Transformar em notas**. Arquivos `.mid` entram pelo Importar áudio ou arrastando.
+- **Editor de notas:** duplo clique no clipe. Piano ou as peças da bateria, criar, mover, esticar, apagar, duplicar (`Ctrl+D`), força embaixo, grade de 1/4 a 1/32 com tercinas, **Quantizar** e **Quantizar 50%**. Tudo com `Ctrl+Z`, e a mudança soa na hora.
+- **Transformar em áudio** (botão direito no clipe de notas) e exportação das notas junto com o resto, em WAV, MP3 e faixas separadas.
 - **Efeitos do Backbeat:** EQ, Compressor, Reverb, Delay (livre ou no andamento do projeto) e Afinador, no botão **Efeito** de cada instrumento, sem precisar de VST3.
 - **Pan** em cada faixa e em cada instrumento (duplo clique: centro).
 - **Vários clipes de uma vez:** `Ctrl`+clique ou arrastar um retângulo no vazio seleciona; mover, dividir, apagar, volume e normalizar valem para todos. `Ctrl+C`, `Ctrl+X`, `Ctrl+V` (no cursor, na faixa selecionada), `Ctrl+D` (duplica em seguida) e `Ctrl+A`.
