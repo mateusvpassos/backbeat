@@ -1,0 +1,66 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_call:   # o release.yml usa este mesmo build
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - name: JUCE (cache)
+        uses: actions/cache@v4
+        with:
+          path: external/JUCE
+          key: juce-8.0.15
+          enableCrossOsArchive: false
+      - name: JUCE
+        shell: bash
+        run: '[ -f external/JUCE/CMakeLists.txt ] || git clone --depth 1 --branch 8.0.15 https://github.com/juce-framework/JUCE.git external/JUCE'
+      - name: Compilar e testar
+        shell: pwsh
+        run: ./scripts/build.ps1 -Test
+      - name: Instalador
+        shell: pwsh
+        run: |
+          $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+          if (-not (Test-Path $iscc)) { choco install innosetup --version 6.7.1 -y --no-progress; if ($LASTEXITCODE) { choco install innosetup -y --no-progress } }
+          $versao = [regex]::Match((Get-Content CMakeLists.txt -Raw), 'project\(Backbeat VERSION ([\d.]+)').Groups[1].Value
+          & $iscc /Q "/DVersao=$versao" installer\backbeat.iss
+          if ($LASTEXITCODE) { throw 'Falha no instalador.' }
+          Get-ChildItem out
+      - name: Instalar, abrir sem janela e desinstalar
+        shell: pwsh
+        run: |
+          $setup = (Get-ChildItem out\*.exe)[0].FullName
+          $p = Start-Process $setup '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART' -Wait -PassThru
+          if ($p.ExitCode) { throw "Instalador saiu com $($p.ExitCode)." }
+          $app = "$env:LOCALAPPDATA\Programs\Backbeat Studio"
+          foreach ($f in 'Backbeat Studio.exe', 'samples', 'songs', 'LICENSE', 'THIRD-PARTY-NOTICES.md') { if (-not (Test-Path "$app\$f")) { throw "Faltou $f." } }
+          if (-not (Test-Path "$env:APPDATA\Microsoft\Windows\Start Menu\Programs\Backbeat Studio.lnk")) { throw 'Faltou o atalho.' }
+          $env:BACKBEAT_DATA = "$env:RUNNER_TEMP\dados"
+          $p = Start-Process "$app\Backbeat Studio.exe" "--shot=$env:RUNNER_TEMP\tela.png --modo=gravar" -PassThru
+          if (-not $p.WaitForExit(60000)) { $p.Kill(); throw 'O app não terminou.' }
+          if (-not (Test-Path "$env:RUNNER_TEMP\tela.png")) { throw 'O app instalado não abriu.' }
+          $p = Start-Process "$app\unins000.exe" '/VERYSILENT /SUPPRESSMSGBOXES' -Wait -PassThru
+          Start-Sleep 3
+          if (Test-Path "$app\Backbeat Studio.exe") { throw 'A desinstalação deixou o programa.' }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: instalador
+          path: out/*.exe
+          if-no-files-found: error
+          retention-days: 14
+      - name: Logs dos testes
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: testes
+          path: build/testes-*.log

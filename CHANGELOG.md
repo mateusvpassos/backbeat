@@ -4,6 +4,10 @@ Mudanças de cada versão do Backbeat. Formato baseado em [Keep a Changelog](htt
 
 ## [Não lançado]
 
+## [2.0.0] - 2026-12-22
+
+O Backbeat virou **Backbeat Studio**: de gravador de bateria a estúdio completo, com instrumentos do projeto, Tocar, Gravar com timeline, Looper e Praticar num app só. Primeira versão com instalador.
+
 ### Adicionado
 - **Clipes de notas (MIDI):** a faixa toca as notas pelo instrumento, então dá para corrigir o que foi tocado e trocar de som depois. Duplo clique no vazio de uma faixa MIDI cria um clipe; no menu ⋯ da faixa, **Gravar como notas** faz os próximos takes virarem notas; num take já gravado, botão direito › **Transformar em notas**. Arquivos `.mid` entram pelo Importar áudio ou arrastando.
 - **Editor de notas:** duplo clique no clipe. Piano ou as peças da bateria, criar, mover, esticar, apagar, duplicar (`Ctrl+D`), força embaixo, grade de 1/4 a 1/32 com tercinas, **Quantizar** e **Quantizar 50%**. Tudo com `Ctrl+Z`, e a mudança soa na hora.
@@ -49,7 +53,7 @@ Mudanças de cada versão do Backbeat. Formato baseado em [Keep a Changelog](htt
 - **Looper (`Ctrl+4`):** até 12 loops sobrepostos que gravam o sinal ao vivo de um instrumento (depois dos efeitos; o instrumento MIDI recebe notas mesmo sem armar ou ouvir). Primeiro loop com **sincronizar** (compassos inteiros do BPM) ou **compassos** (fecha sozinho), **contagem** e **esperar som** com limiar (começa 30 ms antes do pico; `looper.esperarSom` e `looper.limiarDb` nas configurações); demais loops armam e fecham sozinhos em 1×, 2×, 4× ou 8× do mestre; **overdub** em camadas com desfazer/refazer; **aparar** todos os loops de uma vez; volume e mudo por loop e volume geral; limpar e remover com confirmação. **→ Timeline** e **Tudo para a timeline** mandam a soma das camadas para uma faixa nova (4 clipes seguidos a partir do cursor, um passo de desfazer). Teclas: `Espaço`, `1`-`9`, `Shift+1`-`9`, `Ctrl+Z`/`Ctrl+Y`, `Enter`/`Esc`. Substitui o looper do Riff. Salvo na chave `looper` do `projeto.json` e em `audio\looper\*.wav` (float 32). Modo captura: `--shot --modo=looper`.
 - **Ordem dos instrumentos:** ↑/↓ no cartão ("Mover instrumento", com desfazer); os plugins trocam de canal sem recarregar. Remover um instrumento também avisa os loops que o usam.
 - O metrônomo segue o relógio do looper quando a timeline está parada (com contagem antes do primeiro loop).
-- Ainda não: looper MIDI do Overtone, cenas, step sequencer, piano roll, editor de sons, arpejador, trava de escala, clock MIDI e efeitos nos clipes das faixas.
+- Ainda não: looper MIDI do Overtone, cenas, step sequencer, editor de sons, arpejador, trava de escala e clock MIDI.
 
 ### Alterado
 - Menu de entrada: "Entrada de áudio (microfone, interface)" mostra o dispositivo de entrada atual e tem **Escolher microfone ou interface...**, que abre as configurações de áudio.
@@ -93,5 +97,6 @@ Versão de uso pessoal, publicada como código aberto em 2026-11-11.
 - Metrônomo, contagem antes de gravar e exportação da mixagem.
 - Tela **Sobre** com versão, atalhos e licenças.
 
-[Não lançado]: https://github.com/mateusvpassos/backbeat/compare/v1.0.0...HEAD
+[Não lançado]: https://github.com/mateusvpassos/backbeat/compare/v2.0.0...HEAD
+[2.0.0]: https://github.com/mateusvpassos/backbeat/releases/tag/v2.0.0
 [1.0.0]: https://github.com/mateusvpassos/backbeat/commits/main

@@ -6,10 +6,14 @@ C++20 / JUCE 8 / CMake. Interface em português do Brasil.
 
 *Practice and recording host for Windows: project instruments (MIDI input + any VST3 + an effects chain, e.g. e-drums into a drum plugin) over ASIO, per-process browser audio capture, sample-accurate multitrack takes. The interface is in Brazilian Portuguese.*
 
+## Baixar
+
+[**Instalador da última versão**](https://github.com/mateusvpassos/backbeat/releases/latest) (Windows 64 bits, sem administrador). Ele não é assinado: no aviso do SmartScreen, clique em **Mais informações → Executar assim mesmo**. Seus projetos e ajustes ficam ao atualizar ou desinstalar.
+
 ## Requisitos
 
 - Windows 10 2004 ou mais novo (a captura por processo usa o loopback do WASAPI dessa versão)
-- Interface de áudio com driver **ASIO**
+- Interface de áudio com driver **ASIO** (recomendado; sem ela, o app usa a saída do Windows, com mais atraso)
 - Bateria eletrônica ou teclado com saída MIDI (USB), ou só o teclado do PC
 - Opcional: um plugin **VST3** de instrumento, por exemplo de bateria (o SSD5 não acompanha o Backbeat). O Backbeat já traz dois instrumentos próprios, **Sons Backbeat** e **Bateria Backbeat**
 

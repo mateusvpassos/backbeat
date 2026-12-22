@@ -1,0 +1,51 @@
+name: Release
+
+# 1. CHANGELOG.md: mova o "Não lançado" para "## [2.1.0] - AAAA-MM-DD"
+# 2. CMakeLists.txt: project(Backbeat VERSION 2.1.0 ...)
+# 3. git tag v2.1.0 && git push origin v2.1.0
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: read
+
+jobs:
+  versao:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Tag, CMakeLists.txt e CHANGELOG batem
+        run: |
+          VERSAO="${GITHUB_REF_NAME#v}"
+          grep -q "project(Backbeat VERSION $VERSAO " CMakeLists.txt || { echo "::error::CMakeLists.txt não está em $VERSAO"; exit 1; }
+          [ -n "$(bash scripts/release-notes.sh "$VERSAO")" ] || { echo "::error::CHANGELOG.md não tem a seção [$VERSAO]"; exit 1; }
+
+  build:
+    needs: versao
+    uses: ./.github/workflows/ci.yml
+
+  release:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: instalador
+      - name: GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          VERSAO="${GITHUB_REF_NAME#v}"
+          EXE="Backbeat-Studio-Setup-$VERSAO.exe"
+          {
+            bash scripts/release-notes.sh "$VERSAO"
+            echo
+            echo "O instalador não é assinado: no aviso do SmartScreen, clique em **Mais informações → Executar assim mesmo**. Não precisa de administrador."
+            echo
+            echo "SHA-256 \`$EXE\`: \`$(sha256sum "$EXE" | cut -d' ' -f1)\`"
+          } > notas.md
+          gh release create "$GITHUB_REF_NAME" --title "Backbeat Studio $VERSAO" --notes-file notas.md "$EXE"
