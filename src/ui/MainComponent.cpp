@@ -8,6 +8,7 @@
 #include "ui/AboutWindow.h"
 #include "ui/LooperModel.h"
 #include "timeline/AudioImporter.h"
+#include "timeline/Mp3Encoder.h"
 #include "timeline/TimelineExporter.h"
 #include "instruments/SonsInstrument.h"
 #include "instruments/SynthPresets.h"
@@ -137,7 +138,7 @@ MainComponent::MainComponent (bool previewOnly)
     // Compasso, Tap e volume do clique moram no menu do botão Metrônomo (showMetronomeSettings).
     styleCaption (signatureLabel, "Compasso");
     styleCaption (metronomeVolumeLabel, "Volume do clique");
-    exportButton.setTooltip (L"Junta as faixas da timeline em mixagem.wav na pasta do projeto (volume, mudo e solo das faixas)");
+    exportButton.setTooltip (L"Exportar a mixagem (WAV ou MP3) ou uma faixa por arquivo, na pasta do projeto");
     aboutButton.getProperties().set ("variant", "ghost");
     aboutButton.setButtonText ({});
     aboutButton.setTooltip (L"Sobre o Backbeat Studio");
@@ -187,7 +188,7 @@ MainComponent::MainComponent (bool previewOnly)
             setStatus (L"A faixa armada entra na próxima gravação.");
     };
 
-    exportButton.onClick       = [this] { exportTimeline(); };
+    exportButton.onClick       = [this] { showExportMenu(); };
     aboutButton.onClick        = [this] { showAbout(); };
     outputCombo.onChange = [this]
     {
@@ -2884,7 +2885,21 @@ void MainComponent::importAudio (const juce::StringArray& paths)
     });
 }
 
-void MainComponent::exportTimeline()
+void MainComponent::showExportMenu()
+{
+    juce::PopupMenu menu;
+    menu.addItem (1, L"Mixagem em WAV");
+    menu.addItem (2, L"Mixagem em MP3 (320 kbps)");
+    menu.addItem (3, L"Uma faixa por arquivo (WAV)");
+    juce::Component::SafePointer<MainComponent> safe (this);
+    menu.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (&exportButton), [safe] (int id)
+    {
+        if (safe != nullptr && id > 0)
+            safe->exportTimeline (id == 2 ? ExportKind::mp3 : id == 3 ? ExportKind::tracks : ExportKind::wav);
+    });
+}
+
+void MainComponent::exportTimeline (ExportKind kind)
 {
     if (! project.isOpen())
     {
@@ -2893,20 +2908,40 @@ void MainComponent::exportTimeline()
     }
     const auto snapshot = projectEditor.project();
     const auto audio = project.audioDir();
-    const auto out = project.folder().getChildFile ("mixagem.wav");
+    const auto out = project.folder().getChildFile (kind == ExportKind::tracks ? "faixas" : kind == ExportKind::mp3 ? "mixagem.mp3" : "mixagem.wav");
     const float master = dbToGain (masterDb);
     auto result = std::make_shared<mixexport::Result>();
 
-    startJob (L"Exportando a mixagem", [result, snapshot, audio, out, master] (Job& j)
+    startJob (kind == ExportKind::tracks ? L"Exportando as faixas" : L"Exportando a mixagem", [result, snapshot, audio, out, master, kind] (Job& j)
     {
-        *result = tl::exportProject (snapshot, audio, out, master, [&j] (float p) { return j.report (p); });
+        const auto report = [&j] (float p) { return j.report (p); };
+        if (kind == ExportKind::tracks)
+        {
+            *result = tl::exportTracks (snapshot, audio, out, report);
+            return;
+        }
+        if (kind == ExportKind::wav)
+        {
+            *result = tl::exportProject (snapshot, audio, out, master, report);
+            return;
+        }
+        // MP3: mixa num WAV temporário e converte.
+        const juce::TemporaryFile temp (".wav");
+        *result = tl::exportProject (snapshot, audio, temp.getFile(), master, [&j] (float p) { return j.report (p * 0.6f); });
+        if (! result->ok)
+            return;
+        juce::String error;
+        result->ok = tl::encodeMp3 (temp.getFile(), out, error, [&j] (float p) { return j.report (0.6f + p * 0.4f); });
+        result->error = error;
+        result->cancelled = ! result->ok && error.isEmpty();
+        result->file = out;
     },
-    [this, result]
+    [this, result, kind]
     {
         const auto& r = *result;
         if (r.ok)
         {
-            juce::String text = L"Mixagem exportada: " + r.file.getFileName() + " ("
+            juce::String text = (kind == ExportKind::tracks ? L"Faixas exportadas na pasta " : L"Mixagem exportada: ") + r.file.getFileName() + " ("
                               + juce::String (r.tracksUsed) + (r.tracksUsed == 1 ? " faixa, " : " faixas, ")
                               + juce::String (r.seconds, 1).replaceCharacter ('.', ',') + " s)";
             if (r.appliedGain < 1.0f)

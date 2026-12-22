@@ -31,6 +31,13 @@ TimelineView::Hit TimelineView::hitClip (juce::Point<int> pos, juce::String& cli
         if (! r.contains (pos.toFloat()))
             continue;
         clipId = c.id;
+        if (isSelected (c.id) && r.getWidth() >= 60.0f && std::abs ((float) pos.y - r.getY() - 7.0f) <= 7.0f)
+        {
+            if (std::abs ((float) pos.x - fadeHandleX (c, r, false)) <= 6.0f)
+                return Hit::fadeInHandle;
+            if (std::abs ((float) pos.x - fadeHandleX (c, r, true)) <= 6.0f)
+                return Hit::fadeOutHandle;
+        }
         const float edge = juce::jmin (edgeWidth, r.getWidth() / 3.0f);
         if ((float) pos.x - r.getX() < edge)
             return Hit::startEdge;
@@ -49,7 +56,9 @@ void TimelineView::mouseMove (const juce::MouseEvent& e)
     if (audioDir != juce::File() && e.y >= rulerHeight)
     {
         const auto hit = hitClip (e.getPosition(), id, ti);
-        if (hit == Hit::startEdge || hit == Hit::endEdge)
+        if (hit == Hit::fadeInHandle || hit == Hit::fadeOutHandle)
+            wanted = juce::MouseCursor::PointingHandCursor;
+        else if (hit == Hit::startEdge || hit == Hit::endEdge)
             wanted = juce::MouseCursor::LeftRightResizeCursor;
         else if (hit == Hit::body)
             wanted = juce::MouseCursor::DraggingHandCursor;
@@ -76,7 +85,10 @@ void TimelineView::mouseDown (const juce::MouseEvent& e)
         int row = -1;
         if (hitClip (e.getPosition(), clicked, row) != Hit::none)
         {
-            selectedClipId = clicked;
+            if (isSelected (clicked))
+                selectedClipId = clicked;
+            else
+                selectOnly (clicked);
             selectedTrackId = editor.project().tracks[(size_t) row].id;
             syncHeaders();
             dirty = true;
@@ -100,19 +112,29 @@ void TimelineView::mouseDown (const juce::MouseEvent& e)
     const auto hit = hitClip (e.getPosition(), id, ti);
     if (hit == Hit::none)
     {
-        // Lugar vazio: tira a seleção do clipe, seleciona a faixa e põe o cursor ali.
-        selectedClipId = {};
+        // Lugar vazio: arrastar desenha um retângulo que seleciona; só clicar põe o cursor ali (mouseUp).
+        marqueeBase = e.mods.isCommandDown() ? selection : std::vector<juce::String>();
+        setSelection (marqueeBase);
         selectedTrackId = ti >= 0 ? p.tracks[(size_t) ti].id : juce::String();
         syncHeaders();
-        dirty = true;
-        if (onSeek)
-            onSeek (juce::jmax ((tl::SamplePos) 0, xToSample ((float) e.x)));
+        drag = Drag::pendingMarquee;
+        return;
+    }
+
+    if (e.mods.isCommandDown())
+    {
+        toggleSelected (id);
+        selectedTrackId = p.tracks[(size_t) ti].id;
+        syncHeaders();
         return;
     }
 
     const auto& clip = *std::find_if (p.tracks[(size_t) ti].clips.begin(), p.tracks[(size_t) ti].clips.end(),
                                       [&id] (const tl::Clip& c) { return c.id == id; });
-    selectedClipId = id;
+    if (isSelected (id))
+        selectedClipId = id;   // já na seleção: arrastar leva todos
+    else
+        selectOnly (id);
     selectedTrackId = p.tracks[(size_t) ti].id;
     syncHeaders();
 
@@ -122,7 +144,12 @@ void TimelineView::mouseDown (const juce::MouseEvent& e)
     dragSampleOrigin = xToSample ((float) e.x);
     previewStart = clip.start;
     previewEnd = clip.start + clip.length;
-    drag = hit == Hit::startEdge ? Drag::trimStart : hit == Hit::endEdge ? Drag::trimEnd : Drag::pendingClip;
+    drag = hit == Hit::fadeInHandle ? Drag::fadeIn : hit == Hit::fadeOutHandle ? Drag::fadeOut
+         : hit == Hit::startEdge ? Drag::trimStart : hit == Hit::endEdge ? Drag::trimEnd : Drag::pendingClip;
+    if (drag == Drag::fadeIn)
+        previewStart = clip.start + clip.fadeIn;
+    if (drag == Drag::fadeOut)
+        previewEnd = clip.start + clip.length - clip.fadeOut;
     dirty = true;
 }
 
@@ -145,25 +172,35 @@ void TimelineView::showRulerMenu()
     });
 }
 
-void TimelineView::normalizeClip (const juce::String& clipId)
+void TimelineView::normalizeSelection()
 {
-    const auto* c = tl::findClip (editor.project(), clipId);
-    const auto* pk = c != nullptr && ! c->missing ? peaks.get (audioDir.getChildFile (c->file)) : nullptr;
-    if (pk == nullptr || pk->max.empty())
+    std::vector<std::pair<juce::String, float>> gains;
+    bool waiting = false;
+    for (const auto& id : selection)
+    {
+        const auto* c = tl::findClip (editor.project(), id);
+        if (c == nullptr || c->missing)
+            continue;
+        const auto* pk = peaks.get (audioDir.getChildFile (c->file));
+        waiting = waiting || pk == nullptr;
+        if (pk == nullptr || pk->max.empty())
+            continue;
+        if (const float peak = tl::peakInRange (*pk, c->offset, c->length); peak > 1.0e-5f)
+            gains.emplace_back (id, -1.0f - juce::Decibels::gainToDecibels (peak));
+    }
+    if (waiting || gains.empty())
     {
         if (onStatus)
-            onStatus (L"Ainda lendo o áudio deste clipe. Tente de novo em instantes.");
+            onStatus (waiting ? L"Ainda lendo o áudio. Tente de novo em instantes." : L"Nada para normalizar: o trecho está em silêncio.");
         return;
     }
-    const float peak = tl::peakInRange (*pk, c->offset, c->length);
-    if (peak < 1.0e-5f)
+    editor.apply (L"Normalizar", [&] (tl::Project& p)
     {
-        if (onStatus)
-            onStatus (L"Este clipe está em silêncio.");
-        return;
-    }
-    const float db = -1.0f - juce::Decibels::gainToDecibels (peak);
-    editor.apply (L"Normalizar", [&] (tl::Project& p) { return tl::setClipGain (p, clipId, db); });
+        bool any = false;
+        for (const auto& [id, db] : gains)
+            any = tl::setClipGain (p, id, db) || any;
+        return any;
+    });
 }
 
 void TimelineView::showClipMenu (const juce::String& clipId)
@@ -172,7 +209,7 @@ void TimelineView::showClipMenu (const juce::String& clipId)
     const auto* c = tl::findClip (p, clipId);
     if (c == nullptr)
         return;
-    enum { normalize = 1, louder, quieter, resetGain, split, remove, effectsBase = 100 };
+    enum { normalize = 1, louder, quieter, resetGain, split, remove, copy, duplicate, noFades, effectsBase = 100 };
     juce::PopupMenu menu;
     menu.addItem (normalize, L"Normalizar volume (pico em -1 dB)", ! c->missing);
     menu.addItem (louder, L"Aumentar 3 dB");
@@ -191,6 +228,9 @@ void TimelineView::showClipMenu (const juce::String& clipId)
         effects.addItem (-1, L"Nenhum instrumento com efeito (tela Instrumentos)", false);
     menu.addSubMenu (L"Aplicar efeitos de", effects, ! c->missing && ! editLocked);
     menu.addSeparator();
+    menu.addItem (copy, L"Copiar (Ctrl+C)");
+    menu.addItem (duplicate, L"Duplicar em seguida (Ctrl+D)");
+    menu.addItem (noFades, L"Tirar os fades", c->fadeIn > 0 || c->fadeOut > 0);
     menu.addItem (split, L"Dividir no cursor (S)");
     menu.addItem (remove, L"Apagar (Delete)");
 
@@ -203,14 +243,28 @@ void TimelineView::showClipMenu (const juce::String& clipId)
         const auto* clip = tl::findClip (ed.project(), clipId);
         if (clip == nullptr)
             return;
-        const float gain = clip->gainDb;
-        const auto setGain = [&] (float db) { ed.apply (L"Volume do clipe", [&] (tl::Project& proj) { return tl::setClipGain (proj, clipId, db); }); };
+        const auto chosen = safe->selection;   // volume e fades valem para todos os selecionados
+        const auto toAll = [&] (const juce::String& action, const std::function<bool (tl::Project&, const tl::Clip&)>& change)
+        {
+            ed.apply (action, [&] (tl::Project& proj)
+            {
+                bool any = false;
+                for (const auto& one : chosen)
+                    if (const auto* c = tl::findClip (proj, one))
+                        any = change (proj, tl::Clip (*c)) || any;
+                return any;
+            });
+        };
+        const auto addGain = [&] (float db) { toAll (L"Volume do clipe", [db] (tl::Project& proj, const tl::Clip& c) { return tl::setClipGain (proj, c.id, c.gainDb + db); }); };
         switch (result)
         {
-            case normalize: safe->normalizeClip (clipId); break;
-            case louder:    setGain (gain + 3.0f); break;
-            case quieter:   setGain (gain - 3.0f); break;
-            case resetGain: setGain (0.0f); break;
+            case normalize: safe->normalizeSelection(); break;
+            case louder:    addGain (3.0f); break;
+            case quieter:   addGain (-3.0f); break;
+            case resetGain: toAll (L"Volume do clipe", [] (tl::Project& proj, const tl::Clip& c) { return tl::setClipGain (proj, c.id, 0.0f); }); break;
+            case noFades:   toAll (L"Tirar os fades", [] (tl::Project& proj, const tl::Clip& c) { return tl::setClipFades (proj, c.id, 0, 0); }); break;
+            case copy:      safe->copySelection(); break;
+            case duplicate: safe->duplicateSelection(); break;
             case split:     safe->handleShortcut (juce::KeyPress ('s')); break;
             case remove:    safe->handleShortcut (juce::KeyPress (juce::KeyPress::deleteKey)); break;
             default:
@@ -248,10 +302,52 @@ void TimelineView::mouseDrag (const juce::MouseEvent& e)
         case Drag::move:
         {
             previewStart = snap (juce::jmax ((tl::SamplePos) 0, dragOriginal.start + delta), e.mods);
-            const int n = (int) editor.project().tracks.size();
-            dragToTrack = juce::jlimit (0, juce::jmax (0, n - 1), (e.y - rulerHeight + scrollY) / rowHeight);
+            // O grupo para na borda: o primeiro clipe no zero, as faixas de cima e de baixo dentro da lista.
+            const auto& tracks = editor.project().tracks;
+            int top = dragFromTrack, bottom = dragFromTrack;
+            auto first = dragOriginal.start;
+            for (int i = 0; i < (int) tracks.size(); ++i)
+                for (const auto& c : tracks[(size_t) i].clips)
+                    if (isSelected (c.id))
+                    {
+                        top = juce::jmin (top, i);
+                        bottom = juce::jmax (bottom, i);
+                        first = juce::jmin (first, c.start);
+                    }
+            previewStart = juce::jmax (previewStart, dragOriginal.start - first);
+            dragToTrack = juce::jlimit (dragFromTrack - top, dragFromTrack + (int) tracks.size() - 1 - bottom,
+                                        (e.y - rulerHeight + scrollY) / rowHeight);
             break;
         }
+
+        case Drag::pendingMarquee:
+            if (! moved)
+                return;
+            drag = Drag::marquee;
+            [[fallthrough]];
+        case Drag::marquee:
+        {
+            marqueeEnd = { juce::jmax (headerWidth, e.x), juce::jmax (rulerHeight, e.y) };
+            auto ids = marqueeBase;
+            const auto area = marqueeArea().toFloat();
+            const auto& tracks = editor.project().tracks;
+            for (int i = 0; i < visibleTrackCount(); ++i)
+                for (const auto& c : tracks[(size_t) i].clips)
+                    if (clipBounds (c, i).intersects (area) && std::find (ids.begin(), ids.end(), c.id) == ids.end())
+                        ids.push_back (c.id);
+            setSelection (std::move (ids));
+            break;
+        }
+
+        case Drag::fadeIn:
+            previewStart = juce::jlimit (dragOriginal.start, dragOriginal.start + dragOriginal.length - dragOriginal.fadeOut,
+                                         dragOriginal.start + dragOriginal.fadeIn + delta);
+            break;
+
+        case Drag::fadeOut:
+            previewEnd = juce::jlimit (dragOriginal.start + dragOriginal.fadeIn, dragOriginal.start + dragOriginal.length,
+                                       dragOriginal.start + dragOriginal.length - dragOriginal.fadeOut + delta);
+            break;
 
         case Drag::trimStart:
         {
@@ -313,9 +409,11 @@ void TimelineView::mouseUp (const juce::MouseEvent& e)
                 break;
             if (previewStart == dragOriginal.start && dragToTrack == dragFromTrack)
                 break;
+            const auto ids = selection;
+            const auto delta = previewStart - dragOriginal.start;
+            const int down = dragToTrack - dragFromTrack;
             const auto target = tracks[(size_t) dragToTrack].id;
-            const auto start = previewStart;
-            editor.apply (L"Mover clipe", [&] (tl::Project& p) { return tl::moveClip (p, id, target, start); });
+            editor.apply (ids.size() > 1 ? L"Mover clipes" : L"Mover clipe", [&] (tl::Project& p) { return tl::moveClips (p, ids, delta, down); });
             selectedTrackId = target;
             break;
         }
@@ -336,8 +434,26 @@ void TimelineView::mouseUp (const juce::MouseEvent& e)
             }
             break;
 
+        case Drag::fadeIn:
+        case Drag::fadeOut:
+        {
+            const auto in = finished == Drag::fadeIn ? previewStart - dragOriginal.start : dragOriginal.fadeIn;
+            const auto out = finished == Drag::fadeOut ? dragOriginal.start + dragOriginal.length - previewEnd : dragOriginal.fadeOut;
+            editor.apply (L"Fade", [&] (tl::Project& p) { return tl::setClipFades (p, id, in, out); });
+            break;
+        }
+
+        case Drag::pendingMarquee:
+            if (onSeek)
+                onSeek (juce::jmax ((tl::SamplePos) 0, xToSample ((float) e.x)));
+            break;
+
+        case Drag::pendingClip:   // clique num clipe da seleção, sem arrastar: fica só ele
+            selectOnly (id);
+            break;
+
         case Drag::none:
-        case Drag::pendingClip:
+        case Drag::marquee:
             break;
     }
 }
@@ -389,7 +505,7 @@ void TimelineView::filesDropped (const juce::StringArray& files, int, int y)
 {
     // Solto sobre uma faixa: vai para ela; fora das faixas: faixa importada nova.
     const int ti = trackIndexAt (y);
-    selectedClipId = {};
+    selectOnly ({});
     selectedTrackId = ti >= 0 ? editor.project().tracks[(size_t) ti].id : juce::String();
     syncHeaders();
     dirty = true;

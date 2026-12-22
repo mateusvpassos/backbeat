@@ -436,6 +436,26 @@ static DrumNamesTest drumNamesTest;
 
 } // namespace bb
 
+// Se o processo cair, o log diz em qual teste (os resultados só saem no fim).
+static char lastTest[512] = "?";
+
+static void reportCrash (void*)
+{
+    std::printf ("FALHOU: o processo caiu em: %s\n%s\n", lastTest, juce::SystemStats::getStackBacktrace().toRawUTF8());
+    std::fflush (stdout);
+}
+
+struct CrashAwareRunner final : juce::UnitTestRunner
+{
+    void logMessage (const juce::String& message) override
+    {
+        if (message.contains ("!!!"))
+            (juce::String (juce::CharPointer_UTF8 (lastTest)) + " | " + message.trim()).copyToUTF8 (lastTest, sizeof (lastTest));
+        else if (message.trim().isNotEmpty() && ! message.contains ("completed"))
+            message.trim().copyToUTF8 (lastTest, sizeof (lastTest));
+    }
+};
+
 // --grupo=<i>/<n>: roda só as classes de teste i, i+n, i+2n... (o build.ps1 roda os n grupos ao mesmo tempo).
 int main (int argc, char** argv)
 {
@@ -451,7 +471,8 @@ int main (int argc, char** argv)
     for (int i = group; i < all.size(); i += groups)
         selected.add (all[i]);
 
-    juce::UnitTestRunner runner;
+    juce::SystemStats::setApplicationCrashHandler (reportCrash);
+    CrashAwareRunner runner;
     runner.setAssertOnFailure (false);
     runner.runTests (selected);
 

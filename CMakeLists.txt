@@ -132,6 +132,8 @@ target_sources(Backbeat PRIVATE
     src/timeline/AudioImporter.cpp
     src/timeline/TimelineExporter.cpp
     src/timeline/EffectRender.cpp
+    src/timeline/ClipEditing.cpp
+    src/timeline/Mp3Encoder.cpp
     src/timeline/WaveformPeaks.cpp
     src/looper/LooperMath.cpp
     src/looper/LayerFiles.cpp
@@ -202,6 +204,7 @@ target_sources(BackbeatTests PRIVATE
     tests/AudioImporterTests.cpp
     tests/TimelineExporterTests.cpp
     tests/ClipSoundTests.cpp
+    tests/ClipEditingTests.cpp
     tests/InstrumentRackTests.cpp
     tests/BuiltinSynthTests.cpp
     tests/BuiltinEffectTests.cpp
@@ -232,6 +235,8 @@ target_sources(BackbeatTests PRIVATE
     src/timeline/AudioImporter.cpp
     src/timeline/TimelineExporter.cpp
     src/timeline/EffectRender.cpp
+    src/timeline/ClipEditing.cpp
+    src/timeline/Mp3Encoder.cpp
     src/timeline/WaveformPeaks.cpp
     src/looper/LooperMath.cpp
     src/looper/LayerFiles.cpp

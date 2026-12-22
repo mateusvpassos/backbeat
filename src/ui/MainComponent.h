@@ -145,7 +145,9 @@ private:
     void importOldTake (const juce::File& takeFolder);
     void chooseAudioToImport();
     void importAudio (const juce::StringArray& files);
-    void exportTimeline();
+    enum class ExportKind { wav, mp3, tracks };
+    void showExportMenu();
+    void exportTimeline (ExportKind);
     void applyEffectsToClip (const juce::String& clipId, const juce::String& instrumentId);   // arquivo novo; desfazer volta
 
     // Metrônomo, contagem e exportação (F6)

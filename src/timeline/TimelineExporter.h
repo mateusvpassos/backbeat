@@ -12,4 +12,9 @@ namespace bb::tl
 mixexport::Result exportProject (const Project&, const juce::File& audioDir, const juce::File& outFile,
                                  float masterGain, const std::function<bool (float)>& progress = {});
 
+// Uma faixa por arquivo em `folder` ("01 Nome.wav"): as que soam na mixagem, todas do zero ao fim do projeto, para
+// abrir alinhadas em outro programa. Se alguma passar de 0 dBFS, todas abaixam igual. tracksUsed = arquivos.
+mixexport::Result exportTracks (const Project&, const juce::File& audioDir, const juce::File& folder,
+                                const std::function<bool (float)>& progress = {});
+
 } // namespace bb::tl

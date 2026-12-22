@@ -7,6 +7,9 @@ Mudanças de cada versão do Backbeat. Formato baseado em [Keep a Changelog](htt
 ### Adicionado
 - **Efeitos do Backbeat:** EQ, Compressor, Reverb, Delay (livre ou no andamento do projeto) e Afinador, no botão **Efeito** de cada instrumento, sem precisar de VST3.
 - **Pan** em cada faixa e em cada instrumento (duplo clique: centro).
+- **Vários clipes de uma vez:** `Ctrl`+clique ou arrastar um retângulo no vazio seleciona; mover, dividir, apagar, volume e normalizar valem para todos. `Ctrl+C`, `Ctrl+X`, `Ctrl+V` (no cursor, na faixa selecionada), `Ctrl+D` (duplica em seguida) e `Ctrl+A`.
+- **Fades:** bolinhas nos cantos de cima do clipe selecionado. Cortes no meio do áudio ganham um cruzamento de 3 ms sozinhos: sem estalo.
+- **Exportar** virou menu: mixagem em WAV, mixagem em MP3 (320 kbps, pelo codificador do Windows) ou uma faixa por arquivo, todas alinhadas.
 - **Menu do clipe (botão direito):** normalizar o volume (pico em −1 dB), aumentar ou abaixar 3 dB, dividir, apagar e **Aplicar efeitos de** um instrumento no áudio já gravado (vira um arquivo novo; `Ctrl+Z` volta o original).
 - **Mais volume sem estourar:** o volume master vai até +24 dB (antes +6) e a saída tem um limitador em −1 dBFS que não soma atraso. Serve para tocar direto pela saída do notebook, sem o knob da interface. A gravação não muda.
 - **Gravação segura:** se o app cair no meio de uma gravação, o take volta sozinho para a timeline, no lugar certo, na próxima vez que o projeto abrir (`Ctrl+Z` tira). O WAV fica legível durante a gravação (cabeçalho atualizado a cada 2 s) e as notas MIDI também são recuperadas.

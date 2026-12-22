@@ -249,7 +249,7 @@ public:
         {
             tl::Project proj;
             proj.tracks.resize (2);
-            proj.tracks[0].clips.push_back ({ "a", "x.wav", 5, 1, 7, 100, false });
+            proj.tracks[0].clips.push_back ({ "a", "x.wav", 5, 1, 7, 100, false, 0.0f, 1, 1 });   // com fade próprio: sem o automático dos cortes
             proj.tracks[1].clips.push_back ({ "b", "y.wav", 0, 0, 3, 100, true });
             const auto dir = juce::File::getSpecialLocation (juce::File::tempDirectory);
             const auto plan = makePlan (proj, dir);

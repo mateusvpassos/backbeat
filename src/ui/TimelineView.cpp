@@ -7,7 +7,9 @@
 #include "ui/Theme.h"
 #include "ui/TimelineScroll.h"
 
+#include <algorithm>
 #include <cmath>
+#include <limits>
 
 namespace bb
 {
@@ -306,7 +308,8 @@ void TimelineView::setAudioDir (const juce::File& dir)
     if (dir == audioDir)
         return;
     audioDir = dir;
-    selectedClipId = {};
+    selectOnly ({});
+    clipboard.clear();   // caminhos de outro projeto
     selectedTrackId = {};
     syncHeaders();
     dirty = true;
@@ -330,8 +333,10 @@ void TimelineView::changeListenerCallback (juce::ChangeBroadcaster*)
 {
     // A seleção some junto com o que foi apagado (ou desfeito).
     const auto& p = editor.project();
-    if (selectedClipId.isNotEmpty() && tl::findClip (p, selectedClipId) == nullptr)
-        selectedClipId = {};
+    auto kept = selection;
+    kept.erase (std::remove_if (kept.begin(), kept.end(), [&p] (const juce::String& id) { return tl::findClip (p, id) == nullptr; }), kept.end());
+    if (kept.size() != selection.size())
+        setSelection (std::move (kept));
     if (selectedTrackId.isNotEmpty() && tl::findTrack (p, selectedTrackId) == nullptr)
         selectedTrackId = {};
     syncHeaders();
@@ -371,7 +376,7 @@ void TimelineView::selectTrack (const juce::String& trackId)
     if (selectedTrackId != trackId)
     {
         selectedTrackId = trackId;
-        selectedClipId = {};
+        selectOnly ({});
         syncHeaders();
         dirty = true;
     }
@@ -547,6 +552,86 @@ int TimelineView::trackIndexOf (const juce::String& trackId) const
 }
 
 // ---------------------------------------------------------------------------
+// Seleção e área de transferência
+// ---------------------------------------------------------------------------
+
+void TimelineView::setSelection (std::vector<juce::String> ids)
+{
+    selection = std::move (ids);
+    if (! isSelected (selectedClipId))
+        selectedClipId = selection.empty() ? juce::String() : selection.back();
+    dirty = true;
+}
+
+void TimelineView::selectOnly (const juce::String& clipId)
+{
+    selectedClipId = clipId;
+    setSelection (clipId.isEmpty() ? std::vector<juce::String>() : std::vector<juce::String> { clipId });
+}
+
+void TimelineView::toggleSelected (const juce::String& clipId)
+{
+    auto ids = selection;
+    if (const auto it = std::find (ids.begin(), ids.end(), clipId); it != ids.end())
+        ids.erase (it);
+    else
+    {
+        ids.push_back (clipId);
+        selectedClipId = clipId;
+    }
+    setSelection (std::move (ids));
+}
+
+void TimelineView::copySelection()
+{
+    if (selection.empty())
+        return;
+    clipboard = tl::copyClips (editor.project(), selection);
+    if (onStatus)
+        onStatus (clipboard.size() == 1 ? juce::String (L"Clipe copiado. Ctrl+V cola no cursor, na faixa selecionada.")
+                                        : juce::String ((int) clipboard.size()) + L" clipes copiados. Ctrl+V cola no cursor.");
+}
+
+void TimelineView::pasteAt (tl::SamplePos at, int trackIndex, const juce::String& actionName)
+{
+    if (clipboard.empty())
+        return;
+    std::vector<juce::String> ids;
+    editor.apply (actionName, [&] (tl::Project& p)
+    {
+        ids = tl::pasteClips (p, clipboard, at, trackIndex);
+        return ! ids.empty();
+    });
+    if (! ids.empty())
+        setSelection (std::move (ids));
+    else if (onStatus)
+        onStatus (L"Faltam faixas abaixo da selecionada para colar todos os clipes.");
+}
+
+void TimelineView::duplicateSelection()
+{
+    const auto& p = editor.project();
+    const int row = tl::firstTrackOf (p, selection);
+    if (row < 0)
+        return;
+    auto start = std::numeric_limits<tl::SamplePos>::max();
+    for (const auto& id : selection)
+        if (const auto* c = tl::findClip (p, id))
+            start = juce::jmin (start, c->start);
+    const auto kept = std::move (clipboard);   // duplicar não mexe no que foi copiado
+    clipboard = tl::copyClips (p, selection);
+    pasteAt (start + tl::clipboardLength (clipboard), row, L"Duplicar");
+    clipboard = kept;
+}
+
+void TimelineView::deleteSelection()
+{
+    const auto ids = selection;
+    if (editor.apply (ids.size() > 1 ? L"Apagar clipes" : L"Apagar clipe", [&] (tl::Project& p) { return tl::deleteClips (p, ids); }))
+        selectOnly ({});
+}
+
+// ---------------------------------------------------------------------------
 // Teclado
 // ---------------------------------------------------------------------------
 
@@ -592,25 +677,59 @@ bool TimelineView::handleShortcut (const juce::KeyPress& key)
                 onStatus (L"Nada para refazer.");
             return true;
         }
+        switch ((char) c)
+        {
+            case 'a':
+            {
+                std::vector<juce::String> all;
+                for (const auto& t : editor.project().tracks)
+                    for (const auto& clip : t.clips)
+                        all.push_back (clip.id);
+                setSelection (std::move (all));
+                return true;
+            }
+            case 'c':
+                copySelection();
+                return true;
+            case 'x':
+                copySelection();
+                deleteSelection();
+                return true;
+            case 'd':
+                duplicateSelection();
+                return true;
+            case 'v':
+            {
+                const int selected = trackIndexOf (selectedTrackId);
+                pasteAt (getPlayhead ? getPlayhead() : 0, selected >= 0 ? selected : 0, L"Colar");
+                return true;
+            }
+            default: break;
+        }
         return false;
     }
 
-    if (selectedClipId.isEmpty() || mods.isCommandDown() || mods.isAltDown())
+    if (selection.empty() || mods.isCommandDown() || mods.isAltDown())
         return false;
 
     if (code == juce::KeyPress::deleteKey || code == juce::KeyPress::backspaceKey)
     {
-        const auto id = selectedClipId;
-        if (editor.apply (L"Apagar clipe", [&] (tl::Project& p) { return tl::deleteClip (p, id); }))
-            selectedClipId = {};
+        deleteSelection();
         return true;
     }
 
     if (! fKey && juce::CharacterFunctions::toLowerCase ((juce::juce_wchar) code) == 's')
     {
-        const auto id = selectedClipId;
+        const auto ids = selection;
         const auto at = getPlayhead ? getPlayhead() : 0;
-        if (! editor.apply (L"Dividir clipe", [&] (tl::Project& p) { return tl::splitClip (p, id, at); }) && onStatus)
+        const auto splitAll = [&] (tl::Project& p)
+        {
+            bool any = false;
+            for (const auto& id : ids)
+                any = tl::splitClip (p, id, at) || any;
+            return any;
+        };
+        if (! editor.apply (L"Dividir clipe", splitAll) && onStatus)
             onStatus (L"Para dividir, ponha o cursor dentro do clipe selecionado.");
         return true;
     }
@@ -815,7 +934,8 @@ void TimelineView::paintLanes (juce::Graphics& g)
         g.fillRect (juce::Rectangle<float> (x0, (float) lane.getY(), x1 - x0, (float) lane.getHeight()));
     }
 
-    const bool dragging = drag == Drag::move || drag == Drag::trimStart || drag == Drag::trimEnd;
+    const bool dragging = drag == Drag::move || drag == Drag::trimStart || drag == Drag::trimEnd || drag == Drag::fadeIn || drag == Drag::fadeOut;
+    const auto isDragged = [&] (const juce::String& id) { return dragging && (drag == Drag::move ? isSelected (id) : id == dragClipId); };
     for (int i = 0; i < (int) p.tracks.size(); ++i)
     {
         const int top = rowTop (i);
@@ -824,34 +944,52 @@ void TimelineView::paintLanes (juce::Graphics& g)
         const auto& t = p.tracks[(size_t) i];
         for (const auto& c : t.clips)
         {
-            if (dragging && c.id == dragClipId)
+            if (isDragged (c.id))
                 continue;
             const auto r = clipBounds (c, i);
             if (r.getRight() < (float) lane.getX() || r.getX() > (float) lane.getRight())
                 continue;
-            paintClip (g, c, colourOf (tl::trackInstrument (p, t)), r, c.id == selectedClipId);
+            paintClip (g, c, colourOf (tl::trackInstrument (p, t)), r, isSelected (c.id));
         }
     }
 
-    // Clipe sendo arrastado ou aparado, já na posição nova.
-    if (dragging && juce::isPositiveAndBelow (dragToTrack, (int) p.tracks.size()))
+    // Clipes arrastados (a seleção toda) ou o que está sendo aparado, já na posição nova.
+    if (drag == Drag::move)
+    {
+        const auto delta = previewStart - dragOriginal.start;
+        const int down = dragToTrack - dragFromTrack;
+        for (int i = 0; i < (int) p.tracks.size(); ++i)
+            for (auto c : p.tracks[(size_t) i].clips)
+                if (isSelected (c.id) && juce::isPositiveAndBelow (i + down, (int) p.tracks.size()))
+                {
+                    c.start += delta;
+                    paintClip (g, c, colourOf (tl::trackInstrument (p, p.tracks[(size_t) (i + down)])), clipBounds (c, i + down), true);
+                }
+    }
+    else if (dragging)
     {
         auto c = dragOriginal;
-        if (drag == Drag::move)
-        {
-            c.start = previewStart;
-        }
-        else if (drag == Drag::trimStart)
+        if (drag == Drag::trimStart)
         {
             c.offset = dragOriginal.offset + (previewStart - dragOriginal.start);
             c.start = previewStart;
             c.length = dragOriginal.start + dragOriginal.length - previewStart;
         }
-        else
-        {
+        else if (drag == Drag::trimEnd)
             c.length = previewEnd - dragOriginal.start;
-        }
-        paintClip (g, c, colourOf (tl::trackInstrument (p, p.tracks[(size_t) dragToTrack])), clipBounds (c, dragToTrack), true);
+        else if (drag == Drag::fadeIn)
+            c.fadeIn = previewStart - dragOriginal.start;
+        else
+            c.fadeOut = dragOriginal.start + dragOriginal.length - previewEnd;
+        paintClip (g, c, colourOf (tl::trackInstrument (p, p.tracks[(size_t) dragFromTrack])), clipBounds (c, dragFromTrack), true);
+    }
+
+    if (drag == Drag::marquee)
+    {
+        g.setColour (theme::accent.withAlpha (0.12f));
+        g.fillRect (marqueeArea());
+        g.setColour (theme::accentLine());
+        g.drawRect (marqueeArea(), 1);
     }
 }
 
@@ -907,6 +1045,36 @@ void TimelineView::paintClip (juce::Graphics& g, const tl::Clip& c, juce::Colour
         return;
     }
     paintWaveform (g, c, colour, wave);
+
+    // Fades: a rampa e, no clipe selecionado, a alça que arrasta (canto de cima).
+    const auto envelope = tl::envelopeOf (c);
+    const auto ramp = [&] (tl::SamplePos fade, bool out)
+    {
+        if (fade <= 0)
+            return;
+        const float w = (float) ((double) fade / samplesPerPixel), corner = out ? r.getRight() : r.getX(), inner = out ? corner - w : corner + w;
+        juce::Path shade;
+        shade.addTriangle (corner, r.getY(), inner, r.getY(), corner, r.getBottom());
+        g.setColour (theme::bg.withAlpha (0.45f));
+        g.fillPath (shade);
+        g.setColour (theme::text.withAlpha (0.6f));
+        g.drawLine (corner, r.getBottom(), inner, r.getY(), 1.0f);
+    };
+    ramp (envelope.fadeIn, false);
+    ramp (envelope.fadeOut, true);
+    if (selected && r.getWidth() >= 60.0f)
+        for (const bool out : { false, true })
+        {
+            g.setColour (theme::text);
+            g.fillEllipse (juce::Rectangle<float> (8.0f, 8.0f).withCentre ({ fadeHandleX (c, r, out), r.getY() + 7.0f }));
+        }
+}
+
+float TimelineView::fadeHandleX (const tl::Clip& c, juce::Rectangle<float> r, bool fadeOut) const
+{
+    // Nunca em cima da borda, que apara o clipe.
+    const float w = juce::jmax (14.0f, (float) ((double) (fadeOut ? c.fadeOut : c.fadeIn) / samplesPerPixel));
+    return fadeOut ? juce::jmax (r.getX() + 14.0f, r.getRight() - w) : juce::jmin (r.getRight() - 14.0f, r.getX() + w);
 }
 
 void TimelineView::paintWaveform (juce::Graphics& g, const tl::Clip& c, juce::Colour colour, juce::Rectangle<float> area)

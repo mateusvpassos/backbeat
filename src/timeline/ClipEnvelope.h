@@ -57,6 +57,38 @@ inline ClipEnvelope envelopeOf (const Clip& c)
     return e;
 }
 
+// Como o clipe soa na faixa. Onde o áudio foi cortado no meio, 3 ms de fade evitam o estalo: a entrada usa as amostras
+// logo ANTES do corte (o ataque da nota fica inteiro) e a saída, as últimas do clipe; clipes encostados viram um
+// cruzamento curto. Corte que continua o mesmo som (S sem mover) e começo/fim do arquivo ficam intactos.
+struct SoundingClip
+{
+    SamplePos start = 0, offset = 0, length = 0;
+    ClipEnvelope envelope;
+};
+
+inline SoundingClip soundingClip (const std::vector<Clip>& clips, size_t index, int sampleRate)
+{
+    const auto& c = clips[index];
+    SoundingClip s { c.start, c.offset, c.length, envelopeOf (c) };
+    const auto edge = (SamplePos) (0.003 * sampleRate);
+    const auto continues = [] (const Clip& a, const Clip& b)
+    {
+        return a.file == b.file && a.start + a.length == b.start && a.offset + a.length == b.offset && a.gainDb == b.gainDb
+            && ! a.missing && ! b.missing;
+    };
+    if (s.envelope.fadeOut == 0 && c.offset + c.length < c.fileLength && ! (index + 1 < clips.size() && continues (c, clips[index + 1])))
+        s.envelope.fadeOut = std::min (edge, c.length - s.envelope.fadeIn);
+    if (s.envelope.fadeIn == 0 && c.offset > 0 && ! (index > 0 && continues (clips[index - 1], c)))
+    {
+        const auto pre = std::min ({ edge, c.offset, c.start });
+        s.start -= pre;
+        s.offset -= pre;
+        s.length += pre;
+        s.envelope.fadeIn = pre;
+    }
+    return s;
+}
+
 // Pan de -1 (esquerda) a 1 (direita): abaixa só o lado oposto, o centro não muda o volume.
 inline float panLeft (float pan) noexcept  { return pan > 0.0f ? 1.0f - std::min (1.0f, pan) : 1.0f; }
 inline float panRight (float pan) noexcept { return pan < 0.0f ? 1.0f + std::max (-1.0f, pan) : 1.0f; }

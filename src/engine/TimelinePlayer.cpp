@@ -13,9 +13,15 @@ PlaybackPlan makePlan (const tl::Project& project, const juce::File& audioDir)
     PlaybackPlan p;
     const int n = juce::jmin ((int) project.tracks.size(), tl::maxTracks);
     for (int i = 0; i < n; ++i)
-        for (const auto& c : project.tracks[(size_t) i].clips)
-            if (! c.missing)
-                p.slots[(size_t) i].push_back ({ audioDir.getChildFile (c.file), c.start, c.offset, c.length, tl::envelopeOf (c) });
+    {
+        const auto& clips = project.tracks[(size_t) i].clips;
+        for (size_t k = 0; k < clips.size(); ++k)
+            if (! clips[k].missing)
+            {
+                const auto s = tl::soundingClip (clips, k, project.sampleRate);
+                p.slots[(size_t) i].push_back ({ audioDir.getChildFile (clips[k].file), s.start, s.offset, s.length, s.envelope });
+            }
+    }
     return p;
 }
 

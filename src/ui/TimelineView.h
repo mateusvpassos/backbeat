@@ -2,6 +2,7 @@
 
 #include <juce_gui_basics/juce_gui_basics.h>
 
+#include "timeline/ClipEditing.h"
 #include "timeline/ProjectEditor.h"
 #include "timeline/WaveformPeaks.h"
 
@@ -80,8 +81,8 @@ private:
     class TrackHeader;
     friend class TrackHeader;
 
-    enum class Drag { none, pendingClip, move, trimStart, trimEnd, pendingRuler, loop };
-    enum class Hit { none, body, startEdge, endEdge };
+    enum class Drag { none, pendingClip, move, trimStart, trimEnd, fadeIn, fadeOut, pendingRuler, loop, pendingMarquee, marquee };
+    enum class Hit { none, body, startEdge, endEdge, fadeInHandle, fadeOutHandle };
 
     void changeListenerCallback (juce::ChangeBroadcaster*) override;
     void syncHeaders();
@@ -113,7 +114,7 @@ private:
     tl::SamplePos snap (tl::SamplePos, const juce::ModifierKeys&) const;
     void showRulerMenu();
     void showClipMenu (const juce::String& clipId);
-    void normalizeClip (const juce::String& clipId);
+    void normalizeSelection();
     void clampView();
     void scrollTracksBy (int pixels);
     void followPlayhead (tl::SamplePos now);
@@ -141,7 +142,21 @@ private:
     bool needsFit = true;
 
     // Seleção
-    juce::String selectedClipId, selectedTrackId;
+    juce::String selectedClipId, selectedTrackId;      // o último clipe clicado (sempre dentro da seleção)
+    std::vector<juce::String> selection;                // clipes selecionados
+    tl::ClipClipboard clipboard;
+    std::vector<juce::String> marqueeBase;              // seleção de antes do retângulo (Ctrl soma)
+    juce::Point<int> marqueeEnd;
+    bool isSelected (const juce::String& clipId) const { return std::find (selection.begin(), selection.end(), clipId) != selection.end(); }
+    void selectOnly (const juce::String& clipId);       // "" = nada
+    void setSelection (std::vector<juce::String> ids);
+    void toggleSelected (const juce::String& clipId);
+    juce::Rectangle<int> marqueeArea() const { return juce::Rectangle<int> (dragOrigin, marqueeEnd); }
+    void copySelection();
+    void pasteAt (tl::SamplePos at, int trackIndex, const juce::String& actionName);
+    void duplicateSelection();
+    void deleteSelection();
+    float fadeHandleX (const tl::Clip&, juce::Rectangle<float> bounds, bool fadeOut) const;
 
     // Arrasto
     Drag drag = Drag::none;
